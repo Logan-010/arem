@@ -2,17 +2,32 @@
 
 <!--toc:start-->
 - [Arem](#arem)
+  - [AI Disclosure](#ai-disclosure)
   - [A Rust Extension of Monads - What?](#a-rust-extension-of-monads-what)
   - [A Rust Extension of Monads - Why?](#a-rust-extension-of-monads-why)
   - [A Rust Extension of Monads - How?](#a-rust-extension-of-monads-how)
-- [TO-DO](#to-do)
+  - [TO-DO](#to-do)
     - [Executable programs](#executable-programs)
     - [Documentation](#documentation)
     - [Standard library](#standard-library)
     - [Type checking](#type-checking)
+    - [Algebraic types and matching](#algebraic-types-and-matching)
     - [Rust library emission](#rust-library-emission)
     - [Development](#development)
 <!--toc:end-->
+
+## AI Disclosure
+
+Arem utilized **heavy use** of AI in the development process. Specifically,
+`GPT 6.1 Sol`. **I** did not *write* most of the code in Arem. Hence, this
+project is not on [my portfolio](https://Logan-010.github.io/portfolio).
+
+Most if not all of my projects are written in part or in whole by myself (which
+is, hopefully human). I added this disclosure to responsibly admit that this was
+made by an LLM and to not stain my personal reputation as a developer.
+
+This language is mostly an experiment to see how well an LLM can write an entire
+language and tooling, along with being my personal "dream language".
 
 ## A Rust Extension of Monads - What?
 
@@ -157,13 +172,16 @@ contextual inference, U8 recursion, and floating-point patterns.
 The [overflow example](examples/Overflow.arem) demonstrates the two Rust overflow-check settings.
 
 The next [generic numeric trait milestone](docs/numeric-traits.md) has an approved
-design and parsed bound syntax. Primitive Rust-profile overflow is implemented;
-constraint checking and source-defined Core-to-Rust trait bridges are not yet.
+design, checked explicit bounds, and inferred ordinary trait predicates. Primitive
+Rust-profile overflow is implemented; generic trait-dispatch lowering and
+source-defined Core-to-Rust trait bridges are not yet.
 
 [Ordinary static traits](docs/traits.md) now support `Self`, associated types,
 and concrete trait-qualified calls such as `Combine.combine 20i32 22` in typed
-executables. See [the runnable trait example](examples/Traits.arem). Generic
-trait-bound inference and Rust trait ABI emission remain future work.
+executables. See [the runnable trait example](examples/Traits.arem). The checker
+also supports generic trait bounds and associated projections such as
+`Combine.Output<'a>`; see [the checker example](examples/Constrained.arem).
+Generic trait-method lowering and Rust trait ABI emission remain future work.
 
 ### Type checking
 

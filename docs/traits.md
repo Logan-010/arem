@@ -1,8 +1,9 @@
 # Ordinary static traits
 
 Arem now checks ordinary source-defined traits and emits concrete trait-method
-calls through its typed executable backend. This is not yet generic trait-bound
-inference, a Rust trait ABI, or a Core-to-Rust trait bridge.
+calls through its typed executable backend. The checker also infers generic
+ordinary-trait bounds and associated projections. Generic trait dispatch is not
+yet lowered to executables; a Rust trait ABI and Core-to-Rust bridges remain future work.
 
 ```ocaml
 trait Combine {
@@ -26,7 +27,7 @@ trait declarations; emitting a native Rust trait API remains future work.
 
 - `Self` denotes the implementing type in a trait's static function signatures.
   Traits may have zero or more associated types and static methods. Empty marker
-  traits are checked, although marker bounds cannot yet be used.
+  traits and their bounds are checked.
 - Associated types use `type Output;` or `type Wrapped<'a>;`; definitions in an
   implementation use `type Output = I32;` or
   `type Wrapped<'a> = Option<'a>;`. Multiple parameters are supported too.
@@ -74,10 +75,10 @@ impl Zero for U8 { let zero _ = 0 }
 let value : U8 = Zero.zero ()
 ```
 
-Unresolved calls such as `let helper x = Combine.combine x x` receive a diagnostic
-until inferred trait predicates can be generalized. The checker does not guess
-`Self` just because only one implementation is loaded. Explicit binding bounds
-such as `let helper<'a: Combine> ...` are still rejected by the checker.
+Calls such as `let helper x = Combine.combine x x` now infer an ordinary trait
+predicate rather than guessing a concrete `Self`. This works in checking, but
+generic dispatch still receives an explicit diagnostic if executable emission
+actually reaches it. Unused generic function definitions need not be lowered.
 
 Implementations must be checked before use, in dependency/source order. Dispatch
 through the implementation currently being checked (including forward or mutual
@@ -92,10 +93,71 @@ It uses the existing native typed closures and specialization, not dynamic trait
 objects or an erased-value interpreter. Methods and ordinary source functions
 share the same purity and deferred-IO rules.
 
+## Generic bounds and associated projections (checker)
+
+```ocaml
+let combine<'a: Combine> (left : 'a) (right : 'a) : Combine.Output<'a> =
+  Combine.combine left right
+```
+
+The checker infers bounds for unannotated definitions and carries them through
+local lets, higher-order uses, recursive functions, and source imports. Each use
+instantiates its own predicates. Captured monomorphic requirements remain tied
+to their enclosing binding, even when a constrained local helper is unused.
+
+Explicit generic headers are **complete contracts**, not hints: every trait
+operation on a declared parameter must be justified by its bounds. The checker
+does not silently add constraints, specialize a universal parameter to a concrete
+type, merge distinct parameters, or generalize a captured monomorphic variable.
+Use `+` for multiple bounds. Even unused marker bounds are checked at call sites.
+An explicit header must declare the annotation variables it introduces; its
+parameters scope over local annotations. Unbounded headers such as
+`let identity<'a> (x : 'a) : 'a = x` are supported too.
+
+Name associated projections with `Combine.Output<'a>` or
+`Wrap.Wrapped<'self, 'value>`: the **first argument is Self**, followed by the
+associated type's own parameters. Qualification follows ordinary trait scope,
+for example `Library.Combine.Output<'a>`. Projections normalize using the
+concrete implementation once Self is known. They currently appear in value
+binding signatures, not type declarations, foreign signatures, or trait
+supertrait contracts.
+
+Projections are not injective. A result type alone does not identify Self, and
+matching projected types does not imply equal type arguments. Ambiguous
+constraints and unproven generic associated equalities are errors; associated
+equality-bound syntax remains unimplemented. Explicit parameters used only in
+undetermined projections cannot be selected by a caller. Public signatures may
+not hide private traits in bounds or projected types.
+
+Inferred predicates may constrain a projected result, for example requiring
+`Step` for `Combine.Output<'a>`. Inline explicit headers currently name bounds
+on parameters only; compound projected-type bounds still need source syntax.
+
+`aremc --check` displays normalized types and canonical constraints, for example:
+
+```text
+combine : 'a -> 'a -> Module.Combine.Output<'a> where 'a: Module.Combine
+```
+
+The printed `where` suffix is a diagnostic display, not new source syntax.
+Check [the constrained example](../examples/Constrained.arem) with:
+
+```sh
+cargo run -p aremc -- --check examples/Constrained.arem
+```
+
+Generic ordinary trait-method executable specialization remains the next backend
+stage. Concrete dispatch still runs; marker-bound pure functions can use existing
+specialization when no method dispatch is needed. The first-order Rust library
+backend still rejects trait declarations. Implementation methods cannot add
+undeclared generic method bounds, and generic Monad constraints remain deferred.
+Numeric operators still use the concrete numeric checker: native Rust bridges,
+generic numeric literals, and trait-driven operator inference are not implemented.
+
 ## Next stages
 
-The [numeric-trait plan](numeric-traits.md) still requires generalized predicates,
-explicit bound checking, Core arithmetic/ordering APIs, and Rust trait bridges.
+The [numeric-trait plan](numeric-traits.md) still requires generic dispatch lowering,
+Core arithmetic/ordering APIs, and Rust trait bridges.
 Rust bridge syntax, associated-output constraints, borrowing, supertraits, and
 the purity contract for arbitrary Rust implementations remain design questions.
 Ordinary pure Arem methods do not authorize arbitrary Rust calls outside IO.

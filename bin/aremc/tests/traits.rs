@@ -182,13 +182,12 @@ fn associated_projections_can_resolve_other_pending_calls() {
 }
 
 #[test]
-fn unresolved_dispatch_is_rejected_instead_of_guessing_one_implementation() {
+fn generic_dispatch_infers_constraints_instead_of_guessing_one_implementation() {
     let prefix =
         "trait Step { let step : Self -> Self }\nimpl Step for I32 { let step x = x + 1 }\n";
-    rejects(
-        &format!("{prefix}let bad x = Step.step x"),
-        "concrete Self type",
-    );
+    let checked = aremc::check(&format!("{prefix}let generic x = Step.step x")).unwrap();
+    assert_eq!(checked.bindings[0].ty.to_string(), "'a -> 'a");
+    assert_eq!(checked.bindings[0].predicates.len(), 1);
     rejects(
         &format!("{prefix}let bad = Step.step true"),
         "no implementation",

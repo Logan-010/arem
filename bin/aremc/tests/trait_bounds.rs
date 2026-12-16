@@ -1,5 +1,4 @@
-//! Syntax groundwork for the staged generic-trait implementation.
-//! Until predicates can be checked, every explicit generic header must fail checking.
+//! Binding-header syntax and source locations for explicit trait-bound checking.
 
 use aremc::parser::parse;
 use aremc::syntax::{ExprKind, Item};
@@ -98,20 +97,16 @@ fn bounds_on_distinct_parameters_are_independent() {
 
 #[test]
 fn checking_never_silently_discards_explicit_generics() {
+    let checked = aremc::check("let identity<'a> (x : 'a) : 'a = x").unwrap();
+    assert_eq!(checked.bindings[0].ty.to_string(), "'a -> 'a");
     for source in [
-        "let identity<'a> (x : 'a) : 'a = x",
         "pub let lesser<'a: Ord> (x : 'a) (y : 'a) = x < y",
         "let outer x = let identity<'a: Unknown> y = y in identity x",
         "let rec f<'a: Ord> x = f x",
     ] {
         let error = aremc::check(source).unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("not supported by the type checker yet"),
-            "{error}"
-        );
-        assert!(source[error.span.start..error.span.end].starts_with("'a"));
+        assert!(error.message.contains("unknown trait bound"), "{error}");
+        assert!(["Ord", "Unknown"].contains(&&source[error.span.start..error.span.end]));
     }
 }
 

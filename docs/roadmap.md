@@ -44,7 +44,9 @@ The [numeric-trait design](numeric-traits.md) records the next approved directio
 inline bounds and inferred predicates, Core bridges to Rust arithmetic traits,
 explicit numeric capabilities, and Rust-profile overflow behavior. Both backends
 now implement the overflow migration using native Rust arithmetic trait calls;
-the new generic headers are still syntax-only and explicitly rejected during checking.
+ordinary generic headers are now checked, with inferred predicates and qualified
+associated projections. Generic dispatch lowering and Rust trait bridges remain
+unimplemented; numeric operators still use concrete numeric inference.
 
 ## Generate only what is needed
 

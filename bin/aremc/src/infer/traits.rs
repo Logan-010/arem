@@ -1,7 +1,24 @@
-//! Ordinary static traits. Concrete dispatch is resolved before generalization;
-//! unresolved obligations are rejected until predicate inference is available.
+//! Ordinary static traits. Concrete calls retain resolved method identities;
+//! generic calls retain checker metadata for the future specialization backend.
 
 use super::*;
+
+pub(super) struct Obligation {
+    pub predicate: Predicate,
+    pub span: Span,
+}
+
+pub(super) fn projection_name(trait_name: &str, associated: &str) -> String {
+    format!("@projection:{trait_name}::{associated}")
+}
+
+pub(super) fn projection_parts(name: &str) -> Option<(&str, &str)> {
+    name.strip_prefix("@projection:")?.rsplit_once("::")
+}
+
+pub(super) fn is_projection(ty: &Type) -> bool {
+    matches!(ty, Type::Named { name, .. } if projection_parts(name).is_some())
+}
 
 #[derive(Clone)]
 pub(super) struct TypeAlias {
@@ -10,7 +27,7 @@ pub(super) struct TypeAlias {
 }
 
 pub(super) struct TraitInstance {
-    aliases: BTreeMap<String, TypeAlias>,
+    pub(super) aliases: BTreeMap<String, TypeAlias>,
     methods: BTreeMap<String, MethodRef>,
 }
 
@@ -297,6 +314,7 @@ impl Inferencer {
                 variables,
                 ty: expected,
                 constructor: None,
+                predicates: Vec::new(),
             });
             let mut variables = BTreeSet::new();
             expected.free_variables(&mut variables);
@@ -304,8 +322,19 @@ impl Inferencer {
                 variables,
                 ty: expected.clone(),
                 constructor: None,
+                predicates: Vec::new(),
             });
             let actual = self.binding_expected(environment, method, Some(&context))?;
+            if self
+                .binding_predicates
+                .get(&method.span)
+                .is_some_and(|predicates| !predicates.is_empty())
+            {
+                return Err(self.error(
+                    method.span,
+                    "implementation method requires undeclared trait bounds",
+                ));
+            }
             let mut free = BTreeSet::new();
             expected.free_variables(&mut free);
             let skolems = free
@@ -375,39 +404,55 @@ impl Inferencer {
             variables,
             ty: template.clone(),
             constructor: None,
+            predicates: Vec::new(),
         });
         let self_type = self.fresh();
         fn abstract_type(
-            infer: &mut Inferencer,
             ty: &Type,
             definition: &TraitDefinition,
+            trait_name: &str,
             self_type: &Type,
         ) -> Type {
             match ty {
                 Type::Named { name, .. } if name == &definition.self_name => self_type.clone(),
-                Type::Named { name, .. }
-                    if definition
-                        .associated
-                        .values()
-                        .any(|candidate| candidate == name) =>
-                {
-                    infer.fresh()
-                }
-                Type::Named { name, arguments } => Type::Named {
-                    name: name.clone(),
-                    arguments: arguments
+                Type::Named { name, arguments } => {
+                    let arguments = arguments
                         .iter()
-                        .map(|ty| abstract_type(infer, ty, definition, self_type))
-                        .collect(),
-                },
+                        .map(|ty| abstract_type(ty, definition, trait_name, self_type))
+                        .collect::<Vec<_>>();
+                    if let Some((local, _)) = definition
+                        .associated
+                        .iter()
+                        .find(|(_, canonical)| *canonical == name)
+                    {
+                        Type::Named {
+                            name: projection_name(trait_name, local),
+                            arguments: std::iter::once(self_type.clone())
+                                .chain(arguments)
+                                .collect(),
+                        }
+                    } else {
+                        Type::Named {
+                            name: name.clone(),
+                            arguments,
+                        }
+                    }
+                }
                 Type::Function(a, b) => Type::function(
-                    abstract_type(infer, a, definition, self_type),
-                    abstract_type(infer, b, definition, self_type),
+                    abstract_type(a, definition, trait_name, self_type),
+                    abstract_type(b, definition, trait_name, self_type),
                 ),
                 other => other.clone(),
             }
         }
-        let ty = abstract_type(self, &template, &definition, &self_type);
+        let ty = abstract_type(&template, &definition, &trait_name, &self_type);
+        self.obligations.push(Obligation {
+            predicate: Predicate {
+                trait_name: trait_name.clone(),
+                self_type: self_type.clone(),
+            },
+            span,
+        });
         self.pending_trait_methods.push(PendingMethod {
             trait_name,
             method: method.clone(),
@@ -420,60 +465,55 @@ impl Inferencer {
     }
 
     pub(super) fn finish_trait_methods(&mut self, start: usize) -> Result<(), Diagnostic> {
-        let mut pending: Vec<_> = self.pending_trait_methods.drain(start..).collect();
-        while !pending.is_empty() {
-            let mut remaining = Vec::new();
-            let mut progress = false;
-            for usage in pending {
-                let self_type = self.resolve(&usage.self_type);
-                if matches!(self_type, Type::Function(..)) {
-                    return Err(self.error(
-                        usage.span,
-                        "trait method dispatch requires a named Self type; function targets are not supported",
-                    ));
-                }
-                let Type::Named { name, arguments } = &self_type else {
-                    remaining.push(usage);
-                    continue;
-                };
-                if !arguments.is_empty() {
-                    return Err(self.error(
-                        usage.span,
-                        "generic ordinary trait dispatch is not supported yet",
-                    ));
-                }
-                let instance = self
-                    .trait_instances
-                    .get(&(usage.trait_name.clone(), name.clone()))
-                    .ok_or_else(|| {
-                        self.error(
-                            usage.span,
-                            format!("no implementation of `{}` for `{name}`", usage.trait_name),
-                        )
-                    })?;
-                let expected = expand_aliases(&usage.template, &instance.aliases)
-                    .map_err(|message| self.error(usage.span, message))?;
-                let method = instance.methods[&usage.method].clone();
-                self.unify(&usage.ty, &expected, usage.span)?;
-                self.trait_methods.insert(usage.span, method);
-                progress = true;
+        let pending: Vec<_> = self.pending_trait_methods.drain(start..).collect();
+        for usage in pending {
+            let self_type = self.resolve(&usage.self_type);
+            let mut variables = BTreeSet::new();
+            self_type.free_variables(&mut variables);
+            if !variables.is_empty() {
+                self.generic_trait_methods.insert(
+                    usage.span,
+                    GenericTraitMethod {
+                        trait_name: usage.trait_name.clone(),
+                        method: usage.method.clone(),
+                        self_type,
+                    },
+                );
+                self.deferred_trait_methods.push(usage);
+                continue;
             }
-            if !progress && !remaining.is_empty() {
-                let mut variables = BTreeSet::new();
-                for usage in &remaining {
-                    self.resolve(&usage.self_type)
-                        .free_variables(&mut variables);
-                }
-                self.default_numeric_variables(&variables);
-                if remaining
-                    .iter()
-                    .all(|usage| matches!(self.resolve(&usage.self_type), Type::Variable(_)))
-                {
-                    return Err(self.error(remaining[0].span, "trait method requires a concrete Self type; inferred generic trait constraints are not supported yet"));
-                }
-            }
-            pending = remaining;
+            let Type::Named { name, .. } = self_type else {
+                return Err(self.error(
+                    usage.span,
+                    "trait method dispatch requires a named Self type",
+                ));
+            };
+            let instance = self
+                .trait_instances
+                .get(&(usage.trait_name.clone(), name.clone()))
+                .ok_or_else(|| {
+                    self.error(
+                        usage.span,
+                        format!("no implementation of `{}` for `{name}`", usage.trait_name),
+                    )
+                })?;
+            let expected = expand_aliases(&usage.template, &instance.aliases)
+                .map_err(|message| self.error(usage.span, message))?;
+            let method = instance.methods[&usage.method].clone();
+            self.unify(&usage.ty, &expected, usage.span)?;
+            self.generic_trait_methods.remove(&usage.span);
+            self.trait_methods.insert(usage.span, method);
         }
+        Ok(())
+    }
+
+    pub(super) fn finish_deferred_trait_methods(&mut self) -> Result<(), Diagnostic> {
+        // An enclosing binding can supply concrete information after a local
+        // helper was generalized. Only truly generic dispatch remains deferred.
+        self.pending_trait_methods
+            .append(&mut self.deferred_trait_methods);
+        self.finish_trait_methods(0)?;
+        self.deferred_trait_methods.clear();
         Ok(())
     }
 }

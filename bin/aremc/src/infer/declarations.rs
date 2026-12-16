@@ -143,6 +143,7 @@ impl Inferencer {
                 variables: parameters.iter().copied().collect(),
                 ty,
                 constructor: Some(name.clone()),
+                predicates: Vec::new(),
             };
             environment.insert(constructor.name.clone(), scheme.clone());
             if declaration.public && !declaration.opaque {
@@ -299,6 +300,16 @@ impl Inferencer {
                 return Err(self.error(method.span, "duplicate implementation method"));
             }
             let actual = self.binding(environment, method)?;
+            if self
+                .binding_predicates
+                .get(&method.span)
+                .is_some_and(|predicates| !predicates.is_empty())
+            {
+                return Err(self.error(
+                    method.span,
+                    "implementation method requires undeclared trait bounds",
+                ));
+            }
             if method.name == "bind" {
                 bind_scheme = Some(self.generalize(environment, &actual));
             }
@@ -405,6 +416,14 @@ impl Inferencer {
     pub(super) fn ensure_public_type(&self, ty: &Type, span: Span) -> Result<(), Diagnostic> {
         match ty {
             Type::Named { name, arguments } => {
+                if let Some((trait_name, _)) = traits::projection_parts(name)
+                    && !self.traits[trait_name].public
+                {
+                    return Err(self.error(
+                        span,
+                        format!("public interface exposes private trait `{trait_name}`"),
+                    ));
+                }
                 if self
                     .types
                     .get(name)

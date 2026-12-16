@@ -1,0 +1,23 @@
+-- Checker example: generic trait dispatch is not lowered to executables yet.
+pub trait Combine {
+  type Output;
+  let combine : Self -> Self -> Output
+}
+
+impl Combine for I32 {
+  type Output = I32;
+  let combine left right = left + right
+}
+
+impl Combine for Bool {
+  type Output = Bool;
+  let combine left right = left || right
+}
+
+pub let inferred left right = Combine.combine left right
+
+pub let combine<'a: Combine> (left : 'a) (right : 'a) : Combine.Output<'a> =
+  Combine.combine left right
+
+let number = inferred 20i32 22
+let flag = combine false true

@@ -123,7 +123,7 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     if check {
         for binding in &checked.entry().bindings {
-            println!("{} : {}", binding.name, binding.ty);
+            println!("{binding}");
         }
     } else {
         let rust = if emit_bin {

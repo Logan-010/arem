@@ -1,0 +1,379 @@
+//! Let-polymorphic ordinary trait predicates and qualified associated projections.
+//! Projection equalities are not assumed injective and are never silently turned
+//! into extra constraints on an explicitly bounded signature.
+
+use super::traits::{Obligation, expand_aliases, is_projection, projection_name, projection_parts};
+use super::*;
+
+pub(super) struct BindingSetup {
+    scope: AnnotationVariables,
+    given_start: usize,
+    declared: Vec<(String, Type, Span)>,
+    predicates: Vec<Predicate>,
+    obligation_start: usize,
+    equality_start: usize,
+}
+
+impl Inferencer {
+    pub(super) fn resolve_predicate(&self, predicate: &Predicate) -> Predicate {
+        Predicate {
+            trait_name: predicate.trait_name.clone(),
+            self_type: self.resolve(&predicate.self_type),
+        }
+    }
+
+    pub(super) fn expand_projection(&self, name: &str, arguments: &[Type]) -> Option<Type> {
+        let (trait_name, associated) = projection_parts(name)?;
+        let Type::Named {
+            name: target,
+            arguments: target_args,
+        } = arguments.first()?
+        else {
+            return None;
+        };
+        if !target_args.is_empty() {
+            return None;
+        }
+        let instance = self
+            .trait_instances
+            .get(&(trait_name.into(), target.clone()))?;
+        let canonical = self.traits.get(trait_name)?.associated.get(associated)?;
+        expand_aliases(
+            &Type::Named {
+                name: canonical.clone(),
+                arguments: arguments[1..].to_vec(),
+            },
+            &instance.aliases,
+        )
+        .ok()
+    }
+
+    pub(super) fn projection_annotation(
+        &mut self,
+        path: &[String],
+        arguments: &[syntax::Type],
+        span: Span,
+        variables: &mut AnnotationVariables,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let Some((associated, prefix)) = path.split_last() else {
+            return Ok(None);
+        };
+        let Some(trait_name) = self.trait_scope.get(&prefix.join(".")).cloned() else {
+            return Ok(None);
+        };
+        let canonical = self.traits[&trait_name]
+            .associated
+            .get(associated)
+            .cloned()
+            .ok_or_else(|| {
+                self.error(
+                    span,
+                    format!(
+                        "trait `{}` has no associated type `{associated}`",
+                        prefix.join(".")
+                    ),
+                )
+            })?;
+        if self.binding_depth == 0 {
+            return Err(self.error(
+                span,
+                "qualified associated projections currently require a value binding signature",
+            ));
+        }
+        let arity = self.types[&canonical].parameters.len() + 1;
+        if arguments.len() != arity {
+            return Err(self.error(span, format!("associated projection expects {arity} type argument(s), including Self, found {}", arguments.len())));
+        }
+        let arguments = arguments
+            .iter()
+            .map(|ty| self.annotation(ty, variables))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.obligations.push(Obligation {
+            predicate: Predicate {
+                trait_name: trait_name.clone(),
+                self_type: arguments[0].clone(),
+            },
+            span,
+        });
+        Ok(Some(Type::Named {
+            name: projection_name(&trait_name, associated),
+            arguments,
+        }))
+    }
+
+    pub(super) fn begin_generic_binding(
+        &mut self,
+        binding: &Binding,
+    ) -> Result<BindingSetup, Diagnostic> {
+        let scope = self.explicit_type_scope.clone();
+        let given_start = self.given_predicates.len();
+        let mut declared = Vec::new();
+        for parameter in &binding.type_parameters {
+            let ty = self.fresh();
+            self.explicit_type_scope
+                .insert(parameter.name.clone(), ty.clone());
+            declared.push((parameter.name.clone(), ty, parameter.span));
+        }
+        let mut predicates = Vec::new();
+        for parameter in &binding.type_parameters {
+            for bound in &parameter.bounds {
+                let spelling = bound.path.join(".");
+                let trait_name = self.trait_scope.get(&spelling).cloned().ok_or_else(|| {
+                    self.error(bound.span, format!("unknown trait bound `{spelling}`"))
+                })?;
+                if trait_name == "Core.Monad.Monad" {
+                    return Err(self.error(
+                        bound.span,
+                        "generic Monad constraints are not implemented yet",
+                    ));
+                }
+                predicates.push(Predicate {
+                    trait_name,
+                    self_type: self.explicit_type_scope[&parameter.name].clone(),
+                });
+            }
+        }
+        self.given_predicates.extend(predicates.clone());
+        self.binding_depth += 1;
+        Ok(BindingSetup {
+            scope,
+            given_start,
+            declared,
+            predicates,
+            obligation_start: self.obligations.len(),
+            equality_start: self.projection_equalities.len(),
+        })
+    }
+
+    pub(super) fn end_generic_binding(&mut self, setup: BindingSetup) {
+        self.explicit_type_scope = setup.scope;
+        self.given_predicates.truncate(setup.given_start);
+        self.binding_depth -= 1;
+    }
+
+    pub(super) fn predicate_is_satisfied(
+        &self,
+        predicate: &Predicate,
+        span: Span,
+    ) -> Result<bool, Diagnostic> {
+        let ty = self.resolve(&predicate.self_type);
+        if matches!(ty, Type::Function(..)) {
+            return Err(self.error(span, "trait method dispatch requires a named Self type; function targets are not supported"));
+        }
+        let mut variables = BTreeSet::new();
+        ty.free_variables(&mut variables);
+        if !variables.is_empty() {
+            return Ok(false);
+        }
+        if let Type::Named { name, arguments } = &ty {
+            if !arguments.is_empty() {
+                return Err(self.error(span, "generic ordinary trait targets or unresolved projections are not supported here"));
+            }
+            if self
+                .trait_instances
+                .contains_key(&(predicate.trait_name.clone(), name.clone()))
+            {
+                return Ok(true);
+            }
+        }
+        Err(self.error(
+            span,
+            format!("no implementation of `{}` for `{ty}`", predicate.trait_name),
+        ))
+    }
+
+    fn validate_explicit_parameters(
+        &self,
+        environment: &Environment,
+        binding: &Binding,
+        ty: &Type,
+        annotations: &AnnotationVariables,
+        setup: &BindingSetup,
+    ) -> Result<(), Diagnostic> {
+        if setup.declared.is_empty() {
+            return Ok(());
+        }
+        let generalized = self.generalize(environment, ty).variables;
+        let mut distinct = BTreeSet::new();
+        for (name, variable, span) in &setup.declared {
+            let resolved = self.resolve(variable);
+            let Type::Variable(id) = resolved else {
+                return Err(self.error(
+                    *span,
+                    format!("explicit type parameter `'{name}` cannot specialize to {resolved}"),
+                ));
+            };
+            if !distinct.insert(id) {
+                return Err(self.error(
+                    *span,
+                    "explicit type parameters must remain universally distinct",
+                ));
+            }
+            if self.numeric_constraints.contains_key(&id) {
+                return Err(self.error(*span, "numeric operators on explicit type parameters require numeric trait bridges, which are not implemented yet"));
+            }
+            if !generalized.contains(&id) {
+                return Err(self.error(*span, "explicit type parameter is unused or constrained by a captured monomorphic value"));
+            }
+        }
+        for name in annotations.keys() {
+            if !setup.scope.contains_key(name)
+                && !setup
+                    .declared
+                    .iter()
+                    .any(|(declared, _, _)| declared == name)
+            {
+                return Err(self.error(
+                    binding.span,
+                    format!("undeclared explicit type parameter `'{name}`"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_generic_binding(
+        &mut self,
+        environment: &Environment,
+        binding: &Binding,
+        ty: &Type,
+        annotations: &AnnotationVariables,
+        setup: &BindingSetup,
+    ) -> Result<(), Diagnostic> {
+        self.validate_explicit_parameters(environment, binding, ty, annotations, setup)?;
+        let mut obligations: Vec<_> = self.obligations.drain(setup.obligation_start..).collect();
+        obligations.extend(
+            setup
+                .predicates
+                .iter()
+                .cloned()
+                .map(|predicate| Obligation {
+                    predicate,
+                    span: binding.span,
+                }),
+        );
+        let mut numeric = BTreeSet::new();
+        for obligation in &obligations {
+            self.resolve(&obligation.predicate.self_type)
+                .free_variables(&mut numeric);
+        }
+        self.default_numeric_variables(&numeric);
+        for obligation in &obligations {
+            self.predicate_is_satisfied(&obligation.predicate, obligation.span)?;
+        }
+        self.finish_projection_equalities(setup.equality_start)?;
+        self.validate_explicit_parameters(environment, binding, ty, annotations, setup)?;
+
+        let mut determined = BTreeSet::new();
+        fn bare_variables(ty: &Type, result: &mut BTreeSet<u32>) {
+            match ty {
+                Type::Variable(id) => {
+                    result.insert(*id);
+                }
+                Type::Named { arguments, .. } if !is_projection(ty) => {
+                    for argument in arguments {
+                        bare_variables(argument, result);
+                    }
+                }
+                Type::Function(a, b) => {
+                    bare_variables(a, result);
+                    bare_variables(b, result);
+                }
+                _ => {}
+            }
+        }
+        bare_variables(&self.resolve(ty), &mut determined);
+        let mut captured = BTreeSet::new();
+        for scheme in environment.values() {
+            let mut variables = BTreeSet::new();
+            self.resolve(&scheme.ty).free_variables(&mut variables);
+            for predicate in &scheme.predicates {
+                self.resolve(&predicate.self_type)
+                    .free_variables(&mut variables);
+            }
+            captured.extend(variables.difference(&scheme.variables).copied());
+        }
+        determined.extend(&captured);
+        let given: BTreeSet<_> = self
+            .given_predicates
+            .iter()
+            .map(|predicate| self.resolve_predicate(predicate))
+            .collect();
+        let mut predicates = BTreeSet::new();
+        for obligation in obligations {
+            let predicate = self.resolve_predicate(&obligation.predicate);
+            if self.predicate_is_satisfied(&predicate, obligation.span)? {
+                continue;
+            }
+            if !setup.declared.is_empty() && !given.contains(&predicate) {
+                return Err(self.error(
+                    obligation.span,
+                    format!(
+                        "undeclared trait bound: {} requires {}",
+                        predicate.self_type, predicate.trait_name
+                    ),
+                ));
+            }
+            let mut variables = BTreeSet::new();
+            predicate.self_type.free_variables(&mut variables);
+            if !variables.is_subset(&determined) {
+                return Err(self.error(obligation.span, "ambiguous trait constraint: Self is not determined by the function type; associated projections are not injective"));
+            }
+            if !variables.is_disjoint(&captured) {
+                self.obligations.push(Obligation {
+                    predicate: predicate.clone(),
+                    span: obligation.span,
+                });
+            }
+            predicates.insert(predicate);
+        }
+        self.binding_predicates
+            .insert(binding.span, predicates.into_iter().collect());
+        Ok(())
+    }
+
+    fn finish_projection_equalities(&mut self, start: usize) -> Result<(), Diagnostic> {
+        while self.projection_equalities.len() > start {
+            let (left, right, span) = self.projection_equalities.pop().unwrap();
+            let left = self.resolve(&left);
+            let right = self.resolve(&right);
+            if left == right {
+                continue;
+            }
+            if is_projection(&left) || is_projection(&right) {
+                return Err(self.error(span, format!("cannot prove associated type equality {left} = {right}; associated equality bounds are not implemented")));
+            }
+            self.unify(&left, &right, span)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_module_predicates(&mut self) -> Result<(), Diagnostic> {
+        for obligation in std::mem::take(&mut self.obligations) {
+            if !self.predicate_is_satisfied(&obligation.predicate, obligation.span)? {
+                return Err(self.error(
+                    obligation.span,
+                    "ambiguous monomorphic trait constraint at module boundary",
+                ));
+            }
+        }
+        self.finish_projection_equalities(0)
+    }
+
+    pub(super) fn ensure_public_predicate(
+        &self,
+        predicate: &Predicate,
+        span: Span,
+    ) -> Result<(), Diagnostic> {
+        if !self.traits[&predicate.trait_name].public {
+            return Err(self.error(
+                span,
+                format!(
+                    "public interface exposes private trait `{}`",
+                    predicate.trait_name
+                ),
+            ));
+        }
+        self.ensure_public_type(&predicate.self_type, span)
+    }
+}

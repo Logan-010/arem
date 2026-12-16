@@ -170,6 +170,17 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 #### Trait pipeline
 
+- [x] Infer ordinary trait predicates through let generalization and source imports.
+- [x] Check complete explicit bounds universally, without adding hidden bounds.
+- [x] Support qualified associated projections such as Combine.Output<'a>.
+- [x] Display constrained signatures and diagnose ambiguity, private bounds, and
+  unsupported generic executable dispatch without panics or partial output.
+- [x] Add checker/CLI regressions and preserve concrete dispatch and Monad behavior.
+- [x] Add examples/Constrained.arem and document checker-only generic dispatch;
+  331 workspace tests pass with `--test-threads=1`, strict Clippy passes, and
+  workspace rustfmt reports only pre-existing project.rs differences.
+- [ ] Extend executable specialization to inferred method predicates and projections.
+
 - [x] Implement approved ordinary static traits: Self, multiple associated types,
   trait-qualified concrete dispatch, and in-scope (not local-only) implementations.
 - [x] Preserve Monad/legacy unary-family checking; reject duplicate implementations across loaded modules.
@@ -185,11 +196,12 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Choose explicit Zero/One/signed capabilities and Rust-compatible floating abs/signum behavior.
 - [x] Record the design, migration impact, and remaining interoperability decisions in docs/numeric-traits.md.
 - [x] Parse explicit binding type parameters and qualified, multiple trait bounds with spans.
-- [x] Reject unsupported bound checking explicitly rather than silently ignoring constraints.
+- [x] Replace syntax-only header rejection with checked ordinary bounds; keep
+  unsupported generic Monad bounds and generic dispatch lowering explicit.
 - [x] Test header parsing, byte spans, malformed/duplicate bounds, documentation escaping,
   and CLI failure without output; workspace tests (280) and strict Clippy pass.
 - [x] Generalize trait declarations/implementations beyond the Monad-specific representation.
-- [ ] Resolve and infer trait predicates; preserve predicates through let generalization and imports.
+- [x] Resolve and infer ordinary trait predicates; preserve them through let generalization and imports.
 - [ ] Implement ordinary Core-to-Rust trait bridges and coherence/effect checks.
 - [x] Migrate primitive integer overflow behavior to Rust's overflow-check configuration.
 - [ ] Lower constrained functions in both native backends.

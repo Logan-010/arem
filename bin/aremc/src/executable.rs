@@ -590,6 +590,16 @@ impl Generator<'_> {
             ExprKind::Boolean(value) => Ok(value.to_string()),
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => {
+                if self.checked.modules[module]
+                    .generic_trait_methods
+                    .contains_key(&span)
+                {
+                    return Err(self.error(
+                        module,
+                        span,
+                        "generic trait-method executable specialization is not implemented yet",
+                    ));
+                }
                 let ty = self.ty(module, span, substitutions);
                 if let Some(method) = self.checked.modules[module].trait_methods.get(&span) {
                     let symbol = self.methods[method].clone();
@@ -761,7 +771,16 @@ fn specialize(template: &Type, actual: &Type, substitutions: &mut Substitutions)
         (Type::Variable(id), actual) if template != actual => {
             substitutions.insert(*id, actual.clone());
         }
-        (Type::Named { arguments: a, .. }, Type::Named { arguments: b, .. }) => {
+        (
+            Type::Named {
+                name: a_name,
+                arguments: a,
+            },
+            Type::Named {
+                name: b_name,
+                arguments: b,
+            },
+        ) if a_name == b_name => {
             for (a, b) in a.iter().zip(b) {
                 specialize(a, b, substitutions);
             }

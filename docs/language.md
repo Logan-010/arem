@@ -252,7 +252,8 @@ type/trait documentation, and documentation tests remain planned work.
   unchanged to the target; specialized implementations are not supported yet.
   Generic associated `Action<'a>` and bind signatures remain supported.
 - Ordinary static declarations and concrete dispatch extend this initial subset
-  as described below. Generic bounds, broader coherence, and Rust trait
+  as described below. Ordinary generic bounds and associated projections are
+  checked; broader coherence and Rust trait
   compatibility remain staged work; public Rust trait ABI lowering is not
   implemented yet.
 
@@ -260,14 +261,17 @@ type/trait documentation, and documentation tests remain planned work.
 types, checked concrete implementations, and trait-qualified calls in typed
 executables. Implementations require the trait in scope but need not be local
 to either the trait or target type; duplicate instances across loaded modules
-are rejected. Generic trait-predicate inference and Rust trait ABI lowering
-remain unimplemented.
+are rejected. The checker infers ordinary trait predicates through lets and
+imports, checks complete explicit bounds universally, and supports qualified
+associated projections such as `Combine.Output<'a>` (Self is the first argument).
+Generic trait-method executable specialization and Rust trait ABI lowering
+remain unimplemented; see [checker semantics and limits](traits.md#generic-bounds-and-associated-projections-checker).
 
 The next numeric-trait milestone has an [approved staged direction](numeric-traits.md):
 inline binding bounds, inferred constraints, Core bridges to Rust arithmetic
 traits, Rust-profile integer overflow, and explicit numeric capabilities.
-Binding headers such as `let min<'a: Ord> ...` are parsed and documented, but
-checking rejects them until constraints can be enforced. Rust-profile integer
+Binding headers such as `let helper<'a: Trait> ...` are checked against their
+complete declared bounds. Rust-profile integer
 arithmetic is implemented; generic numeric inference and source-defined Rust
 trait bridges remain future work.
 
@@ -477,7 +481,8 @@ and explicit conversion facilities remain deferred.
 
 The checker additionally supports ordinary algebraic/wrapper/marker types, opacity,
 qualified imported types, explicit foreign declarations, and the initial
-source-defined Monad subset and ordinary concrete static traits. Blanket `open rust` imports, general trait bounds,
+source-defined Monad subset, ordinary static traits, and ordinary trait-bound inference.
+Blanket `open rust` imports, generic Monad constraints,
 mutual recursion, and explicit higher-rank polymorphism are not checked yet.
 Unsupported features and unknown imported values are errors,
 not silently accepted externals. A successful check is not a successful
@@ -593,7 +598,7 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 
 Polymorphic value initializers (including function aliases and generic partial
 applications), unresolved concrete closure types,
-general trait constraints, borrowed foreign signatures, mutable cells, concurrency,
+generic trait-method specialization, borrowed foreign signatures, mutable cells, concurrency,
 and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported
 lowering is diagnosed before output creation, not deferred to a Rust type error.

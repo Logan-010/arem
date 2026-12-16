@@ -5,8 +5,10 @@ The first stage adds binding-header syntax and preserves it in documentation.
 Primitive arithmetic now follows the approved Rust-profile overflow policy.
 The [ordinary static trait slice](traits.md) now supports `Self`, associated types,
 checked concrete implementations, and trait-qualified executable dispatch.
-The checker **rejects explicit generic headers**, including unbounded ones, until
-it can enforce their semantics. Existing inferred polymorphism is unchanged.
+The checker now infers ordinary trait predicates and enforces complete explicit
+generic headers, including unbounded universal parameters. Qualified associated
+projections use `Combine.Output<'a>`, with Self as the first argument.
+Generic trait-method executable specialization remains a separate backend stage.
 
 ## Approved direction
 
@@ -46,8 +48,8 @@ it can enforce their semantics. Existing inferred polymorphism is unchanged.
 
 ## Current behavior versus target
 
-No trait predicates are currently inferred, resolved, or lowered for numeric
-operators. Unannotated numeric functions still default to `I32`; Core.Cmp and
+Ordinary trait-method predicates are inferred, but numeric operators do not yet
+infer trait bounds. Unannotated numeric functions still default to `I32`; Core.Cmp and
 Core.Num remain I32-specific. Both backends now emit native Rust arithmetic
 trait calls (`core::ops::Add::add`, `Sub::sub`, `Mul::mul`, `Div::div`, and
 `Neg::neg`). For primitive integers these inherit Rust's overflow-check setting;
@@ -81,22 +83,23 @@ does not come from mechanically generalizing that implementation: comparison
 branches would mishandle NaN and signed zero. Signed integer abs at the minimum
 value already follows the Rust-profile overflow policy through ordinary negation.
 
-The parser currently accepts named trait bounds, not parameterized trait bounds
-or associated-output equalities. It preserves parameter/bound byte spans and
-rejects duplicate parameters, duplicate bounds on one parameter, and malformed
-headers. Existing type/implementation headers are unchanged. `aremdoc` is
-syntax-based and may document these headers even though checking rejects them.
+Binding headers accept named trait bounds, not parameterized trait bounds or
+associated-output equalities. Their parameters are checked universally and their
+bounds must justify all generic trait operations in the body. Unknown, duplicate,
+and missing bounds are diagnosed. Qualified projections support generic
+associated arguments, with Self first. Existing type/implementation headers are
+unchanged; `aremdoc` remains syntax-based.
 
 ## Implementation sequence
 
-1. Preserve explicit generic parameters and bounds in the syntax tree. Reject
-   checking rather than treating bounds or explicit quantification as comments.
+1. Implemented: preserve generic parameters/bounds in the syntax tree and enforce
+   their ordinary-trait contracts rather than treating them as comments.
 2. Implemented: ordinary static methods, `Self`, multiple associated types, and
    concrete executable dispatch, while preserving the existing Monad path.
-3. Resolve trait identities and introduce predicates in schemes. Instantiate,
-   substitute, generalize, and propagate predicates across local bindings and
-   imports. Explicit universal parameters must be checked rigidly, not unified
-   with a convenient concrete type.
+3. Implemented in the checker: instantiate, substitute, generalize, and propagate
+   ordinary predicates through lets and imports; preserve associated projections.
+   Explicit universal parameters cannot specialize to convenient concrete types,
+   merge with each other, or acquire undeclared bounds.
 4. Implement ordinary Core Rust bridges, trait obligations and coherence checks,
    and public-interface visibility checks. Preserve the IO purity boundary.
 5. Lower constrained definitions and calls in both native backends. Use native
@@ -117,8 +120,9 @@ syntax-based and may document these headers even though checking rejects them.
   Generic targets, supertraits, and how Rust bridges assert purity for arbitrary implementations
   still need design.
   A Rust arithmetic trait bound alone does not guarantee a pure implementation.
-- How explicit bounds constrain an otherwise inferred signature, constraint
-  ambiguity diagnostics, literal-to-generic conversion, and Zero/One APIs.
+- Complete explicit bounds and qualified projection syntax are settled and
+  checked. Generic associated equality-bound syntax, literal-to-generic conversion,
+  and Zero/One APIs still require design.
 - Public Rust ABI details, borrowing/ownership for comparison methods, and which
   nonnumeric Rust types can satisfy Core ordering/arithmetic capabilities.
 

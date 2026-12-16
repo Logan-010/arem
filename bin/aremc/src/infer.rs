@@ -1,7 +1,8 @@
 //! Let-polymorphic inference with source imports, nominal wrappers, explicit
 //! foreign signatures, and source-defined associated action families.
 //!
-//! General trait constraints and automatic Rust import discovery are deferred.
+//! Ordinary trait predicates and qualified associated projections are inferred.
+//! Rust trait bridges, generic Monad constraints, and automatic Rust imports are deferred.
 //! In particular, an unknown name never acquires a guessed type.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +14,7 @@ use crate::lexer::Span;
 use crate::project::{Project, ProjectError};
 use crate::syntax::{self, Binding, Expr, ExprKind, Item, Module, TypeKind};
 
+mod constraints;
 mod declarations;
 mod imports;
 mod numbers;
@@ -94,7 +96,11 @@ impl Type {
                 }
             }
             Self::Named { name, arguments } => {
-                write!(f, "{}", if name == "Core.IO.IO" { "IO" } else { name })?;
+                if let Some((trait_name, associated)) = traits::projection_parts(name) {
+                    write!(f, "{trait_name}.{associated}")?;
+                } else {
+                    write!(f, "{}", if name == "Core.IO.IO" { "IO" } else { name })?;
+                }
                 if !arguments.is_empty() {
                     write!(f, "<")?;
                     for (index, argument) in arguments.iter().enumerate() {
@@ -134,7 +140,35 @@ pub struct CheckedBinding {
     pub public: bool,
     pub name: String,
     pub ty: Type,
+    pub predicates: Vec<Predicate>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Predicate {
+    pub trait_name: String,
+    pub self_type: Type,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericTraitMethod {
+    pub trait_name: String,
+    pub method: String,
+    pub self_type: Type,
+}
+
+impl fmt::Display for CheckedBinding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names = BTreeMap::new();
+        write!(f, "{} : ", self.name)?;
+        self.ty.format(f, &mut names, false)?;
+        for (index, predicate) in self.predicates.iter().enumerate() {
+            write!(f, "{}", if index == 0 { " where " } else { ", " })?;
+            predicate.self_type.format(f, &mut names, false)?;
+            write!(f, ": {}", predicate.trait_name)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +186,7 @@ pub struct CheckedModule {
     pub trait_exports: BTreeMap<String, String>,
     pub bind_methods: BTreeMap<Span, MethodRef>,
     pub trait_methods: BTreeMap<Span, MethodRef>,
+    pub generic_trait_methods: BTreeMap<Span, GenericTraitMethod>,
     pub foreign_errors: BTreeMap<Span, Type>,
 }
 
@@ -160,6 +195,7 @@ struct Scheme {
     variables: BTreeSet<u32>,
     ty: Type,
     constructor: Option<String>,
+    predicates: Vec<Predicate>,
 }
 
 impl Scheme {
@@ -168,6 +204,7 @@ impl Scheme {
             variables: BTreeSet::new(),
             ty,
             constructor: None,
+            predicates: Vec::new(),
         }
     }
 }
@@ -249,7 +286,15 @@ struct Inferencer {
     implemented_traits: BTreeSet<(String, String)>,
     associated_aliases: BTreeMap<String, traits::TypeAlias>,
     pending_trait_methods: Vec<traits::PendingMethod>,
+    deferred_trait_methods: Vec<traits::PendingMethod>,
     trait_methods: BTreeMap<Span, MethodRef>,
+    generic_trait_methods: BTreeMap<Span, GenericTraitMethod>,
+    obligations: Vec<traits::Obligation>,
+    projection_equalities: Vec<(Type, Type, Span)>,
+    binding_predicates: BTreeMap<Span, Vec<Predicate>>,
+    explicit_type_scope: AnnotationVariables,
+    given_predicates: Vec<Predicate>,
+    binding_depth: usize,
 }
 
 impl Inferencer {
@@ -265,10 +310,17 @@ impl Inferencer {
                 .substitutions
                 .get(id)
                 .map_or_else(|| ty.clone(), |ty| self.resolve(ty)),
-            Type::Named { name, arguments } => Type::Named {
-                name: name.clone(),
-                arguments: arguments.iter().map(|ty| self.resolve(ty)).collect(),
-            },
+            Type::Named { name, arguments } => {
+                let arguments: Vec<_> = arguments.iter().map(|ty| self.resolve(ty)).collect();
+                if let Some(expanded) = self.expand_projection(name, &arguments) {
+                    self.resolve(&expanded)
+                } else {
+                    Type::Named {
+                        name: name.clone(),
+                        arguments,
+                    }
+                }
+            }
             Type::Function(argument, result) => {
                 Type::function(self.resolve(argument), self.resolve(result))
             }
@@ -306,6 +358,10 @@ impl Inferencer {
                 self.unify(a, c, span)?;
                 self.unify(b, d, span)
             }
+            _ if traits::is_projection(&left) || traits::is_projection(&right) => {
+                self.projection_equalities.push((left, right, span));
+                Ok(())
+            }
             (
                 Type::Named {
                     name: a,
@@ -335,11 +391,14 @@ impl Inferencer {
         for scheme in environment.values() {
             let mut free = BTreeSet::new();
             self.resolve(&scheme.ty).free_variables(&mut free);
+            for predicate in &scheme.predicates {
+                self.resolve(&predicate.self_type).free_variables(&mut free);
+            }
             for variable in free.difference(&scheme.variables) {
                 variables.remove(variable);
             }
         }
-        // Numeric constraints are monomorphic until native trait bounds exist.
+        // Numeric constraints are monomorphic until numeric trait bridges exist.
         // Keep them weak, allowing later context in this module to determine
         // their concrete type before final I32/F64 defaulting.
         variables.retain(|variable| !self.numeric_constraints.contains_key(variable));
@@ -347,15 +406,35 @@ impl Inferencer {
             variables,
             ty,
             constructor: None,
+            predicates: Vec::new(),
         }
     }
 
+    fn generalize_binding(&self, environment: &Environment, ty: &Type, span: Span) -> Scheme {
+        let mut scheme = self.generalize(environment, ty);
+        scheme.predicates = self
+            .binding_predicates
+            .get(&span)
+            .cloned()
+            .unwrap_or_default();
+        scheme
+    }
+
     fn instantiate(&mut self, scheme: &Scheme) -> Type {
-        let replacements = scheme
+        let replacements: BTreeMap<_, _> = scheme
             .variables
             .iter()
             .map(|id| (*id, self.fresh()))
             .collect();
+        for predicate in &scheme.predicates {
+            self.obligations.push(traits::Obligation {
+                predicate: Predicate {
+                    trait_name: predicate.trait_name.clone(),
+                    self_type: self.resolve(&predicate.self_type).replace(&replacements),
+                },
+                span: Span { start: 0, end: 0 },
+            });
+        }
         self.resolve(&scheme.ty).replace(&replacements)
     }
 
@@ -503,11 +582,12 @@ impl Inferencer {
                             binding.span,
                         )?;
                     }
-                    let scheme = self.generalize(&environment, &ty);
+                    let scheme = self.generalize_binding(&environment, &ty, binding.span);
                     bindings.push(CheckedBinding {
                         public: binding.public,
                         name: binding.name.clone(),
                         ty: scheme.ty.clone(),
+                        predicates: scheme.predicates.clone(),
                         span: binding.span,
                     });
                     if binding.public {
@@ -538,6 +618,7 @@ impl Inferencer {
                         public: declaration.public,
                         name: declaration.name.clone(),
                         ty,
+                        predicates: Vec::new(),
                         span: declaration.span,
                     });
                     environment.insert(declaration.name.clone(), scheme.clone());
@@ -561,11 +642,24 @@ impl Inferencer {
             }
         }
         self.finish_numbers()?;
+        self.finish_deferred_trait_methods()?;
+        self.finish_module_predicates()?;
         self.finish_matches()?;
         for binding in &mut bindings {
             binding.ty = self.resolve(&binding.ty);
+            let mut predicates = Vec::new();
+            for predicate in &binding.predicates {
+                let predicate = self.resolve_predicate(predicate);
+                if !self.predicate_is_satisfied(&predicate, binding.span)? {
+                    predicates.push(predicate);
+                }
+            }
+            binding.predicates = predicates;
             if binding.public {
                 self.ensure_public_type(&binding.ty, binding.span)?;
+                for predicate in &binding.predicates {
+                    self.ensure_public_predicate(predicate, binding.span)?;
+                }
             }
         }
         for item in &module.items {
@@ -606,6 +700,7 @@ impl Inferencer {
             .into_iter()
             .map(|(span, pattern)| (span, pattern.resolve(self)))
             .collect();
+        self.binding_predicates.clear();
         Ok((
             CheckedModule {
                 import_values,
@@ -619,6 +714,7 @@ impl Inferencer {
                 trait_exports,
                 bind_methods: std::mem::take(&mut self.bind_methods),
                 trait_methods: std::mem::take(&mut self.trait_methods),
+                generic_trait_methods: std::mem::take(&mut self.generic_trait_methods),
                 foreign_errors: std::mem::take(&mut self.foreign_errors),
             },
             exports,
@@ -639,12 +735,6 @@ impl Inferencer {
         binding: &Binding,
         expected: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        if let Some(parameter) = binding.type_parameters.first() {
-            return Err(self.error(
-                parameter.span,
-                "explicit binding type parameters and trait bounds are not supported by the type checker yet",
-            ));
-        }
         if binding.recursive && binding.parameters.is_empty() && !is_function(&binding.value) {
             return Err(self.error(
                 binding.span,
@@ -659,7 +749,8 @@ impl Inferencer {
         } else {
             None
         };
-        let mut annotations = AnnotationVariables::new();
+        let setup = self.begin_generic_binding(binding)?;
+        let mut annotations = self.explicit_type_scope.clone();
         let pending_start = self.pending_trait_methods.len();
         let parameters = self.parameters(&mut local, &binding.parameters, &mut annotations)?;
         let mut ty = self.expression(&local, &binding.value, &mut annotations)?;
@@ -676,7 +767,9 @@ impl Inferencer {
         if let Some(recursive_type) = recursive_type {
             self.unify(&recursive_type, &ty, binding.span)?;
         }
+        self.finish_generic_binding(environment, binding, &ty, &annotations, &setup)?;
         self.finish_trait_methods(pending_start)?;
+        self.end_generic_binding(setup);
         let ty = self.resolve(&ty);
         self.binding_types.insert(binding.span, ty.clone());
         Ok(ty)
@@ -729,6 +822,11 @@ impl Inferencer {
                 self.annotation(result, variables)?,
             )),
             TypeKind::Named { path, arguments } => {
+                if let Some(ty) =
+                    self.projection_annotation(path, arguments, annotation.span, variables)?
+                {
+                    return Ok(ty);
+                }
                 let spelling = path.join(".");
                 let name = self
                     .type_scope
@@ -782,7 +880,12 @@ impl Inferencer {
             ExprKind::Name(path) => {
                 let name = path.join(".");
                 if let Some(scheme) = environment.get(&name) {
-                    Ok(self.instantiate(scheme))
+                    let start = self.obligations.len();
+                    let ty = self.instantiate(scheme);
+                    for obligation in &mut self.obligations[start..] {
+                        obligation.span = span;
+                    }
+                    Ok(ty)
                 } else {
                     self.trait_method(path, span)
                 }
@@ -809,7 +912,7 @@ impl Inferencer {
             }
             ExprKind::Let { binding, body } => {
                 let ty = self.binding(environment, binding)?;
-                let scheme = self.generalize(environment, &ty);
+                let scheme = self.generalize_binding(environment, &ty, binding.span);
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), scheme);
                 self.expression(&local, body, annotations)
@@ -842,6 +945,7 @@ impl Inferencer {
                     variables: instance.variables,
                     ty: instance.bind_type,
                     constructor: None,
+                    predicates: Vec::new(),
                 });
                 let expected = Type::function(
                     action_type,
