@@ -1,0 +1,20 @@
+-- Explicit bootstrap prelude. This is not automatically opened.
+-- Ordinary opens do not re-export names, so these are real forwarding bindings.
+open Core.Bool
+open Core.Cmp
+open Core.Num
+
+(** Negates a boolean. See Core.Bool.not. *)
+let not (value : Bool) : Bool = Core.Bool.not value
+
+(** Returns the smaller integer. See Core.Cmp.min. *)
+let min (left : Int) (right : Int) : Int = Core.Cmp.min left right
+
+(** Returns the larger integer. See Core.Cmp.max. *)
+let max (left : Int) (right : Int) : Int = Core.Cmp.max left right
+
+(** Returns the absolute integer value. See Core.Num.abs. *)
+let abs (value : Int) : Int = Core.Num.abs value
+
+(** Returns the integer's sign. See Core.Num.signum. *)
+let signum (value : Int) : Int = Core.Num.signum value

@@ -6,6 +6,7 @@ pub mod infer;
 pub mod lexer;
 pub mod parser;
 pub mod project;
+pub mod stdlib;
 pub mod syntax;
 
 /// Parse and check one source module without executing code or loading imports.

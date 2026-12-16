@@ -29,6 +29,8 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Record approved decisions and executable examples in `docs/language.md`.
 - [x] Record approved requirements and distinguish unresolved details in `docs/language.md`.
 - [x] Record native Rust-style traits as a core language requirement.
+- [x] Identify `Core/` as Arem's Rust-inspired PascalCase standard library.
+- [x] Record tree shaking, matching expressions, and Rust macro calls as long-term goals in `docs/roadmap.md`.
 - [ ] Design native trait declarations, implementations, bounds, and Rust interoperability.
 - [x] Add `--` line comments alongside nested OCaml block comments.
 - [x] Record `aremdoc` as a required app and document its initial comment convention.
@@ -57,11 +59,31 @@ user before treating a proposed syntax or semantic rule as settled.
 - [x] Test tokens, precedence, types, diagnostics, and generated Rust for the initial subset.
 - [x] Compile and run generated Rust libraries and separate Rust consumers in integration tests.
 - [x] Preserve lexical shadowing and diagnose unsupported lowering before creating output files.
+- [x] Add first-order function reachability rooted at public entry exports, pruning dead helpers/modules.
+- [ ] Extend tree shaking to generic specializations, types/traits, executable initialization, and macro references.
+- [ ] Design and implement switch/match/case-style expressions with exhaustiveness checks.
+- [ ] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
 - [ ] Extend native lowering to polymorphism, higher-order functions, and partial applications.
 - [ ] Implement strict top-level value initialization and the IO executable entry point.
 - [ ] Settle integer semantics, persistent-value sharing, and the public Rust module/ownership mapping.
 
-## 3. Core trait system
+## 3. Standard library (`Core`)
+
+- [x] Bundle registered Arem sources under the reserved `Core` import namespace.
+- [x] Use PascalCase source paths and child modules: Core.Bool, Core.Cmp, Core.Num, Core.Prelude.
+- [x] Add pure boolean, integer comparison, and numeric helper modules.
+- [x] Add an explicit bootstrap prelude without implicitly injecting value names.
+- [x] Share builtin type arities/native mappings between checking and lowering.
+- [x] Check and emit Core through the normal compiler pipeline.
+- [x] Test relocated compiler binaries, namespace isolation, boundary values, and strict calls.
+- [x] Generate bundled-module documentation with `aremdoc --core MODULE`.
+- [ ] Add trait-based Clone/Copy/Eq/Ord, operators, and conversions.
+- [ ] Add Option/Result with algebraic types and pattern matching.
+- [ ] Add generic iterators, strings/collections, and formatting.
+- [ ] Add IO/IOVar/MVar APIs after safe effect/concurrency runtime support.
+- [ ] Settle automatic prelude contents and long-term module/API compatibility.
+
+## 4. Native trait system
 
 - [ ] Agree on trait/implementation syntax and the initial supported subset.
 - [ ] Represent native and imported traits in name resolution and type checking.
@@ -69,28 +91,28 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Lower native trait declarations/implementations to Rust traits.
 - [ ] Test generic trait-constrained functions and Rust trait interoperability.
 
-## 4. Project tooling (`aremgo`)
+## 5. Project tooling (`aremgo`)
 
 - [ ] Specify a project manifest and dependency model.
 - [ ] Scaffold projects without overwriting existing files.
 - [ ] Add build, run, and test workflows backed by Cargo.
 - [ ] Test generated layouts, failure cases, and the full build pipeline.
 
-## 5. Formatter (`aremfmt`)
+## 6. Formatter (`aremfmt`)
 
 - [ ] Define canonical formatting for the approved syntax.
 - [ ] Implement formatting with shared syntax infrastructure.
 - [ ] Preserve comments and expose a check-only mode.
 - [ ] Test snapshots, idempotence, and parse/format round trips.
 
-## 6. Language server (`aremlsp`)
+## 7. Language server (`aremlsp`)
 
 - [ ] Implement LSP initialization, shutdown, and document synchronization.
 - [ ] Publish compiler diagnostics with correct source ranges.
 - [ ] Add hover, navigation, and completion incrementally.
 - [ ] Test protocol exchanges and document updates.
 
-## 7. Documentation generator (`aremdoc`)
+## 8. Documentation generator (`aremdoc`)
 
 - [x] Add the fifth binary crate to Cargo and Nix package configuration.
 - [x] Generate HTML for top-level bindings and explicit signatures in one module.
@@ -104,7 +126,7 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Document types, native traits, implementations, and foreign interfaces.
 - [ ] Implement documentation tests and integrate with `aremgo`.
 
-## 8. Expand and harden
+## 9. Expand and harden
 
 - [ ] Add agreed language features incrementally, with regression tests.
 - [ ] Exercise Rust interoperability and effect-safety boundaries.

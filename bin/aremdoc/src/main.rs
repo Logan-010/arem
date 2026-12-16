@@ -7,8 +7,10 @@ use std::process::ExitCode;
 const HELP: &str = "aremdoc — generate HTML documentation for one Arem source module
 
 Usage: aremdoc [OPTIONS] SOURCE.arem
+       aremdoc --core MODULE [OPTIONS]
 
 Options:
+      --core MODULE Document a bundled module (for example Core.Cmp)
   -o, --output DIR  Output directory (default: target/aremdoc)
   -h, --help        Print help
   -V, --version     Print version
@@ -30,6 +32,7 @@ fn main() -> ExitCode {
 fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut arguments = arguments;
     let mut source = None;
+    let mut core = None;
     let mut output = PathBuf::from("target/aremdoc");
     let mut positional_only = false;
     while let Some(argument) = arguments.next() {
@@ -59,6 +62,21 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                 output = PathBuf::from(value);
                 continue;
             }
+            if argument == "--core" {
+                let value = arguments
+                    .next()
+                    .ok_or("expected a module name after --core")?;
+                let value = value
+                    .into_string()
+                    .map_err(|_| "Core module names must be UTF-8")?;
+                if value.starts_with('-') {
+                    return Err("expected a module name after --core".into());
+                }
+                if core.replace(value).is_some() {
+                    return Err("expected exactly one Core module".into());
+                }
+                continue;
+            }
             if argument.to_string_lossy().starts_with('-') {
                 return Err(format!(
                     "unknown option {}; use --help for usage",
@@ -70,18 +88,35 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             return Err("expected exactly one source file".into());
         }
     }
-    let path = source.ok_or("missing source file; use --help for usage")?;
-    if path.extension().is_none_or(|extension| extension != "arem") {
-        return Err("source file must have an .arem extension".into());
-    }
-    let source = fs::read_to_string(&path)
-        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-    let name = path.file_stem().unwrap().to_string_lossy();
+    let (name, source, label) = match (source, core) {
+        (Some(_), Some(_)) => return Err("choose a source file or --core MODULE, not both".into()),
+        (None, None) => {
+            return Err("missing source file or --core MODULE; use --help for usage".into());
+        }
+        (None, Some(name)) => {
+            let parts: Vec<_> = name.split('.').map(str::to_owned).collect();
+            let module = aremc::stdlib::find(&parts)
+                .ok_or_else(|| format!("unknown Core module `{name}`"))?;
+            (name, module.source.to_owned(), module.path.to_owned())
+        }
+        (Some(path), None) => {
+            if path.extension().is_none_or(|extension| extension != "arem") {
+                return Err("source file must have an .arem extension".into());
+            }
+            let source = fs::read_to_string(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            (
+                path.file_stem().unwrap().to_string_lossy().into_owned(),
+                source,
+                path.display().to_string(),
+            )
+        }
+    };
     let html = aremdoc::render_module(&name, &source).map_err(|error| {
         let prefix = &source[..error.span.start];
         let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
         let column = prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1;
-        format!("{}:{line}:{column}: {}", path.display(), error.message)
+        format!("{label}:{line}:{column}: {}", error.message)
     })?;
     // Validate the entire source before creating or changing output files.
     fs::create_dir_all(&output)

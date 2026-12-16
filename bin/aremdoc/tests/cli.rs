@@ -170,3 +170,49 @@ fn option_terminator_allows_positional_input() {
             .success()
     );
 }
+
+#[test]
+fn documents_bundled_core_without_any_input_file() {
+    let fixture = Fixture::new();
+    let output = fixture.command(&["--core", "Core.Cmp", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    assert!(html.contains("Module Core.Cmp"));
+    assert!(html.contains("Returns the smaller of two integers."));
+    assert!(html.contains("let min (left : Int) (right : Int) : Int"));
+    assert!(!fixture.root.join("Core").exists());
+}
+
+#[test]
+fn bundled_prelude_documentation_contains_its_public_wrappers() {
+    let fixture = Fixture::new();
+    let output = fixture.command(&["--core", "Core.Prelude", "-o", "docs"]);
+    assert!(output.status.success());
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    for name in ["not", "min", "max", "abs", "signum"] {
+        assert!(html.contains(&format!("<h2>{name}</h2>")));
+    }
+}
+
+#[test]
+fn invalid_core_arguments_do_not_create_output() {
+    let fixture = Fixture::new();
+    fixture.source("let x = 1");
+    for arguments in [
+        vec!["--core"],
+        vec!["--core", "--help"],
+        vec!["--core", "Core.Missing"],
+        vec!["--core", "Core.cmp"],
+        vec!["--core", "core.cmp"],
+        vec!["--core", "Core.Cmp", "Example.arem"],
+        vec!["--core", "Core.Cmp", "--core", "Core.Bool"],
+    ] {
+        let output = fixture.command(&arguments);
+        assert!(!output.status.success(), "accepted {arguments:?}");
+        assert!(!fixture.root.join("target").exists());
+    }
+}

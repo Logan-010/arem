@@ -1,0 +1,131 @@
+//! Bundled Arem standard-library sources; independent of runtime install paths.
+//!
+//! Keep this registry explicit so accidental files or traversal paths cannot
+//! become standard modules. Every entry uses the ordinary parser and checker.
+
+use std::path::Path;
+
+/// Compiler-known types during bootstrap. These remain available without
+/// opening the value prelude; IO constructors do not imply implemented effects.
+pub struct BuiltinType {
+    pub name: &'static str,
+    pub arity: usize,
+    pub native_rust: Option<&'static str>,
+}
+
+pub static BUILTIN_TYPES: &[BuiltinType] = &[
+    BuiltinType {
+        name: "Int",
+        arity: 0,
+        native_rust: Some("i64"),
+    },
+    BuiltinType {
+        name: "Bool",
+        arity: 0,
+        native_rust: Some("bool"),
+    },
+    BuiltinType {
+        name: "String",
+        arity: 0,
+        native_rust: Some("::std::string::String"),
+    },
+    BuiltinType {
+        name: "Char",
+        arity: 0,
+        native_rust: Some("char"),
+    },
+    BuiltinType {
+        name: "Unit",
+        arity: 0,
+        native_rust: Some("()"),
+    },
+    BuiltinType {
+        name: "IO",
+        arity: 1,
+        native_rust: None,
+    },
+    BuiltinType {
+        name: "IOVar",
+        arity: 1,
+        native_rust: None,
+    },
+    BuiltinType {
+        name: "MVar",
+        arity: 1,
+        native_rust: None,
+    },
+];
+
+pub fn builtin_type(name: &str) -> Option<&'static BuiltinType> {
+    BUILTIN_TYPES.iter().find(|ty| ty.name == name)
+}
+
+pub struct CoreModule {
+    pub name: &'static [&'static str],
+    /// Virtual source ID, also used in diagnostics.
+    pub path: &'static str,
+    pub source: &'static str,
+}
+
+pub static CORE_MODULES: &[CoreModule] = &[
+    CoreModule {
+        name: &["Core"],
+        path: "Core/Core.arem",
+        source: include_str!("../../../Core/Core.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Bool"],
+        path: "Core/Bool.arem",
+        source: include_str!("../../../Core/Bool.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Cmp"],
+        path: "Core/Cmp.arem",
+        source: include_str!("../../../Core/Cmp.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Num"],
+        path: "Core/Num.arem",
+        source: include_str!("../../../Core/Num.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Prelude"],
+        path: "Core/Prelude.arem",
+        source: include_str!("../../../Core/Prelude.arem"),
+    },
+];
+
+pub fn find(name: &[String]) -> Option<&'static CoreModule> {
+    CORE_MODULES.iter().find(|module| {
+        name.iter()
+            .map(String::as_str)
+            .eq(module.name.iter().copied())
+    })
+}
+
+pub(crate) fn by_path(path: &Path) -> Option<&'static CoreModule> {
+    CORE_MODULES
+        .iter()
+        .find(|module| path == Path::new(module.path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn builtin_types_are_unique_and_effect_types_have_no_native_lowering() {
+        let mut names = BTreeSet::new();
+        for ty in BUILTIN_TYPES {
+            assert!(names.insert(ty.name));
+        }
+        for name in ["IO", "IOVar", "MVar"] {
+            let ty = builtin_type(name).unwrap();
+            assert_eq!(ty.arity, 1);
+            assert!(ty.native_rust.is_none());
+        }
+        assert_eq!(builtin_type("Int").unwrap().native_rust, Some("i64"));
+        assert!(builtin_type("Missing").is_none());
+    }
+}

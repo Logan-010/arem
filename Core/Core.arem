@@ -1,0 +1,4 @@
+(** Arem's standard library.
+
+    Open a child module such as Core.Cmp, or explicitly open Core.Prelude.
+    The root introduces no values by itself. *)

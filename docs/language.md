@@ -70,6 +70,44 @@ open rust Rayon.Prelude
   ownership, trait resolution, and manifest dependencies still need design work.
 - No automatic conversion of a Rust call into a trusted pure Arem call.
 
+### Standard library
+
+- `Core` is Arem's standard library, with PascalCase module names, Rust-inspired
+  organization, and a planned trait-centric API. It is not the Rust `core` crate, nor a promise of
+  Rust API parity or Rust's allocation-free `no_std` boundary.
+- Keep native traits, primitive operations, optional/error types, iteration,
+  formatting, and the effect/concurrency facilities in the standard-library plan.
+  Language/compiler support must precede exposing their APIs.
+
+The initial `Core/` sources provide pure `Core.Bool`, `Core.Cmp`, and `Core.Num`
+functions, plus explicit forwarding bindings in `Core.Prelude`. `open Core`
+loads an empty root module; child modules and the prelude must be opened
+explicitly. There is no automatic value prelude in this bootstrap implementation.
+Builtin types remain compiler-known independently of value imports, with their
+arities/native mappings in the shared standard-library type catalog.
+
+Bundle registered `.arem` sources into the compiler. The reserved PascalCase
+`Core` prefix resolves only through this registry, independently of project roots
+and the compiler executable's location. Unknown modules are errors; local files
+must not replace standard modules. Bundled modules use virtual source IDs such
+as `Core/Cmp.arem` and carry source text for diagnostics. Core sources pass
+through the normal parser, type checker, and Rust backend, not trusted foreign
+function declarations. Rebuild the tools after changing bundled sources.
+
+Current numeric/comparison helpers are `Int`-specific, pending native trait and
+generic backend support. `abs` inherits the backend's checked-i64 overflow
+behavior. Boolean helper calls evaluate both arguments strictly; only the
+language's `&&` and `||` operators short-circuit argument expressions.
+
+`aremdoc --core Core.Cmp` generates documentation directly from the bundled source.
+It remains single-module syntax documentation, not a project-wide standard-library
+reference with type/trait resolution. See `Core/README.md` for the current API
+and planned scope.
+
+Lowercase Arem `core` paths are not compatibility aliases; they are ordinary
+project paths. Rust's external crate name `core` is not renamed. Value/function
+names remain snake_case; the documentation flag remains `--core`.
+
 ### Comments and documentation
 
 - `--` starts a line comment, ending at a newline or end of file.
@@ -121,13 +159,15 @@ Rust, final visibility syntax, and cyclic-module support still need design work.
 The initial file loader uses the following bootstrap policies:
 
 - The source root defaults to the canonical entry file's directory.
-  `--source-root DIR` overrides it. All imports, including those in dependencies,
+  `--source-root DIR` overrides it. Project imports, including those in dependencies,
   resolve from this fixed root, not relative to each importing file.
+- The reserved `Core` namespace instead resolves to bundled standard-library
+  sources and is independent of this filesystem root.
 - Opening a child loads the exact child file; no parent `.arem` file is required
   or implicitly loaded. Only reachable modules are read.
 - Check dependencies before their importers, caching each canonical source file
   once. Reject import cycles with a source-located dependency-chain diagnostic.
-- Imported symlinks must resolve inside the source root. An explicit entry file
+- Imported project symlinks must resolve inside the source root. An explicit entry file
   may be outside an explicitly chosen root; that root controls its imports.
 - `open Module.Sub` makes that module's exported values available both as
   unqualified names and as `Module.Sub.value`. Names become available at the
@@ -219,13 +259,14 @@ do not leave an output file or partial Rust on stdout.
 
 The initial supported subset is deliberately narrower than the checker:
 
-- Every reachable top-level binding must define a monomorphic function using
-  positional parameters. Parameter and result types must be primitive.
+- Loaded top-level bindings must be function declarations: strict top-level value
+  initialization is not implemented. Only call-reachable functions are lowered;
+  those functions must be monomorphic with positional primitive parameters/results.
 - Support literals, unary/binary operators, conditionals, local non-function
   values, optional annotations, fully applied named calls, recursion, and source
   imports. Rust signatures use ordinary multi-argument native functions for
   fully applied curried Arem calls.
-- Lower each source file into a private generated Rust module. Use unique
+- Lower each live source file into a private generated Rust module. Use unique
   internal identifiers to preserve lexical scopes and shadowing. The entry
   file's final own functions are re-exported as the public Rust API. Dependency
   namespaces are not yet a stable public Rust interface.
@@ -248,10 +289,24 @@ The initial supported subset is deliberately narrower than the checker:
   are disabled. This makes the prototype independent of build profile, without
   settling final language-wide numeric/error semantics.
 
-Polymorphic functions, higher-order signatures, anonymous/local functions,
+Reachable polymorphic functions, higher-order signatures, anonymous/local functions,
 first-class function values, partial applications, top-level value initialization,
 traits, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
+
+The first tree-shaking pass resolves calls using definition-site environments,
+not just names, then traverses the native function graph. Every final own entry
+export is a root because an external Rust host may call any public export.
+Uncalled imported functions and entire dead implementation modules are omitted;
+unreferenced shadowed definitions are not roots. Recursive/shared callees are
+emitted once. Conditional branches are conservatively traversed, without constant
+folding or dropping unused strict local initializers. All loaded source is parsed
+and type-checked first, so unreachable type/name errors remain errors. Unused
+well-typed function bodies outside this backend's subset need not be lowered.
+
+This is a limited first step toward the long-term reachability goal, not complete
+whole-program tree shaking. See [the roadmap](roadmap.md) for executable roots,
+types/traits, specialization, effects, matching, and Rust macro requirements.
 
 There is no generated IO runner or Arem executable entry point yet. Integration
 tests compile emitted libraries with `rustc`, link them into separate Rust host

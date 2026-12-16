@@ -20,6 +20,7 @@ Options:
 
 The initial Rust backend supports monomorphic first-order function bindings,
 primitive values, and source imports. The checker supports a broader subset.
+The Core standard library is bundled; open Core.Cmp or Core.Prelude explicitly.
 No code is executed. Traits, Rust imports, foreign calls, and the IO runtime
 are not implemented yet. Library modules do not need a main binding.";
 

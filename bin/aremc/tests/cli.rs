@@ -325,3 +325,59 @@ fn emission_refuses_existing_symlink_outputs() {
         source
     );
 }
+
+#[test]
+fn core_prelude_checks_and_emits_without_any_local_core_files() {
+    let fixture = Fixture::new(include_str!("../../../examples/Core.arem"));
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "magnitude : Int -> Int\nat_least_zero : Int -> Int\nis_nonzero : Int -> Bool\n"
+    );
+    let emitted = fixture.command(&["--emit-rust", "Example.arem"]);
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    assert!(String::from_utf8_lossy(&emitted.stdout).contains("as r#magnitude;"));
+    assert_eq!(fs::read_dir(&fixture.root).unwrap().count(), 1);
+}
+
+#[test]
+fn unknown_core_import_has_a_source_located_diagnostic() {
+    let fixture = Fixture::new("open Core.Missing");
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("Example.arem:1:1: error: unknown Core module `Core.Missing`")
+    );
+}
+
+#[test]
+fn copied_compiler_binary_keeps_its_standard_library() {
+    let mut fixture = Fixture::new("open Core.Cmp\nlet smaller x y = min x y");
+    let compiler = fixture.root.join("copied-aremc");
+    fs::copy(env!("CARGO_BIN_EXE_aremc"), &compiler).unwrap();
+    fixture.extra_files.push(compiler.clone());
+    let output = Command::new(&compiler)
+        .current_dir(&fixture.root)
+        .args(["--check", "Example.arem"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "smaller : Int -> Int -> Int\n"
+    );
+}

@@ -7,6 +7,7 @@
   - [A Rust Extension of Monads - How?](#a-rust-extension-of-monads-how)
   - [TO-DO](#to-do)
     - [Documentation](#documentation)
+    - [Standard library](#standard-library)
     - [Type checking](#type-checking)
     - [Rust library emission](#rust-library-emission)
     - [Development](#development)
@@ -74,6 +75,35 @@ This first version documents one source file, lists its top-level bindings, and
 shows explicit annotations and plain-text documentation. Markdown, inferred
 types, trait documentation, module discovery, and documentation tests are planned.
 
+### Standard library
+
+[`Core/`](Core/README.md) is Arem's standard library, with PascalCase module names
+and a Rust-inspired organization. Its initial pure modules are `Core.Bool`,
+`Core.Cmp`, `Core.Num`, and an explicit `Core.Prelude`:
+
+```ocaml
+open Core.Cmp
+open Core.Num
+
+let bounded_magnitude value limit = min (abs value) limit
+```
+
+The compiler bundles these Arem sources, so no local standard-library directory
+or runtime source-tree lookup is needed. The PascalCase `Core` namespace is
+reserved; project files cannot replace it. The value prelude is opt-in, not
+automatically opened. Builtin types such as `Int`, `Bool`, and `IO` remain known
+to the compiler without opening a value module.
+
+```sh
+cargo run -p aremc -- --check examples/Core.arem
+cargo run -p aremc -- --emit-rust examples/Core.arem
+cargo run -p aremdoc -- --core Core.Cmp --output target/aremdoc-core-cmp
+```
+
+Comparison/numeric helpers are currently `Int`-specific. Native traits, generic
+`Option`/`Result`, iterators, collections, and IO/concurrency APIs are planned,
+not implemented standard-library parity with Rust. See [Core's scope](Core/README.md).
+
 ### Type checking
 
 ```sh
@@ -129,10 +159,20 @@ source imports, recursion, local values, conditionals, and primitive types. Arem
 `String` values with clones on reads. The Rust API exposes the entry module's own
 functions under their source names.
 
+An initial tree-shaking pass preserves every public entry export and emits only
+the functions they transitively call. Unused imported functions and entire dead
+implementation modules are omitted, including unused `Core` helpers. All loaded
+source is still type-checked, and strict initializers are never silently discarded.
+
 Polymorphic/higher-order emission, partial applications, top-level values, traits,
 and IO entry points are not implemented. This produces a **Rust library**, not an
 Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.
+
+Long-term goals also include broader tree shaking, switch/match/case-style
+expressions, and a Rust macro bridge. These are tracked in
+[the roadmap](docs/roadmap.md); matching and macros have no settled syntax or
+implementation yet.
 
 ### Development
 

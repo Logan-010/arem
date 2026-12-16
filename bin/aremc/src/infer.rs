@@ -434,11 +434,9 @@ impl Inferencer {
                     ));
                 }
                 let name = &path[0];
-                let arity = match name.as_str() {
-                    "Int" | "Bool" | "String" | "Char" | "Unit" => 0,
-                    "IO" | "IOVar" | "MVar" => 1,
-                    _ => return Err(self.error(annotation.span, format!("unknown type `{name}`"))),
-                };
+                let arity = crate::stdlib::builtin_type(name)
+                    .ok_or_else(|| self.error(annotation.span, format!("unknown type `{name}`")))?
+                    .arity;
                 if arguments.len() != arity {
                     return Err(self.error(
                         annotation.span,

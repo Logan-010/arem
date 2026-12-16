@@ -1,0 +1,10 @@
+(** Negates a boolean value. *)
+let not (value : Bool) : Bool = if value then false else true
+
+(** Conjunction of two already-evaluated booleans.
+    Unlike the && operator, a function call evaluates both arguments strictly. *)
+let and_ (left : Bool) (right : Bool) : Bool = left && right
+
+(** Disjunction of two already-evaluated booleans.
+    Unlike the || operator, a function call evaluates both arguments strictly. *)
+let or_ (left : Bool) (right : Bool) : Bool = left || right

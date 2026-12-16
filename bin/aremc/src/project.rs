@@ -15,7 +15,7 @@ pub struct SourceModule {
     pub path: PathBuf,
     pub source: String,
     pub syntax: Module,
-    /// Logical import paths mapped to canonical source-file paths.
+    /// Logical imports mapped to canonical filesystem paths or bundled source IDs.
     pub dependencies: BTreeMap<Vec<String>, PathBuf>,
 }
 
@@ -34,7 +34,7 @@ pub struct Project {
     pub source_root: PathBuf,
     pub entry: PathBuf,
     pub modules: BTreeMap<PathBuf, SourceModule>,
-    /// Dependencies before their dependents, with each canonical file once.
+    /// Dependencies before dependents, with each file or bundled module once.
     pub order: Vec<PathBuf>,
 }
 
@@ -97,6 +97,7 @@ pub fn check_file(
 
 /// Imports are resolved from one fixed source root, never the process working
 /// directory or the directory of each importer. Child imports need no parent file.
+/// The reserved `Core` namespace resolves to bundled sources instead of this root.
 pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, ProjectError> {
     if entry
         .extension()
@@ -146,8 +147,13 @@ impl Loader {
         if self.modules.contains_key(path) {
             return Ok(());
         }
-        let source = fs::read_to_string(path)
-            .map_err(|error| file_error(path, format!("cannot read source: {error}")))?;
+        let bundled = crate::stdlib::by_path(path);
+        let source = if let Some(module) = bundled {
+            module.source.to_owned()
+        } else {
+            fs::read_to_string(path)
+                .map_err(|error| file_error(path, format!("cannot read source: {error}")))?
+        };
         let syntax = crate::parser::parse(&source).map_err(|error| ProjectError {
             path: path.into(),
             source: Some(source.clone()),
@@ -169,31 +175,48 @@ impl Loader {
             else {
                 continue;
             };
-            let mut target = self.root.clone();
-            for component in logical_path {
-                target.push(component);
-            }
-            target.set_extension("arem");
-            let canonical = fs::canonicalize(&target).map_err(|error| {
-                module.error(Diagnostic {
-                    span: *span,
-                    message: format!(
-                        "cannot load module `{}` from {}: {error}",
-                        logical_path.join("."),
-                        target.display()
-                    ),
-                })
-            })?;
-            if !canonical.starts_with(&self.root) {
-                return Err(module.error(Diagnostic {
-                    span: *span,
-                    message: format!(
-                        "module `{}` resolves outside the source root: {}",
-                        logical_path.join("."),
-                        canonical.display()
-                    ),
-                }));
-            }
+            let canonical = if logical_path.first().is_some_and(|name| name == "Core") {
+                let core = crate::stdlib::find(logical_path).ok_or_else(|| {
+                    module.error(Diagnostic {
+                        span: *span,
+                        message: format!("unknown Core module `{}`", logical_path.join(".")),
+                    })
+                })?;
+                PathBuf::from(core.path)
+            } else {
+                if bundled.is_some() {
+                    return Err(module.error(Diagnostic {
+                        span: *span,
+                        message: "bundled Core modules cannot import project modules".into(),
+                    }));
+                }
+                let mut target = self.root.clone();
+                for component in logical_path {
+                    target.push(component);
+                }
+                target.set_extension("arem");
+                let canonical = fs::canonicalize(&target).map_err(|error| {
+                    module.error(Diagnostic {
+                        span: *span,
+                        message: format!(
+                            "cannot load module `{}` from {}: {error}",
+                            logical_path.join("."),
+                            target.display()
+                        ),
+                    })
+                })?;
+                if !canonical.starts_with(&self.root) {
+                    return Err(module.error(Diagnostic {
+                        span: *span,
+                        message: format!(
+                            "module `{}` resolves outside the source root: {}",
+                            logical_path.join("."),
+                            canonical.display()
+                        ),
+                    }));
+                }
+                canonical
+            };
             if self.stack.contains(&canonical) {
                 let mut cycle: Vec<_> = self
                     .stack
