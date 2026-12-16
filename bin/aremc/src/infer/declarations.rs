@@ -17,7 +17,8 @@ pub struct DefinedConstructor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraitDefinition {
     pub public: bool,
-    pub associated: String,
+    pub self_name: String,
+    pub associated: BTreeMap<String, String>,
     pub methods: BTreeMap<String, Type>,
 }
 
@@ -37,7 +38,7 @@ pub struct MonadInstance {
 }
 
 impl Inferencer {
-    fn qualified(&self, name: &str) -> String {
+    pub(super) fn qualified(&self, name: &str) -> String {
         format!(
             "{}.{}",
             if self.module_name.is_empty() {
@@ -186,56 +187,7 @@ impl Inferencer {
         Ok(ty)
     }
 
-    pub(super) fn declare_trait(
-        &mut self,
-        declaration: &syntax::TraitDeclaration,
-    ) -> Result<String, Diagnostic> {
-        let name = self.qualified(&declaration.name);
-        if self.traits.contains_key(&name) {
-            return Err(self.error(declaration.span, "duplicate trait declaration"));
-        }
-        let associated = format!("{name}.{}", declaration.associated);
-        let Type::Variable(parameter) = self.fresh() else {
-            unreachable!()
-        };
-        self.types.insert(
-            associated.clone(),
-            DefinedType {
-                public: declaration.public,
-                parameters: vec![parameter],
-                constructors: Vec::new(),
-                rust: None,
-            },
-        );
-        let old = self
-            .type_scope
-            .insert(declaration.associated.clone(), associated.clone());
-        let mut methods = BTreeMap::new();
-        for (method, signature) in &declaration.methods {
-            let ty = self.annotation(signature, &mut AnnotationVariables::new())?;
-            if methods.insert(method.clone(), ty).is_some() {
-                return Err(self.error(signature.span, "duplicate trait method"));
-            }
-        }
-        if let Some(old) = old {
-            self.type_scope.insert(declaration.associated.clone(), old);
-        } else {
-            self.type_scope.remove(&declaration.associated);
-        }
-        self.trait_scope
-            .insert(declaration.name.clone(), name.clone());
-        self.traits.insert(
-            name.clone(),
-            TraitDefinition {
-                public: declaration.public,
-                associated,
-                methods,
-            },
-        );
-        Ok(name)
-    }
-
-    pub(super) fn declare_implementation(
+    pub(super) fn declare_family_implementation(
         &mut self,
         implementation: &syntax::Implementation,
         environment: &Environment,
@@ -245,13 +197,20 @@ impl Inferencer {
             self.error(implementation.span, format!("unknown trait `{spelling}`"))
         })?;
         let definition = self.traits[&trait_name].clone();
-        if !definition
-            .associated
-            .ends_with(&format!(".{}", implementation.associated))
-        {
+        let Some(action_binding) = implementation.associated.first().filter(|binding| {
+            implementation.associated.len() == 1
+                && definition.associated.contains_key(&binding.name)
+        }) else {
             return Err(self.error(
                 implementation.span,
                 "implementation associated type does not match its trait",
+            ));
+        };
+        let associated = &definition.associated[&action_binding.name];
+        if action_binding.parameters.len() != 1 {
+            return Err(self.error(
+                action_binding.span,
+                "associated Action requires one type parameter",
             ));
         }
         let mut header_variables = AnnotationVariables::new();
@@ -275,6 +234,13 @@ impl Inferencer {
                 "implementation target must be a named type",
             ));
         };
+        let implementation_key = (trait_name.clone(), target.clone());
+        if self.implemented_traits.contains(&implementation_key) {
+            return Err(self.error(
+                implementation.span,
+                "overlapping implementation for this trait and type",
+            ));
+        }
         let declared_arguments: Vec<_> = implementation
             .parameters
             .iter()
@@ -284,31 +250,36 @@ impl Inferencer {
             return Err(self.error(implementation.target.span, "implementation target must forward its declared type parameters unchanged; specialized implementations are not supported"));
         }
         let parameter = self.fresh();
-        let mut variables = BTreeMap::from([(implementation.parameter.clone(), parameter.clone())]);
-        let action = self.annotation(&implementation.action, &mut variables)?;
+        let mut variables =
+            BTreeMap::from([(action_binding.parameters[0].clone(), parameter.clone())]);
+        let action = self.annotation(&action_binding.value, &mut variables)?;
         let Type::Named {
             name: constructor,
             arguments,
         } = &action
         else {
             return Err(self.error(
-                implementation.action.span,
+                action_binding.value.span,
                 "associated action must be a unary named type",
             ));
         };
         if arguments != &[parameter] {
             return Err(self.error(
-                implementation.action.span,
+                action_binding.value.span,
                 "associated Action must forward its single type parameter unchanged",
             ));
         }
         if trait_name == "Core.Monad.Monad" && &target != constructor {
-            return Err(self.error(implementation.span, "Monad must be implemented directly for its Action type, not a separate marker"));
+            return Err(self.error(
+                implementation.span,
+                "Monad must be implemented directly for its Action type, not a separate marker",
+            ));
         }
-        if self.instances.iter().any(|instance| {
-            instance.trait_name == trait_name
-                && instance.target == target
-        }) {
+        if self
+            .instances
+            .iter()
+            .any(|instance| instance.trait_name == trait_name && instance.target == target)
+        {
             return Err(self.error(
                 implementation.span,
                 "overlapping implementation for this trait and type",
@@ -331,7 +302,7 @@ impl Inferencer {
             if method.name == "bind" {
                 bind_scheme = Some(self.generalize(environment, &actual));
             }
-            let expected = replace_family(expected, &definition.associated, constructor);
+            let expected = replace_family(expected, associated, constructor);
             // Check universality with rigid skolems, without contaminating the
             // inferred body types used by native specialization.
             let mut free = BTreeSet::new();
@@ -372,6 +343,7 @@ impl Inferencer {
         if methods.len() != definition.methods.len() {
             return Err(self.error(implementation.span, "missing trait implementation methods"));
         }
+        self.implemented_traits.insert(implementation_key);
         if trait_name == "Core.Monad.Monad" {
             let bind = methods
                 .get("bind")
@@ -406,8 +378,20 @@ impl Inferencer {
             .instances
             .iter()
             .filter(|instance| known.is_none_or(|name| name == &instance.target))
-            .filter(|instance| self.types[&instance.target].public || self.type_scope.values().any(|name| name == &instance.target))
-            .filter(|instance| self.traits[&instance.trait_name].public || self.trait_scope.values().any(|name| name == &instance.trait_name))
+            .filter(|instance| {
+                self.types[&instance.target].public
+                    || self
+                        .type_scope
+                        .values()
+                        .any(|name| name == &instance.target)
+            })
+            .filter(|instance| {
+                self.traits[&instance.trait_name].public
+                    || self
+                        .trait_scope
+                        .values()
+                        .any(|name| name == &instance.trait_name)
+            })
             .collect::<Vec<_>>();
         if candidates.len() != 1 {
             return Err(self.error(
@@ -421,19 +405,28 @@ impl Inferencer {
     pub(super) fn ensure_public_type(&self, ty: &Type, span: Span) -> Result<(), Diagnostic> {
         match ty {
             Type::Named { name, arguments } => {
-                if self.types.get(name).is_some_and(|definition| !definition.public) {
+                if self
+                    .types
+                    .get(name)
+                    .is_some_and(|definition| !definition.public)
+                {
                     return Err(self.error(span, format!("public interface exposes private type `{name}`; declare the type pub or keep the interface private")));
                 }
-                for argument in arguments { self.ensure_public_type(argument, span)?; }
+                for argument in arguments {
+                    self.ensure_public_type(argument, span)?;
+                }
             }
-            Type::Function(argument, result) => { self.ensure_public_type(argument, span)?; self.ensure_public_type(result, span)?; }
+            Type::Function(argument, result) => {
+                self.ensure_public_type(argument, span)?;
+                self.ensure_public_type(result, span)?;
+            }
             Type::Variable(_) => {}
         }
         Ok(())
     }
 }
 
-fn contains_named(ty: &Type, target: &str) -> bool {
+pub(super) fn contains_named(ty: &Type, target: &str) -> bool {
     match ty {
         Type::Named { name, arguments } => {
             name == target || arguments.iter().any(|ty| contains_named(ty, target))
@@ -443,7 +436,7 @@ fn contains_named(ty: &Type, target: &str) -> bool {
     }
 }
 
-fn has_rigid(ty: &Type) -> bool {
+pub(super) fn has_rigid(ty: &Type) -> bool {
     match ty {
         Type::Named { name, arguments } => {
             name.starts_with("@rigid_") || arguments.iter().any(has_rigid)

@@ -370,14 +370,10 @@ impl Generator<'_> {
                 ))
             }
             ExprKind::Unary { operator, operand } => {
-                let float = matches!(&self.expression_types[&operand.span], Type::Named { name, .. } if crate::numeric::NumericType::from_name(name).is_some_and(crate::numeric::NumericType::float));
                 let operand = self.expression(operand, environment)?;
                 match operator.as_str() {
                     "+" => Ok(format!("({operand})")),
-                    "-" if float => Ok(format!("-({operand})")),
-                    "-" => Ok(format!(
-                        "({operand}).checked_neg().expect(\"Arem integer negation overflow\")"
-                    )),
+                    "-" => Ok(crate::numeric::rust_negation(&operand)),
                     _ => Err(error(
                         span,
                         format!("unsupported unary operator `{operator}`"),
@@ -389,23 +385,12 @@ impl Generator<'_> {
                 left,
                 right,
             } => {
-                let float = matches!(&self.expression_types[&left.span], Type::Named { name, .. } if crate::numeric::NumericType::from_name(name).is_some_and(crate::numeric::NumericType::float));
                 let left = self.expression(left, environment)?;
                 let right = self.expression(right, environment)?;
-                let checked = match operator.as_str() {
-                    "+" => Some(("checked_add", "addition overflow")),
-                    "-" => Some(("checked_sub", "subtraction overflow")),
-                    "*" => Some(("checked_mul", "multiplication overflow")),
-                    "/" => Some(("checked_div", "division by zero or overflow")),
-                    _ => None,
-                };
-                if let Some((method, failure)) = checked.filter(|_| !float) {
-                    return Ok(format!(
-                        "({left}).{method}({right}).expect(\"Arem integer {failure}\")"
-                    ));
+                if let Some(expression) = crate::numeric::rust_arithmetic(operator, &left, &right) {
+                    return Ok(expression);
                 }
                 let operator = match operator.as_str() {
-                    "+" | "-" | "*" | "/" if float => operator.as_str(),
                     "=" => "==",
                     "<>" => "!=",
                     "<" => "<",

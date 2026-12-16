@@ -29,7 +29,7 @@ lowering; do not substitute erased runtime numeric values for native types.
   suitable capabilities per operation rather than assuming unsigned, signed,
   and floating-point values support identical operations.
 - Approved and implemented: contextual inference with I32/F64 defaults at module
-  boundaries, no implicit promotions, checked integer arithmetic, native float
+  boundaries, no implicit promotions, Rust-profile integer arithmetic, native float
   arithmetic/partial comparisons, and removal of the Int builtin. Explicit
   conversions and numeric trait APIs still need design. Do not assume Rust's
   floats implement total `Ord` or that all numeric types have signed `abs`.
@@ -42,9 +42,9 @@ remain long-term goals. The implementation does not erase native numeric types.
 
 The [numeric-trait design](numeric-traits.md) records the next approved direction:
 inline bounds and inferred predicates, Core bridges to Rust arithmetic traits,
-explicit numeric capabilities, and a planned switch from checked integers to
-Rust-profile overflow behavior. Current backends still use checked arithmetic;
-the new generic headers are syntax-only and explicitly rejected during checking.
+explicit numeric capabilities, and Rust-profile overflow behavior. Both backends
+now implement the overflow migration using native Rust arithmetic trait calls;
+the new generic headers are still syntax-only and explicitly rejected during checking.
 
 ## Generate only what is needed
 

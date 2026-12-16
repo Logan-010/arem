@@ -239,7 +239,7 @@ let strict = descend 3
     let output = Fixture::new("open Core.IO\nlet rec fail count = if count = 0 then 1 / 0 else fail (count - 1)\nlet strict = fail 3\nlet main = print_line \"never\"").run();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("division by zero"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("divide by zero"));
 }
 
 #[test]
@@ -498,7 +498,7 @@ fn unused_strict_initializers_are_not_discarded() {
         Fixture::new("open Core.IO\nlet unused = 1 / 0\nlet main = print_line \"never\"").run();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("division by zero"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("divide by zero"));
 }
 
 #[test]
@@ -508,7 +508,7 @@ fn dependencies_initialize_before_importers_in_source_import_order() {
     fixture.write("A.arem", "let fails_second = 2147483647 + 1");
     let output = fixture.run();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("division by zero"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("divide by zero"));
 }
 
 #[test]

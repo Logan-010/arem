@@ -4,9 +4,10 @@ use std::fmt;
 
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
-    Binding, ConstructorDeclaration, Expr, ExprKind, ForeignDeclaration, GenericParameter,
-    Implementation, ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind,
-    PatternLiteral, TraitBound, TraitDeclaration, Type, TypeDeclaration, TypeKind,
+    AssociatedTypeBinding, AssociatedTypeDeclaration, Binding, ConstructorDeclaration, Expr,
+    ExprKind, ForeignDeclaration, GenericParameter, Implementation, ImportSelector, Item, MatchArm,
+    Module, Parameter, Pattern, PatternKind, PatternLiteral, TraitBound, TraitDeclaration, Type,
+    TypeDeclaration, TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,19 +194,27 @@ impl Parser {
                 let start = item_start;
                 let name = self.identifier()?;
                 self.expect(&TokenKind::LeftBrace, "{ after trait name")?;
-                self.expect(&TokenKind::Type, "associated type")?;
-                let associated = self.identifier()?;
-                let parameters = self.type_parameters()?;
-                if parameters.len() != 1 {
-                    return Err(self.error("initial traits require one unary associated type"));
-                }
-                self.eat(&TokenKind::Semicolon);
+                let mut associated = Vec::new();
                 let mut methods = Vec::new();
                 while !self.eat(&TokenKind::RightBrace) {
-                    self.expect(&TokenKind::Let, "let method signature")?;
-                    let name = self.identifier()?;
-                    self.expect(&TokenKind::Colon, ": after method name")?;
-                    methods.push((name, self.type_expression()?));
+                    if self.peek() == Some(&TokenKind::Type) {
+                        let start = self.bump()?.span.start;
+                        let name = self.identifier()?;
+                        let parameters = self.type_parameters()?;
+                        associated.push(AssociatedTypeDeclaration {
+                            name,
+                            parameters,
+                            span: Span {
+                                start,
+                                end: self.previous_end(),
+                            },
+                        });
+                    } else {
+                        self.expect(&TokenKind::Let, "associated type or let method signature")?;
+                        let name = self.identifier()?;
+                        self.expect(&TokenKind::Colon, ": after method name")?;
+                        methods.push((name, self.type_expression()?));
+                    }
                     self.eat(&TokenKind::Semicolon);
                 }
                 items.push(Item::Trait(TraitDeclaration {
@@ -225,20 +234,27 @@ impl Parser {
                 self.expect(&TokenKind::For, "for")?;
                 let target = self.type_expression()?;
                 self.expect(&TokenKind::LeftBrace, "{ after implementation target")?;
-                self.expect(&TokenKind::Type, "associated type")?;
-                let associated = self.identifier()?;
-                let parameters = self.type_parameters()?;
-                if parameters.len() != 1 {
-                    return Err(
-                        self.error("initial implementations require one unary associated type")
-                    );
-                }
-                self.expect(&TokenKind::Equal, "= after associated type")?;
-                let action = self.type_expression()?;
-                self.eat(&TokenKind::Semicolon);
+                let mut associated = Vec::new();
                 let mut methods = Vec::new();
                 while !self.eat(&TokenKind::RightBrace) {
-                    methods.push(self.binding()?);
+                    if self.peek() == Some(&TokenKind::Type) {
+                        let start = self.bump()?.span.start;
+                        let name = self.identifier()?;
+                        let parameters = self.type_parameters()?;
+                        self.expect(&TokenKind::Equal, "= after associated type")?;
+                        let value = self.type_expression()?;
+                        associated.push(AssociatedTypeBinding {
+                            name,
+                            parameters,
+                            value,
+                            span: Span {
+                                start,
+                                end: self.previous_end(),
+                            },
+                        });
+                    } else {
+                        methods.push(self.binding()?);
+                    }
                     self.eat(&TokenKind::Semicolon);
                 }
                 items.push(Item::Impl(Implementation {
@@ -246,8 +262,6 @@ impl Parser {
                     trait_path,
                     target,
                     associated,
-                    parameter: parameters[0].clone(),
-                    action,
                     methods,
                     span: Span {
                         start,

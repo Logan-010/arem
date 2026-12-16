@@ -69,9 +69,10 @@ general trait constraints remain deferred.
 Both native backends support `U64`/`U32`/`U16`/`U8`,
 `I64`/`I32`/`I16`/`I8`, and `F64`/`F32`, with Rust-style literals such as
 `1u64` and `1.0f64`. Contextual literals default to I32/F64 if unresolved; `Int`
-has been removed. Integer arithmetic is checked and floats use native IEEE
-arithmetic/partial comparisons. Core math currently takes I32, so `abs` of
-`i32::MIN` panics. Standard-library math functions are intended to become generic
+has been removed. Integer arithmetic follows Rust's overflow-check configuration;
+floats use native IEEE arithmetic/partial comparisons. Core math currently takes
+I32: `abs` of `i32::MIN` panics with overflow checks enabled and wraps to
+`i32::MIN` with checks disabled. Standard-library math functions are intended to become generic
 using Rust traits and appropriate per-operation bounds, rather than remaining
 `I32`-specific. Generic math APIs remain deferred; see
 [the numeric roadmap](../docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).

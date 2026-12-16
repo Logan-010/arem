@@ -245,12 +245,49 @@ fn boolean_operators_short_circuit_and_conditionals_do_not_evaluate_other_branch
 }
 
 #[test]
-fn integer_failures_are_checked_even_with_rust_overflow_checks_disabled() {
+fn integer_arithmetic_wraps_but_division_still_traps_with_overflow_checks_disabled() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
         "pub let increment x = x + 1\npub let divide x y = x / y\npub let negate x = -x\npub let subtract x y = x - y\npub let multiply x y = x * y\npub let strict x = let unused = 1 / x in 42",
     )]);
-    succeeds(fixture.run("assert!(std::panic::catch_unwind(|| generated::increment(i32::MAX)).is_err()); assert!(std::panic::catch_unwind(|| generated::divide(1, 0)).is_err()); assert!(std::panic::catch_unwind(|| generated::divide(i32::MIN, -1)).is_err()); assert!(std::panic::catch_unwind(|| generated::negate(i32::MIN)).is_err()); assert!(std::panic::catch_unwind(|| generated::subtract(i32::MIN, 1)).is_err()); assert!(std::panic::catch_unwind(|| generated::multiply(i32::MAX, 2)).is_err()); assert!(std::panic::catch_unwind(|| generated::strict(0)).is_err());", false));
+    succeeds(fixture.run("assert_eq!(generated::increment(i32::MAX), i32::MIN); assert!(std::panic::catch_unwind(|| generated::divide(1, 0)).is_err()); assert!(std::panic::catch_unwind(|| generated::divide(i32::MIN, -1)).is_err()); assert_eq!(generated::negate(i32::MIN), i32::MIN); assert_eq!(generated::subtract(i32::MIN, 1), i32::MAX); assert_eq!(generated::multiply(i32::MAX, 2), -2); assert!(std::panic::catch_unwind(|| generated::strict(0)).is_err());", false));
+}
+
+#[test]
+fn separately_compiled_library_and_consumer_respect_the_overflow_configuration() {
+    for checks in ["on", "off"] {
+        let mut fixture = Fixture::new(&[("Main.arem", "pub let increment x = x + 1")]);
+        fixture.write("generated.rs", &fixture.emit().unwrap());
+        fixture.rustc(
+            "generated.rs",
+            &[
+                "--crate-type=rlib",
+                "--crate-name=arem_sample",
+                "-C",
+                &format!("overflow-checks={checks}"),
+                "-C",
+                "opt-level=3",
+            ],
+            "libarem_sample.rlib",
+        );
+        let assertion = if checks == "on" {
+            "assert!(std::panic::catch_unwind(|| arem_sample::increment(i32::MAX)).is_err());"
+        } else {
+            "assert_eq!(arem_sample::increment(i32::MAX), i32::MIN);"
+        };
+        fixture.write("harness.rs", &format!("fn main() {{ {assertion} }}"));
+        fixture.rustc(
+            "harness.rs",
+            &[
+                "--extern",
+                "arem_sample=libarem_sample.rlib",
+                "-C",
+                &format!("overflow-checks={checks}"),
+            ],
+            "program",
+        );
+        succeeds(Command::new(fixture.root.join("program")).output().unwrap());
+    }
 }
 
 #[test]
@@ -348,7 +385,7 @@ fn core_functions_compile_and_run_as_native_rust_without_external_dependencies()
         "Main.arem",
         "open Core.Bool\nopen Core.Cmp\nopen Core.Num\npub let not_value value = Core.Bool.not value\npub let both a b = and_ a b\npub let either a b = or_ a b\npub let smaller a b = min a b\npub let larger a b = max a b\npub let magnitude value = abs value\npub let sign value = signum value",
     )]);
-    succeeds(fixture.run("assert!(!generated::not_value(true)); assert!(generated::not_value(false)); assert!(!generated::both(true, false)); assert!(generated::both(true, true)); assert!(generated::either(false, true)); assert!(!generated::either(false, false)); assert_eq!(generated::smaller(i32::MIN, i32::MAX), i32::MIN); assert_eq!(generated::larger(i32::MIN, i32::MAX), i32::MAX); assert_eq!(generated::magnitude(-42), 42); assert_eq!(generated::magnitude(0), 0); assert_eq!(generated::sign(i32::MIN), -1); assert_eq!(generated::sign(0), 0); assert_eq!(generated::sign(i32::MAX), 1); assert!(std::panic::catch_unwind(|| generated::magnitude(i32::MIN)).is_err());", true));
+    succeeds(fixture.run("assert!(!generated::not_value(true)); assert!(generated::not_value(false)); assert!(!generated::both(true, false)); assert!(generated::both(true, true)); assert!(generated::either(false, true)); assert!(!generated::either(false, false)); assert_eq!(generated::smaller(i32::MIN, i32::MAX), i32::MIN); assert_eq!(generated::larger(i32::MIN, i32::MAX), i32::MAX); assert_eq!(generated::magnitude(-42), 42); assert_eq!(generated::magnitude(0), 0); assert_eq!(generated::sign(i32::MIN), -1); assert_eq!(generated::sign(0), 0); assert_eq!(generated::sign(i32::MAX), 1); assert_eq!(generated::magnitude(i32::MIN), i32::MIN);", true));
 }
 
 #[test]
@@ -382,7 +419,7 @@ fn tree_shaking_omits_dead_imported_functions_and_entire_dead_modules() {
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 2);
     assert!(!rust.contains("__arem_module_1"));
-    assert!(!rust.contains("checked_div"));
+    assert!(!rust.contains("::core::ops::Div::div"));
     succeeds(fixture.run("assert_eq!(generated::run(41), 42);", false));
 }
 
@@ -395,7 +432,7 @@ fn core_prelude_emits_only_the_used_wrapper_and_its_implementation() {
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 3); // entry -> prelude min -> comparison min
     assert_eq!(rust.matches("mod __arem_module_").count(), 3);
-    assert!(!rust.contains("checked_neg"));
+    assert!(!rust.contains("::core::ops::Neg::neg"));
     succeeds(fixture.run(
         "assert_eq!(generated::bounded(100), 10); assert_eq!(generated::bounded(3), 3);",
         true,
@@ -451,7 +488,7 @@ fn calls_in_unused_local_initializers_are_still_live_and_strict() {
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 2);
-    assert!(rust.contains("checked_div"));
+    assert!(rust.contains("::core::ops::Div::div"));
     succeeds(fixture.run("assert_eq!(generated::run(1), 42); assert!(std::panic::catch_unwind(|| generated::run(0)).is_err());", false));
 }
 
@@ -491,7 +528,7 @@ fn conditional_call_edges_are_conservative_not_constant_folded() {
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 3);
-    assert!(rust.contains("checked_mul"));
+    assert!(rust.contains("::core::ops::Mul::mul"));
     succeeds(fixture.run("assert_eq!(generated::run(1), 2);", false));
 }
 
@@ -506,7 +543,7 @@ fn shared_callees_are_emitted_once_across_multiple_export_roots() {
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 3);
-    assert_eq!(rust.matches("checked_add").count(), 1);
+    assert_eq!(rust.matches("::core::ops::Add::add").count(), 1);
     succeeds(fixture.run(
         "assert_eq!(generated::first(41), 42); assert_eq!(generated::second(0), 1);",
         false,

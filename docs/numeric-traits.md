@@ -2,6 +2,9 @@
 
 This is a staged design, not a claim that generic numeric traits already work.
 The first stage adds binding-header syntax and preserves it in documentation.
+Primitive arithmetic now follows the approved Rust-profile overflow policy.
+The [ordinary static trait slice](traits.md) now supports `Self`, associated types,
+checked concrete implementations, and trait-qualified executable dispatch.
 The checker **rejects explicit generic headers**, including unbounded ones, until
 it can enforce their semantics. Existing inferred polymorphism is unchanged.
 
@@ -26,7 +29,7 @@ it can enforce their semantics. Existing inferred polymorphism is unchanged.
   an independent checked-arithmetic hierarchy. Rust-associated outputs and
   interoperability must be represented faithfully, not erased into runtime
   numeric values.
-- **The target integer overflow policy changes:** use Rust's profile-dependent
+- **Implemented integer overflow policy:** use Rust's profile-dependent
   operator behavior rather than always-checked arithmetic. Overflow checks are
   controlled by the Rust build configuration; disabling them permits wrapping
   addition, subtraction, multiplication, and negation. Division by zero and
@@ -45,14 +48,38 @@ it can enforce their semantics. Existing inferred polymorphism is unchanged.
 
 No trait predicates are currently inferred, resolved, or lowered for numeric
 operators. Unannotated numeric functions still default to `I32`; Core.Cmp and
-Core.Num remain I32-specific. Both backends still emit checked integer
-operations, independently of Rust's overflow setting. That changes in a later
-tested migration, not silently as a side effect of accepting syntax.
+Core.Num remain I32-specific. Both backends now emit native Rust arithmetic
+trait calls (`core::ops::Add::add`, `Sub::sub`, `Mul::mul`, `Div::div`, and
+`Neg::neg`). For primitive integers these inherit Rust's overflow-check setting;
+floats retain IEEE behavior. The shared lowering is not yet a source-defined
+Core trait bridge or generic trait-predicate inference.
+
+The calls also preserve runtime behavior for literal-only expressions such as
+`255u8 + 1`: these compile without suppressing Rust's constant-overflow lints,
+then panic or wrap when evaluated according to the Rust compilation setting.
+Division traps remain runtime panics. Optimized and unoptimized test builds
+explicitly set overflow checks both on and off, independently of optimization.
+Separately compiled Rust-library tests use the same overflow configuration in
+the generated library and consumer. Mixed-profile cross-crate behavior follows
+rustc, including its inlining and monomorphization decisions; Arem does not impose
+a separate overflow policy across differently configured Rust crates.
+
+Try [the overflow example](../examples/Overflow.arem) with both configurations:
+
+```sh
+cargo run -p aremc -- --emit-rust-bin examples/Overflow.arem -o target/arem_overflow.rs
+rustc --edition=2024 -C overflow-checks=on target/arem_overflow.rs -o target/arem_overflow_checked
+rustc --edition=2024 -C overflow-checks=off target/arem_overflow.rs -o target/arem_overflow_wrapping
+```
+
+Both executables print `Incrementing 255u8` first. The checked build then panics
+with nonzero status; the wrapping build prints `Wrapped to 0u8` and succeeds.
+As with other compiler examples, the emitted `.rs` output path must be new.
 
 Current Core.Num uses comparisons for abs/signum. The approved float behavior
 does not come from mechanically generalizing that implementation: comparison
 branches would mishandle NaN and signed zero. Signed integer abs at the minimum
-value must also follow the chosen Rust-profile overflow policy after migration.
+value already follows the Rust-profile overflow policy through ordinary negation.
 
 The parser currently accepts named trait bounds, not parameterized trait bounds
 or associated-output equalities. It preserves parameter/bound byte spans and
@@ -64,8 +91,8 @@ syntax-based and may document these headers even though checking rejects them.
 
 1. Preserve explicit generic parameters and bounds in the syntax tree. Reject
    checking rather than treating bounds or explicit quantification as comments.
-2. Generalize the Monad-specific trait/implementation representation to ordinary
-   static methods, `Self`, and associated types without breaking Monad dispatch.
+2. Implemented: ordinary static methods, `Self`, multiple associated types, and
+   concrete executable dispatch, while preserving the existing Monad path.
 3. Resolve trait identities and introduce predicates in schemes. Instantiate,
    substitute, generalize, and propagate predicates across local bindings and
    imports. Explicit universal parameters must be checked rigidly, not unified
@@ -74,7 +101,8 @@ syntax-based and may document these headers even though checking rejects them.
    and public-interface visibility checks. Preserve the IO purity boundary.
 5. Lower constrained definitions and calls in both native backends. Use native
    Rust types/traits, retaining specialization where the executable backend needs
-   it. Migrate primitive integer operators to the selected profile behavior.
+   it. Primitive integer operators already use the selected profile behavior;
+   constrained-function lowering remains unimplemented.
 6. Migrate min/max and abs/signum; test Rust consumers, imported constrained
    functions, literal defaults, invalid bounds, float edge cases, and both
    overflow-check settings.
@@ -83,8 +111,11 @@ syntax-based and may document these headers even though checking rejects them.
 
 - Rust trait bridge declaration/import syntax, associated-output constraints,
   right-hand operand parameters, and the initial supported operator trait set.
-- General static trait/impl syntax, method selection, supertraits, orphan and
-  overlap rules, and how Rust bridges assert purity for arbitrary implementations.
+- Ordinary static trait/impl syntax and trait-qualified concrete method selection
+  are implemented. Implementations require the trait in scope, not local trait/type
+  ownership, and duplicate instances are rejected across the loaded project.
+  Generic targets, supertraits, and how Rust bridges assert purity for arbitrary implementations
+  still need design.
   A Rust arithmetic trait bound alone does not guarantee a pure implementation.
 - How explicit bounds constrain an otherwise inferred signature, constraint
   ambiguity diagnostics, literal-to-generic conversion, and Zero/One APIs.

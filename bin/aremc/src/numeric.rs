@@ -1,5 +1,24 @@
 //! Shared concrete numeric types, literal validation, and native Rust spellings.
 
+/// Call the native Rust trait method so primitive arithmetic inherits the host's
+/// overflow-check setting. Unlike a literal-only Rust operator expression, a
+/// trait call is not rejected by rustc's constant-overflow/division lints: Arem
+/// expressions are evaluated at runtime, including strict initializers.
+pub(crate) fn rust_arithmetic(operator: &str, left: &str, right: &str) -> Option<String> {
+    let method = match operator {
+        "+" => "Add::add",
+        "-" => "Sub::sub",
+        "*" => "Mul::mul",
+        "/" => "Div::div",
+        _ => return None,
+    };
+    Some(format!("::core::ops::{method}({left}, {right})"))
+}
+
+pub(crate) fn rust_negation(operand: &str) -> String {
+    format!("::core::ops::Neg::neg({operand})")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum NumericType {
     U64,

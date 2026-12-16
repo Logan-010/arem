@@ -17,6 +17,7 @@ mod declarations;
 mod imports;
 mod numbers;
 mod patterns;
+mod traits;
 pub use declarations::{DefinedType, MethodRef, MonadInstance, TraitDefinition};
 pub use patterns::CheckedPattern;
 
@@ -150,6 +151,7 @@ pub struct CheckedModule {
     pub type_names: BTreeMap<Span, String>,
     pub trait_exports: BTreeMap<String, String>,
     pub bind_methods: BTreeMap<Span, MethodRef>,
+    pub trait_methods: BTreeMap<Span, MethodRef>,
     pub foreign_errors: BTreeMap<Span, Type>,
 }
 
@@ -243,6 +245,11 @@ struct Inferencer {
     bind_methods: BTreeMap<Span, MethodRef>,
     foreign_errors: BTreeMap<Span, Type>,
     type_names: BTreeMap<Span, String>,
+    trait_instances: BTreeMap<(String, String), traits::TraitInstance>,
+    implemented_traits: BTreeSet<(String, String)>,
+    associated_aliases: BTreeMap<String, traits::TypeAlias>,
+    pending_trait_methods: Vec<traits::PendingMethod>,
+    trait_methods: BTreeMap<Span, MethodRef>,
 }
 
 impl Inferencer {
@@ -611,6 +618,7 @@ impl Inferencer {
                 type_names: std::mem::take(&mut self.type_names),
                 trait_exports,
                 bind_methods: std::mem::take(&mut self.bind_methods),
+                trait_methods: std::mem::take(&mut self.trait_methods),
                 foreign_errors: std::mem::take(&mut self.foreign_errors),
             },
             exports,
@@ -621,6 +629,15 @@ impl Inferencer {
         &mut self,
         environment: &Environment,
         binding: &Binding,
+    ) -> Result<Type, Diagnostic> {
+        self.binding_expected(environment, binding, None)
+    }
+
+    fn binding_expected(
+        &mut self,
+        environment: &Environment,
+        binding: &Binding,
+        expected: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         if let Some(parameter) = binding.type_parameters.first() {
             return Err(self.error(
@@ -643,6 +660,7 @@ impl Inferencer {
             None
         };
         let mut annotations = AnnotationVariables::new();
+        let pending_start = self.pending_trait_methods.len();
         let parameters = self.parameters(&mut local, &binding.parameters, &mut annotations)?;
         let mut ty = self.expression(&local, &binding.value, &mut annotations)?;
         if let Some(annotation) = &binding.annotation {
@@ -652,9 +670,13 @@ impl Inferencer {
         for parameter in parameters.into_iter().rev() {
             ty = Type::function(parameter, ty);
         }
+        if let Some(expected) = expected {
+            self.unify(&ty, expected, binding.span)?;
+        }
         if let Some(recursive_type) = recursive_type {
             self.unify(&recursive_type, &ty, binding.span)?;
         }
+        self.finish_trait_methods(pending_start)?;
         let ty = self.resolve(&ty);
         self.binding_types.insert(binding.span, ty.clone());
         Ok(ty)
@@ -731,13 +753,15 @@ impl Inferencer {
                         ),
                     ));
                 }
-                Ok(Type::Named {
+                let ty = Type::Named {
                     name,
                     arguments: arguments
                         .iter()
                         .map(|ty| self.annotation(ty, variables))
                         .collect::<Result<_, _>>()?,
-                })
+                };
+                traits::expand_aliases(&ty, &self.associated_aliases)
+                    .map_err(|message| self.error(annotation.span, message))
             }
         }
     }
@@ -757,10 +781,11 @@ impl Inferencer {
             ExprKind::Unit => Ok(Type::named("Unit")),
             ExprKind::Name(path) => {
                 let name = path.join(".");
-                let scheme = environment
-                    .get(&name)
-                    .ok_or_else(|| self.error(span, format!("unbound value `{name}`")))?;
-                Ok(self.instantiate(scheme))
+                if let Some(scheme) = environment.get(&name) {
+                    Ok(self.instantiate(scheme))
+                } else {
+                    self.trait_method(path, span)
+                }
             }
             ExprKind::Apply { function, argument } => {
                 let function_type = self.expression(environment, function, annotations)?;

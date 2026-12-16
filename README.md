@@ -147,15 +147,23 @@ The numeric model replaces the removed `Int` builtin with
 `U64`/`U32`/`U16`/`U8`, `I64`/`I32`/`I16`/`I8`, and `F64`/`F32`.
 Rust-style suffixes such as `1u64` and `1.0f64` work in both native backends.
 Unsuffixed literals infer their type from context, defaulting to I32/F64. Integers
-use checked arithmetic; floats use native IEEE behavior; there is no implicit
+follow Rust's overflow-check configuration (panic with checks enabled, wrap for
+addition/subtraction/multiplication/negation with checks disabled); floats use
+native IEEE behavior; there is no implicit
 cross-type promotion. Rust-trait-generic standard-library math remains planned. See
 [the numeric roadmap](docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
 See [the runnable numeric example](examples/Numbers.arem) for suffixed literals,
 contextual inference, U8 recursion, and floating-point patterns.
+The [overflow example](examples/Overflow.arem) demonstrates the two Rust overflow-check settings.
 
 The next [generic numeric trait milestone](docs/numeric-traits.md) has an approved
-design and parsed bound syntax. Constraint checking, Rust trait bridges, and the
-planned Rust-profile overflow migration are not implemented yet.
+design and parsed bound syntax. Primitive Rust-profile overflow is implemented;
+constraint checking and source-defined Core-to-Rust trait bridges are not yet.
+
+[Ordinary static traits](docs/traits.md) now support `Self`, associated types,
+and concrete trait-qualified calls such as `Combine.combine 20i32 22` in typed
+executables. See [the runnable trait example](examples/Traits.arem). Generic
+trait-bound inference and Rust trait ABI emission remain future work.
 
 ### Type checking
 
@@ -174,6 +182,7 @@ The checker supports let polymorphism, higher-order and recursive functions,
 optional annotations, source imports, and source-located diagnostics. It checks
 the entry file's own `main` against `IO<Unit>` when present, but does not execute
 or emit code. It also checks opaque wrappers, source-defined Monad implementations,
+ordinary static traits with concrete dispatch,
 and explicit foreign signatures. Blanket `open rust` imports remain unsupported. See
 [the current checker limits](docs/language.md#initial-type-checker) for details.
 

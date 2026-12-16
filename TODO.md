@@ -137,7 +137,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Add pure boolean, integer comparison, and numeric helper modules.
 - [x] Replace the provisional single Int model with U64/U32/U16/U8, I64/I32/I16/I8, and F64/F32.
 - [x] Parse/check Rust-style numeric suffixes (for example, 1u64, 1i32, 1.0f64, and 1.0f32), including range diagnostics.
-- [x] Choose contextual literals with module-boundary I32/F64 defaults, checked integers, native IEEE floats, no implicit promotions, and removal of Int.
+- [x] Choose contextual literals with module-boundary I32/F64 defaults, native IEEE floats, no implicit promotions, and removal of Int (the original checked-integer policy is superseded by the Rust-profile migration below).
 - [ ] Design explicit numeric conversions and native numeric trait APIs.
 - [ ] Make standard-library math/comparison functions generic using interoperable Rust traits and appropriate bounds.
 - [x] Test numeric widths, signedness, suffixes, float literals, and generated Rust interoperability.
@@ -158,6 +158,27 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ### Generic numeric traits: approved direction and staged implementation
 
+#### Primitive Rust-profile overflow migration
+
+- [x] Share native Rust arithmetic trait-call lowering between both backends.
+- [x] Preserve runtime evaluation of literal-only arithmetic without Rust constant-overflow lint failures.
+- [x] Test enabled/disabled overflow checks, all integer widths, signed negation,
+  division traps, strict evaluation, and unchanged IEEE floating behavior.
+- [x] Update Core/documentation and add examples/Overflow.arem; 286 workspace tests
+  pass with `--test-threads=1`, and strict Clippy passes. Workspace rustfmt still
+  reports pre-existing differences in infer/declarations.rs and project.rs.
+
+#### Trait pipeline
+
+- [x] Implement approved ordinary static traits: Self, multiple associated types,
+  trait-qualified concrete dispatch, and in-scope (not local-only) implementations.
+- [x] Preserve Monad/legacy unary-family checking; reject duplicate implementations across loaded modules.
+- [x] Test checking, privacy/import scopes, associated-type substitution, compiled
+  executable dispatch, and explicit diagnostics for unresolved generic dispatch.
+- [x] Document the concrete slice in docs/traits.md and examples/Traits.arem;
+  all 308 workspace tests pass with `--test-threads=1`, strict Clippy passes,
+  and only pre-existing project.rs formatting differences remain.
+
 - [x] Select ordering and arithmetic together, inline Rust-style bounds, and inferred constraints.
 - [x] Choose Core arithmetic traits that bridge Rust operator traits, not a separate checked hierarchy.
 - [x] Choose Rust-profile overflow behavior as the target, replacing checked integer arithmetic.
@@ -167,14 +188,15 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Reject unsupported bound checking explicitly rather than silently ignoring constraints.
 - [x] Test header parsing, byte spans, malformed/duplicate bounds, documentation escaping,
   and CLI failure without output; workspace tests (280) and strict Clippy pass.
-- [ ] Generalize trait declarations/implementations beyond the Monad-specific representation.
+- [x] Generalize trait declarations/implementations beyond the Monad-specific representation.
 - [ ] Resolve and infer trait predicates; preserve predicates through let generalization and imports.
 - [ ] Implement ordinary Core-to-Rust trait bridges and coherence/effect checks.
-- [ ] Lower constrained functions in both native backends and migrate integer overflow behavior.
+- [x] Migrate primitive integer overflow behavior to Rust's overflow-check configuration.
+- [ ] Lower constrained functions in both native backends.
 - [ ] Migrate Core.Cmp and Core.Num with explicit capabilities and float edge-case tests.
 - [ ] Test generic inference, invalid bounds, Rust consumers, overflow profiles, and compiled programs.
 
-- [ ] Agree on trait/implementation syntax and the initial supported subset.
+- [x] Agree on ordinary static trait/implementation syntax and the concrete supported subset.
 - [x] Implement the approved unary associated-type/static-method subset and source-defined Monad dispatch.
 - [ ] Represent native and imported traits in name resolution and type checking.
 - [ ] Implement bounds, method resolution, and coherence checks.
@@ -277,4 +299,6 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [ ] Add agreed language features incrementally, with regression tests.
 - [ ] Exercise Rust interoperability and effect-safety boundaries.
 - [ ] Add CI for formatting, linting, and workspace tests.
+- [ ] Investigate intermittent Linux ETXTBSY in the parallel relocated-compiler
+  CLI test; the suite passes with `cargo test --workspace -- --test-threads=1`.
 - [ ] Document examples, limitations, installation, and releases.

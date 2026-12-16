@@ -144,6 +144,7 @@ same handler. Successful actions never invoke their handlers. Recovery and
 effects remain deferred, and catching/reusing an action does not execute it early.
 
 The native runtime uses an explicit typed error channel, not Rust panic unwinding.
-Unchecked Rust panics and checked-integer panics are not catchable IO exceptions.
+Rust panics, including integer arithmetic panics when overflow checks are enabled
+and integer division traps in either configuration, are not catchable IO exceptions.
 Unhandled IO exceptions produce a diagnostic and nonzero exit status. There is
 no blanket panic-to-exception conversion or stack-safety guarantee for deep binds.

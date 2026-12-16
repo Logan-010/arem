@@ -117,8 +117,23 @@ pub struct ForeignDeclaration {
 pub struct TraitDeclaration {
     pub public: bool,
     pub name: String,
-    pub associated: String,
+    pub associated: Vec<AssociatedTypeDeclaration>,
     pub methods: Vec<(String, Type)>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssociatedTypeDeclaration {
+    pub name: String,
+    pub parameters: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssociatedTypeBinding {
+    pub name: String,
+    pub parameters: Vec<String>,
+    pub value: Type,
     pub span: Span,
 }
 
@@ -127,9 +142,7 @@ pub struct Implementation {
     pub parameters: Vec<String>,
     pub trait_path: Vec<String>,
     pub target: Type,
-    pub associated: String,
-    pub parameter: String,
-    pub action: Type,
+    pub associated: Vec<AssociatedTypeBinding>,
     pub methods: Vec<Binding>,
     pub span: Span,
 }

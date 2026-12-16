@@ -53,6 +53,15 @@ impl Fixture {
         self.files.push(path);
     }
     fn run(&mut self, assertions: Option<&str>) -> std::process::Output {
+        self.run_profile(assertions, false, false)
+    }
+
+    fn run_profile(
+        &mut self,
+        assertions: Option<&str>,
+        overflow_checks: bool,
+        optimized: bool,
+    ) -> std::process::Output {
         let checked = aremc::project::check_file(&self.root.join("Main.arem"), None).unwrap();
         let code = if assertions.is_some() {
             aremc::codegen::emit_rust(&checked)
@@ -75,7 +84,14 @@ impl Fixture {
         let program = self.root.join("program");
         self.files.push(program.clone());
         let output = Command::new("rustc")
-            .args(["--edition=2024", "-Dwarnings", "-C", "overflow-checks=off"])
+            .args(["--edition=2024", "-Dwarnings", "-C"])
+            .arg(format!("overflow-checks={overflow_checks}"))
+            .arg("-C")
+            .arg(if optimized {
+                "opt-level=3"
+            } else {
+                "opt-level=0"
+            })
             .arg(self.root.join(source))
             .arg("-o")
             .arg(&program)
@@ -222,24 +238,181 @@ fn both_backends_preserve_widths_and_native_float_arithmetic() {
 }
 
 #[test]
-fn integer_operations_remain_checked_and_floats_keep_nan_and_infinity() {
-    for expression in [
-        "255u8 + 1",
-        "0u16 - 1",
-        "127i8 * 2",
-        "-(-128i8)",
-        "-128i8 / -1",
-        "1u64 / 0",
-    ] {
-        let output = Fixture::new(&format!(
-            "open Core.IO\nlet failure = {expression}\nlet main = print_line \"never\""
-        ))
-        .run(None);
-        assert!(!output.status.success(), "{expression}");
-        assert!(output.stdout.is_empty());
+fn literal_arithmetic_runs_at_runtime_and_respects_the_rust_profile() {
+    for optimized in [false, true] {
+        for overflow_checks in [false, true] {
+            for (expression, wrapped) in [
+                ("255u8 + 1", "0u8"),
+                ("0u16 - 1", "65535u16"),
+                ("127i8 * 2", "-2i8"),
+                ("-(-128i8)", "-128i8"),
+            ] {
+                let output = Fixture::new(&format!(
+                    "open Core.IO\nlet value = {expression}\nlet main = if value = {wrapped} then print_line \"wrapped\" else print_line \"wrong\""
+                )).run_profile(None, overflow_checks, optimized);
+                assert_eq!(
+                    output.status.success(),
+                    !overflow_checks,
+                    "{expression}, checks={overflow_checks}, optimized={optimized}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(
+                    output.stdout,
+                    if overflow_checks {
+                        b"".as_slice()
+                    } else {
+                        b"wrapped\n".as_slice()
+                    }
+                );
+            }
+            for expression in ["-128i8 / -1", "1u64 / 0"] {
+                let output = Fixture::new(&format!(
+                    "open Core.IO\nlet failure = {expression}\nlet main = print_line \"never\""
+                ))
+                .run_profile(None, overflow_checks, optimized);
+                assert!(!output.status.success(), "{expression}");
+                assert!(output.stdout.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn ieee_floats_keep_nan_infinity_and_signed_zero_in_both_profiles() {
+    for overflow_checks in [false, true] {
+        let output = Fixture::new("pub let negate (x : F32) = -x\npub let add (x : F64) y = x + y\npub let sub (x : F32) y = x - y\npub let mul (x : F64) y = x * y\npub let div (x : F64) y = x / y")
+            .run_profile(Some("assert_eq!(generated::negate(0.0).to_bits(), (-0.0f32).to_bits()); assert_eq!(generated::negate(-0.0).to_bits(), 0.0f32.to_bits()); assert!(generated::negate(f32::NAN).is_nan()); assert_eq!(generated::add(f64::MAX, f64::MAX), f64::INFINITY); assert_eq!(generated::sub(1.5, 0.5), 1.0); assert_eq!(generated::mul(-0.0, 1.0).to_bits(), (-0.0f64).to_bits()); assert!(generated::div(0.0, 0.0).is_nan()); assert_eq!(generated::div(1.0, 0.0), f64::INFINITY);"), overflow_checks, true);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     Fixture::new("open Core.IO\nlet nan = 0.0f64 / 0.0\nlet infinity = 1.0f32 / 0.0\nlet main = if nan <> nan && not (nan < 0.0) && not (nan >= 0.0) && infinity > 1.0 then print_line \"IEEE floats\" else pure ()")
         .stdout("IEEE floats\n");
+}
+
+#[test]
+fn rust_consumers_observe_profile_arithmetic_at_every_integer_width() {
+    let mut source = String::new();
+    let mut checked_assertions = String::new();
+    let mut wrapping_assertions = String::new();
+    let mut division_assertions = String::new();
+    for ty in aremc::numeric::TYPES.into_iter().filter(|ty| !ty.float()) {
+        let name = ty.name();
+        let rust = ty.rust();
+        source.push_str(&format!(
+            "pub let add_{rust} (x : {name}) = x + 1\npub let sub_{rust} (x : {name}) = x - 1\npub let mul_{rust} (x : {name}) = x * 2\npub let div_{rust} (x : {name}) y = x / y\n"
+        ));
+        for (operation, argument, expected) in [
+            ("add", "MAX", format!("{rust}::MAX.wrapping_add(1)")),
+            ("sub", "MIN", format!("{rust}::MIN.wrapping_sub(1)")),
+            ("mul", "MAX", format!("{rust}::MAX.wrapping_mul(2)")),
+        ] {
+            let call = format!("generated::{operation}_{rust}({rust}::{argument})");
+            checked_assertions.push_str(&format!(
+                "assert!(std::panic::catch_unwind(|| {call}).is_err());"
+            ));
+            wrapping_assertions.push_str(&format!("assert_eq!({call}, {expected});"));
+        }
+        division_assertions.push_str(&format!("assert!(std::panic::catch_unwind(|| generated::div_{rust}(1, 0)).is_err()); assert_eq!(generated::div_{rust}(6, 2), 3);"));
+        if ty.signed() {
+            source.push_str(&format!("pub let neg_{rust} (x : {name}) = -x\n"));
+            checked_assertions.push_str(&format!(
+                "assert!(std::panic::catch_unwind(|| generated::neg_{rust}({rust}::MIN)).is_err());"
+            ));
+            wrapping_assertions.push_str(&format!(
+                "assert_eq!(generated::neg_{rust}({rust}::MIN), {rust}::MIN);"
+            ));
+            division_assertions.push_str(&format!("assert!(std::panic::catch_unwind(|| generated::div_{rust}({rust}::MIN, -1)).is_err());"));
+        }
+    }
+    // The existing Core helper must inherit the same policy as user arithmetic.
+    source.push_str("pub let magnitude (x : I32) = abs x");
+    checked_assertions
+        .push_str("assert!(std::panic::catch_unwind(|| generated::magnitude(i32::MIN)).is_err());");
+    wrapping_assertions.push_str("assert_eq!(generated::magnitude(i32::MIN), i32::MIN);");
+    for optimized in [false, true] {
+        for overflow_checks in [false, true] {
+            let assertions = format!(
+                "{}{}",
+                if overflow_checks {
+                    &checked_assertions
+                } else {
+                    &wrapping_assertions
+                },
+                division_assertions
+            );
+            let output =
+                Fixture::new(&source).run_profile(Some(&assertions), overflow_checks, optimized);
+            assert!(
+                output.status.success(),
+                "checks={overflow_checks}, optimized={optimized}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}
+
+#[test]
+fn profile_arithmetic_preserves_operand_order_and_strict_initialization() {
+    let source = "open Core.IO\nlet left _ = let ignored = unsafe_perform_io (print_line \"left\") in 255u8\nlet right _ = let ignored = unsafe_perform_io (print_line \"right\") in 1u8\nlet value = left () + right ()\nlet main = if value = 0u8 then print_line \"main\" else pure ()";
+    for optimized in [false, true] {
+        for overflow_checks in [false, true] {
+            let output = Fixture::new(source).run_profile(None, overflow_checks, optimized);
+            assert_eq!(output.status.success(), !overflow_checks);
+            assert_eq!(
+                output.stdout,
+                if overflow_checks {
+                    b"left\nright\n".as_slice()
+                } else {
+                    b"left\nright\nmain\n".as_slice()
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn overflow_example_runs_under_both_rust_configurations() {
+    for overflow_checks in [false, true] {
+        let output = Fixture::new(include_str!("../../../examples/Overflow.arem")).run_profile(
+            None,
+            overflow_checks,
+            true,
+        );
+        assert_eq!(output.status.success(), !overflow_checks);
+        assert_eq!(
+            output.stdout,
+            if overflow_checks {
+                b"Incrementing 255u8\n".as_slice()
+            } else {
+                b"Incrementing 255u8\nWrapped to 0u8\n".as_slice()
+            }
+        );
+    }
+}
+
+#[test]
+fn arithmetic_stays_deferred_and_overflow_panics_are_not_io_exceptions() {
+    let source = "open Core.IO\nlet unused = defer (fun _ -> 1u8 / 0)\nlet action = defer (fun _ -> let ignored = 255u8 + 1 in ())\nlet announced = unsafe_perform_io (print_line \"constructed\")\nlet main = catch (let* _ = action in print_line \"done\") (fun (error : IoError) -> print_line \"caught\")";
+    for overflow_checks in [false, true] {
+        let output = Fixture::new(source).run_profile(None, overflow_checks, true);
+        assert_eq!(
+            output.status.success(),
+            !overflow_checks,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.stdout,
+            if overflow_checks {
+                b"constructed\n".as_slice()
+            } else {
+                b"constructed\ndone\n".as_slice()
+            }
+        );
+    }
 }
 
 #[test]

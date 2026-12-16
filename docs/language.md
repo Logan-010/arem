@@ -66,9 +66,18 @@ other than decimal remain deferred. Negative signed minima, such as `-128i8` and
 `-9223372036854775808i64`, are accepted; unsigned negation is rejected.
 
 Operators require operands of the same concrete numeric type; no implicit
-cross-type promotion or conversion is performed. Integer arithmetic is checked
-and panics on overflow or division errors, independently of Rust build-profile
-overflow flags. Floating arithmetic uses native Rust IEEE behavior, including
+cross-type promotion or conversion is performed. Integer arithmetic follows the
+Rust compilation's overflow-check configuration: addition, subtraction,
+multiplication, and negation panic on overflow with checks enabled and wrap with
+checks disabled. Integer division by zero and signed minimum divided by minus one
+panic in either configuration. For direct rustc builds, use `-C overflow-checks=on`
+or `-C overflow-checks=off`; optimization level alone does not define this policy.
+Use consistent overflow settings for generated libraries and their Rust consumers;
+mixed-profile cross-crate optimization follows rustc's behavior, not an Arem-specific guarantee.
+Arithmetic is evaluated at runtime, including literal-only expressions and strict
+initializers; out-of-range literals are still compile-time errors. Both backends
+emit native Rust arithmetic trait calls, avoiding rustc constant-arithmetic lint
+failures without disabling lints. Floating arithmetic uses native Rust IEEE behavior, including
 infinity/NaN from arithmetic and partial comparisons. Non-finite **literal**
 values are diagnosed as out of range. There is no assumed total float ordering.
 
@@ -190,8 +199,8 @@ and source-defined Monad implementations, available equally to project libraries
 Rebuild the tools after changing bundled sources.
 
 Current numeric/comparison helpers are `I32`-specific, pending native trait and
-generic backend support. `abs` inherits checked-i32 overflow
-behavior. Boolean helper calls evaluate both arguments strictly; only the
+generic backend support. `abs i32::MIN` panics with Rust overflow checks enabled
+and wraps to i32::MIN with checks disabled. Boolean helper calls evaluate both arguments strictly; only the
 language's `&&` and `||` operators short-circuit argument expressions.
 
 `aremdoc --core Core.Cmp` generates documentation directly from the bundled source.
@@ -242,18 +251,25 @@ type/trait documentation, and documentation tests remain planned work.
   There is no separate marker type. Header parameters must be declared and forwarded
   unchanged to the target; specialized implementations are not supported yet.
   Generic associated `Action<'a>` and bind signatures remain supported.
-- Trait declaration/implementation syntax, bounds, associated items, coherence,
-  method resolution, dispatch, and Rust trait compatibility need a dedicated
-  design milestone beyond this initial Monad/type-family subset. Public Rust
-  trait ABI lowering is not implemented yet.
+- Ordinary static declarations and concrete dispatch extend this initial subset
+  as described below. Generic bounds, broader coherence, and Rust trait
+  compatibility remain staged work; public Rust trait ABI lowering is not
+  implemented yet.
+
+[Ordinary static traits](traits.md) now support `Self`, zero or more associated
+types, checked concrete implementations, and trait-qualified calls in typed
+executables. Implementations require the trait in scope but need not be local
+to either the trait or target type; duplicate instances across loaded modules
+are rejected. Generic trait-predicate inference and Rust trait ABI lowering
+remain unimplemented.
 
 The next numeric-trait milestone has an [approved staged direction](numeric-traits.md):
 inline binding bounds, inferred constraints, Core bridges to Rust arithmetic
 traits, Rust-profile integer overflow, and explicit numeric capabilities.
 Binding headers such as `let min<'a: Ord> ...` are parsed and documented, but
-checking rejects them until constraints can be enforced. The current checked
-integer semantics and numeric defaulting described above remain implemented
-behavior; the approved changes are not implemented yet.
+checking rejects them until constraints can be enforced. Rust-profile integer
+arithmetic is implemented; generic numeric inference and source-defined Rust
+trait bridges remain future work.
 
 ### Modules
 
@@ -461,7 +477,7 @@ and explicit conversion facilities remain deferred.
 
 The checker additionally supports ordinary algebraic/wrapper/marker types, opacity,
 qualified imported types, explicit foreign declarations, and the initial
-source-defined Monad subset. Blanket `open rust` imports, general trait bounds,
+source-defined Monad subset and ordinary concrete static traits. Blanket `open rust` imports, general trait bounds,
 mutual recursion, and explicit higher-rank polymorphism are not checked yet.
 Unsupported features and unknown imported values are errors,
 not silently accepted externals. A successful check is not a successful
@@ -502,10 +518,10 @@ The initial supported subset is deliberately narrower than the checker:
   left-to-right argument evaluation, consistent with the approved language-wide
   order. Conditional branches and `&&`/`||` retain their normal short-circuit
   behavior.
-- Use checked integer addition, subtraction, multiplication, division, and
-  negation. Overflow and division by zero panic even when Rust's overflow checks
-  are disabled. This keeps the approved integer behavior independent of build
-  profile. Floats use native arithmetic and partial comparisons instead.
+- Use native Rust arithmetic trait calls for addition, subtraction,
+  multiplication, division, and negation, inheriting Rust's overflow-check
+  configuration. Integer division traps remain panics with checks disabled.
+  Floats use native IEEE arithmetic and partial comparisons.
 
 Reachable polymorphic functions, higher-order signatures, anonymous/local functions,
 first-class function values, partial applications, top-level value initialization,
@@ -573,7 +589,7 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 - Output writes and flushes a line to stdout. Typed catch can recover from
   declared Rust Result errors. An unhandled failure reports
   `arem: unhandled exception` and returns nonzero status. Integer overflow/division
-  failures retain checked panic behavior and are not caught as IO exceptions.
+  panics follow the Rust overflow configuration and are not caught as IO exceptions.
 
 Polymorphic value initializers (including function aliases and generic partial
 applications), unresolved concrete closure types,
@@ -581,8 +597,10 @@ general trait constraints, borrowed foreign signatures, mutable cells, concurren
 and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported
 lowering is diagnosed before output creation, not deferred to a Rust type error.
-Executable tests compile emitted Rust with warnings denied and overflow checks
-disabled, then verify deferred effects, sequencing, reuse, failures, and scopes.
+Executable tests compile emitted Rust with warnings denied, then verify deferred
+effects, sequencing, reuse, failures, and scopes. Numeric tests cover both
+overflow-check settings independently of optimization, including runtime
+literal-only arithmetic, division traps, and unchanged IEEE floating behavior.
 The initial runtime does not guarantee stack-safe execution of deeply nested binds.
 Recursive calls likewise use the Rust call stack, with no tail-call optimization
 or stack-safety guarantee. Runtime recursion depth is separate from the compiler's

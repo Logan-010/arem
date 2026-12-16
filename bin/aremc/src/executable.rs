@@ -410,6 +410,19 @@ impl Generator<'_> {
         substitutions: &Substitutions,
         statements: &mut String,
     ) -> Result<Symbol, ProjectError> {
+        // Resolved trait methods are definition-site dependencies just like
+        // imported functions. Retain their immutable captures even when the
+        // caller cannot name a method's private source bindings.
+        let mut captured = environment.clone();
+        for (span, method) in &self.checked.modules[module].trait_methods {
+            if binding.span.start <= span.start && span.end <= binding.span.end {
+                captured.insert(
+                    format!("@trait_method:{}", span.start),
+                    self.methods[method].clone(),
+                );
+            }
+        }
+        let environment = &captured;
         if !binding.parameters.is_empty() || function_expression(&binding.value) {
             return Ok(Symbol::Template(Rc::new(Definition {
                 module: module.clone(),
@@ -578,7 +591,12 @@ impl Generator<'_> {
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => {
                 let ty = self.ty(module, span, substitutions);
-                self.symbol(module, span, &environment[&path.join(".")], &ty)
+                if let Some(method) = self.checked.modules[module].trait_methods.get(&span) {
+                    let symbol = self.methods[method].clone();
+                    self.symbol(module, span, &symbol, &ty)
+                } else {
+                    self.symbol(module, span, &environment[&path.join(".")], &ty)
+                }
             }
             ExprKind::Apply { function, argument } => {
                 let function = self.expression(module, function, environment, substitutions)?;
@@ -657,14 +675,9 @@ impl Generator<'_> {
                 ))
             }
             ExprKind::Unary { operator, operand } => {
-                let float = matches!(self.ty(module, operand.span, substitutions), Type::Named { name, .. } if crate::numeric::NumericType::from_name(&name).is_some_and(crate::numeric::NumericType::float));
                 let operand = self.expression(module, operand, environment, substitutions)?;
-                if operator == "-" && !float {
-                    Ok(format!(
-                        "({operand}).checked_neg().expect(\"Arem integer overflow\")"
-                    ))
-                } else if operator == "-" {
-                    Ok(format!("-({operand})"))
+                if operator == "-" {
+                    Ok(crate::numeric::rust_negation(&operand))
                 } else {
                     Ok(operand)
                 }
@@ -674,20 +687,10 @@ impl Generator<'_> {
                 left,
                 right,
             } => {
-                let float = matches!(self.ty(module, left.span, substitutions), Type::Named { name, .. } if crate::numeric::NumericType::from_name(&name).is_some_and(crate::numeric::NumericType::float));
                 let left = self.expression(module, left, environment, substitutions)?;
                 let right = self.expression(module, right, environment, substitutions)?;
-                let method = match operator.as_str() {
-                    "+" => Some("checked_add"),
-                    "-" => Some("checked_sub"),
-                    "*" => Some("checked_mul"),
-                    "/" => Some("checked_div"),
-                    _ => None,
-                };
-                if let Some(method) = method.filter(|_| !float) {
-                    Ok(format!(
-                        "({left}).{method}({right}).expect(\"Arem integer overflow or division by zero\")"
-                    ))
+                if let Some(expression) = crate::numeric::rust_arithmetic(operator, &left, &right) {
+                    Ok(expression)
                 } else {
                     let operator = match operator.as_str() {
                         "=" => "==",

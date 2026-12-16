@@ -1,7 +1,8 @@
 unopen Core.Prelude
 
 (** Returns the absolute value of an integer.
-    Checked I32 arithmetic panics on the minimum i32 value. *)
+    The minimum i32 value panics with Rust overflow checks enabled;
+    with checks disabled it wraps to itself. *)
 pub let abs (value : I32) : I32 = if value < 0 then -value else value
 
 (** Returns -1, 0, or 1 according to the sign of the integer. *)

@@ -1,0 +1,21 @@
+open Core.IO
+
+trait Combine {
+  type Output;
+  let combine : Self -> Self -> Output
+}
+
+impl Combine for I32 {
+  type Output = I32;
+  let combine left right = left + right
+}
+
+impl Combine for String {
+  type Output = String;
+  let combine left right = right
+}
+
+let main : IO<Unit> =
+  if Combine.combine 20i32 22 = 42 then
+    print_line (Combine.combine "unused" "Static traits work")
+  else pure ()
