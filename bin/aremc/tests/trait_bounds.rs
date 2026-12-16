@@ -77,11 +77,20 @@ fn malformed_headers_are_not_skipped() {
         "let f<'a: Core.> x = x",
         "let f<'a: Ord,> x = x",
         "let f<'a: Ord x = x",
-        "let f<'a: Ord<'a>> x = x",
+        "let f<'a: Ord<>> x = x",
         "let f<'a: Ord",
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn parameterized_bounds_preserve_explicit_arguments() {
+    let module = parse("let f<'a: Ord<'b>, 'b> x = x").unwrap();
+    let Item::Let(binding) = &module.items[0] else {
+        panic!()
+    };
+    assert_eq!(binding.type_parameters[0].bounds[0].arguments.len(), 1);
 }
 
 #[test]

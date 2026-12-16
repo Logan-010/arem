@@ -1,6 +1,6 @@
 open Core.IO
 
-foreign write_file : String -> String -> IO<Unit> =
+foreign write_file : String -> FnOnce<String, IO<Unit>> =
   rust "std::fs::write" throws IoError
 
 -- A directory cannot be overwritten as a file. The typed handler recovers.

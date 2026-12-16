@@ -95,7 +95,13 @@ impl Inferencer {
 
     pub(super) fn finish_matches(&mut self) -> Result<(), Diagnostic> {
         for pending in std::mem::take(&mut self.pending_matches) {
-            let value_type = self.resolve(&pending.ty);
+            let mut value_type = self.resolve(&pending.ty);
+            while let Type::Named { name, arguments } = &value_type {
+                if name != "@ref" {
+                    break;
+                }
+                value_type = arguments[0].clone();
+            }
             let mut matrix = Vec::new();
             for (span, guarded, pattern) in pending.arms {
                 let pattern = pattern.resolve(self);
@@ -170,9 +176,16 @@ impl Inferencer {
                 names,
             ),
             PatternKind::Literal(literal) => {
+                let mut expected = self.resolve(expected);
+                while let Type::Named { name, arguments } = &expected {
+                    if name != "@ref" {
+                        break;
+                    }
+                    expected = arguments[0].clone();
+                }
                 if let PatternLiteral::Number(literal) = literal {
                     let ty = self.numeric_literal(literal, pattern.span)?;
-                    self.unify(expected, &ty, pattern.span)?;
+                    self.unify(&expected, &ty, pattern.span)?;
                     return Ok(CheckedPattern::Number {
                         literal: literal.clone(),
                         ty,
@@ -185,7 +198,7 @@ impl Inferencer {
                     PatternLiteral::Boolean(_) => "Bool",
                     PatternLiteral::Unit => "Unit",
                 };
-                self.unify(expected, &Type::named(name), pattern.span)?;
+                self.unify(&expected, &Type::named(name), pattern.span)?;
                 Ok(CheckedPattern::Literal(literal.clone()))
             }
             PatternKind::Annotated {
@@ -224,7 +237,25 @@ impl Inferencer {
             Type::Function(argument, target) => (Some(*argument), *target),
             target => (None, target),
         };
-        self.unify(expected, &target, span)?;
+        let mut expected = self.resolve(expected);
+        let mut references = 0;
+        while let Type::Named { name, arguments } = &expected {
+            if name != "@ref" {
+                break;
+            }
+            expected = arguments[0].clone();
+            references += 1;
+        }
+        self.unify(&expected, &target, span)?;
+        let argument = argument.map(|mut argument| {
+            for _ in 0..references {
+                argument = Type::Named {
+                    name: "@ref".into(),
+                    arguments: vec![argument],
+                };
+            }
+            argument
+        });
         let payload =
             match (argument, payload) {
                 (Some(argument), Some(payload)) => Some(Box::new(self.pattern(

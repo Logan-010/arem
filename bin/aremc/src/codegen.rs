@@ -229,7 +229,7 @@ fn export_name(name: &str, span: Span) -> Result<String, Diagnostic> {
     Ok(format!("r#{name}"))
 }
 
-fn native_type(ty: &Type, span: Span) -> Result<&'static str, Diagnostic> {
+fn native_type(ty: &Type, span: Span) -> Result<String, Diagnostic> {
     match ty {
         Type::Variable(_) => Err(error(
             span,
@@ -239,9 +239,13 @@ fn native_type(ty: &Type, span: Span) -> Result<&'static str, Diagnostic> {
             span,
             "higher-order function types are not supported by the initial Rust backend",
         )),
+        Type::Named { name, arguments } if name == "@ref" => {
+            Ok(format!("&{}", native_type(&arguments[0], span)?))
+        }
         Type::Named { name, arguments } if arguments.is_empty() => {
             crate::stdlib::builtin_type(name)
                 .and_then(|ty| ty.native_rust)
+                .map(str::to_owned)
                 .ok_or_else(|| {
                     error(
                         span,
@@ -323,7 +327,7 @@ impl Generator<'_> {
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
-                Some(Symbol::Local(name)) => Ok(format!("{name}.clone()")),
+                Some(Symbol::Local(name)) => Ok(name.clone()),
                 Some(Symbol::Function(_)) => Err(error(
                     span,
                     "first-class function values and partial applications are not supported by the initial Rust backend",
@@ -372,6 +376,8 @@ impl Generator<'_> {
             ExprKind::Unary { operator, operand } => {
                 let operand = self.expression(operand, environment)?;
                 match operator.as_str() {
+                    "&" => Ok(format!("&({operand})")),
+                    "*" => Ok(format!("*({operand})")),
                     "+" => Ok(format!("({operand})")),
                     "-" => Ok(crate::numeric::rust_negation(&operand)),
                     _ => Err(error(

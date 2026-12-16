@@ -113,8 +113,9 @@ IO is defined in ordinary Arem source as an opaque wrapper over a thunk. Core
 has no exclusive compiler privileges. The original private IO primitive injection
 has been removed. See [the type, foreign, and recovery subset](ffi.md).
 
-- IO actions are reusable: each execution performs the action again. Constructing
-  or copying an action never executes its effects.
+- IO actions are consuming: execute each action once, and construct fresh actions
+  to repeat effects. Construction never executes effects. Values use native Rust
+  ownership and references, not automatic sharing or cloning.
 - `Core.IO` supplies ordinary `defer`, `pure`, `bind`, `catch`, `print_line`, and
   `unsafe_perform_io : IO<'a> -> 'a`. The explicit runner name is sufficient to
   acknowledge unsafe execution; no extra block is required. Mutable cells and
@@ -515,10 +516,9 @@ The initial supported subset is deliberately narrower than the checker:
   parameter/local names are hygienically generated.
 - Map numeric types to their matching native Rust types, `Bool` to `bool`, `String` to owned Rust `String`, `Char` to
   `char`, and `Unit` to `()`. Native Rust callers can call these functions
-  directly; this is not a C ABI or a settled foreign ownership/borrowing model.
-- Clone local values on reads to preserve pure reuse, including owned strings.
-  This is a simple initial implementation, not the final persistent-value or
-  sharing strategy.
+  directly; this is not a C ABI. Shared references use `&Type`.
+- Local reads use native Rust ownership, without hidden clones. Borrow with
+  `&value`; rustc checks moves, lifetimes, and reference escapes.
 - Evaluate calls and local values strictly. The initial lowering follows Rust's
   left-to-right argument evaluation, consistent with the approved language-wide
   order. Conditional branches and `&&`/`||` retain their normal short-circuit
@@ -560,7 +560,8 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 `IO<Unit>` action named `main`.
 
 - Primitive values retain their native Rust representations. Function values use
-  typed `Rc<dyn Fn(A) -> Outcome<B>>` closures. Ordinary source-defined algebraic
+  lifetime-aware typed `Box<dyn Fn(A) -> Outcome<B>>` closures, or `FnOnce`
+  closures for `FnOnce<'a, 'b>` and `fun once`. Ordinary source-defined algebraic
   types lower to typed Rust enums, including single-constructor IO/project wrappers.
   `Outcome` carries typed language exceptions without Rust panic unwinding.
   There is no erased universal value type or interpreter.
@@ -585,12 +586,12 @@ emission, but uses a separate lowering pipeline. The entry module must define an
   used. A locally bound `bind` does not change dispatch. User-defined instances
   work, but unresolved instance constraints are not generalized.
 - `Core.IO` exports `pure : 'a -> IO<'a>`,
-  `bind : IO<'a> -> ('a -> IO<'b>) -> IO<'b>`, and
+  `bind : IO<'a> -> FnOnce<FnOnce<'a, IO<'b>>, IO<'b>>`, and
   `print_line : String -> IO<Unit>`, plus defer, catch, and unsafe_perform_io.
   There are no private injected IO primitive names.
 - The runtime evaluates only the final entry module's own `main` after strict
-  initialization. An unused action has no effects; executing the same action twice
-  repeats its effects. Bind does not invoke its continuation during construction.
+   initialization. An unused action has no effects; executing an action consumes
+   it. Repeat effects by rebuilding actions. Bind does not invoke its continuation during construction.
 - Output writes and flushes a line to stdout. Typed catch can recover from
   declared Rust Result errors. An unhandled failure reports
   `arem: unhandled exception` and returns nonzero status. Integer overflow/division
@@ -598,12 +599,15 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 
 Polymorphic value initializers (including function aliases and generic partial
 applications), unresolved concrete closure types,
-generic trait-method specialization, borrowed foreign signatures, mutable cells, concurrency,
-and blanket Rust imports are explicitly unsupported.
+mutable references, explicit lifetime syntax, borrowed Rust bridge results,
+mutable cells, concurrency, and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported
-lowering is diagnosed before output creation, not deferred to a Rust type error.
+lowering is diagnosed before output creation; native ownership, lifetimes, and
+Rust interoperability contracts are subsequently validated by rustc. `--check`
+does not perform borrow checking. Generic trait-method specialization and pure
+Rust bridges are described in [traits](traits.md).
 Executable tests compile emitted Rust with warnings denied, then verify deferred
-effects, sequencing, reuse, failures, and scopes. Numeric tests cover both
+effects, sequencing, action reconstruction, ownership failures, and scopes. Numeric tests cover both
 overflow-check settings independently of optimization, including runtime
 literal-only arithmetic, division traps, and unchanged IEEE floating behavior.
 The initial runtime does not guarantee stack-safe execution of deeply nested binds.

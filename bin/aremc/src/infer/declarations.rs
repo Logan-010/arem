@@ -174,7 +174,7 @@ impl Inferencer {
         let mut variables = AnnotationVariables::new();
         let ty = self.annotation(&declaration.signature, &mut variables)?;
         let mut result = &ty;
-        while let Type::Function(_, following) = result {
+        while let Some((_, following, _)) = result.callable_parts() {
             result = following;
         }
         if !matches!(result, Type::Named { name, arguments } if name == "Core.IO.IO" && arguments.len() == 1)
@@ -184,7 +184,7 @@ impl Inferencer {
                 "foreign calls must return the ordinary Core.IO.IO action type",
             ));
         }
-        if !matches!(ty, Type::Function(..)) {
+        if ty.callable_parts().is_none() {
             return Err(self.error(declaration.span, "foreign declarations currently require at least one argument (use Unit for nullary Rust calls)"));
         }
         if let Some(throws) = &declaration.throws {

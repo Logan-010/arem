@@ -75,7 +75,7 @@ Selected by the user. The initial IO instance is implemented; the revision below
 replaces the original private primitives and general let-operator proposal.
 
 - [x] Choose initial output-only actions: Core.IO.pure, bind, and print_line.
-- [x] Choose reusable actions, left-to-right evaluation, and fail-fast output errors.
+- [x] Choose left-to-right evaluation and fail-fast output errors (reusable actions superseded by consuming ownership below).
 - [x] Choose --emit-rust-bin separately from existing Rust library emission.
 - [x] Choose dedicated let* sugar for Monad.bind, not lexical bind lookup or general operators.
 - [x] Choose Rust-style generic associated action types and initially support only the standard IO instance.
@@ -172,15 +172,19 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ### Executable traits, pure Rust bridges, and native ownership revision
 
-- [ ] Specialize generic trait calls and associated projections using checked implementation identities.
-- [ ] Preserve definition-site captures, higher-order uses, and recursive specialization.
-- [ ] Add explicit trait parameters to declarations, bounds, implementations, and projections.
-- [ ] Add `pure foreign trait`, explicit `foreign impl`, and optional Rust method renames.
-- [ ] Support std/core paths, shared reference inputs, and owned results; omit external dependencies.
-- [ ] Replace automatic owned-value sharing with native Rust moves/references; delegate borrowing to rustc.
-- [ ] Add `FnOnce<'a, 'b>` and `fun once`; keep ordinary arrows/Fn reusable.
-- [ ] Migrate IO to consuming actions/thunks/continuations and revise sharing tests.
-- [ ] Add bridge/ownership/generic-dispatch integration tests and document limitations.
+- [x] Specialize generic trait calls and associated projections using checked implementation identities.
+- [x] Preserve definition-site captures, higher-order uses, and recursive specialization.
+- [x] Add explicit trait parameters to declarations, bounds, implementations, and projections.
+- [x] Add `pure foreign trait`, explicit `foreign impl`, and optional Rust method renames.
+- [x] Support std/core paths, shared reference inputs, and owned results; omit external dependencies.
+- [x] Replace automatic owned-value sharing with native Rust moves/references; delegate borrowing to rustc.
+- [x] Add `FnOnce<'a, 'b>` and `fun once`; keep ordinary arrows/Fn reusable.
+- [x] Migrate IO to consuming actions/thunks/continuations and revise sharing tests.
+- [x] Add bridge/ownership/generic-dispatch integration tests and document limitations.
+- [x] Validate 346 serial workspace tests, 14 bridge regressions, strict Clippy,
+  and `git diff --check`; workspace rustfmt still reports only pre-existing
+  `bin/aremc/src/project.rs` differences.
+- [ ] Improve callable inference, explicit lifetime relationships, and controlled projection-normalization diagnostics.
 
 - [x] Infer ordinary trait predicates through let generalization and source imports.
 - [x] Check complete explicit bounds universally, without adding hidden bounds.
@@ -191,7 +195,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Add examples/Constrained.arem and document checker-only generic dispatch;
   331 workspace tests pass with `--test-threads=1`, strict Clippy passes, and
   workspace rustfmt reports only pre-existing project.rs differences.
-- [ ] Extend executable specialization to inferred method predicates and projections.
+- [x] Extend executable specialization to inferred method predicates and projections.
 
 - [x] Implement approved ordinary static traits: Self, multiple associated types,
   trait-qualified concrete dispatch, and in-scope (not local-only) implementations.

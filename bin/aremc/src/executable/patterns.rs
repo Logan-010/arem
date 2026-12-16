@@ -1,5 +1,5 @@
-//! Borrow the single evaluated scrutinee, then clone arm bindings into the same
-//! typed immutable runtime representation used by closures and recursive captures.
+//! Match a single evaluated scrutinee by value. Rust checks moves in guards and
+//! arm bodies; pattern bindings do not introduce hidden clones.
 
 use super::*;
 use crate::syntax::{MatchArm, PatternLiteral};
@@ -20,18 +20,11 @@ impl Generator<'_> {
         for arm in arms {
             let checked = self.checked.modules[module].checked_patterns[&arm.pattern.span].clone();
             let mut local = environment.clone();
-            let mut setup = String::new();
             let mut conditions = Vec::new();
-            let pattern = self.native_pattern(
-                &checked,
-                &mut local,
-                substitutions,
-                &mut setup,
-                &mut conditions,
-            );
+            let pattern = self.native_pattern(&checked, &mut local, substitutions, &mut conditions);
             if let Some(guard) = &arm.guard {
                 let guard = self.expression(module, guard, &local, substitutions)?;
-                conditions.push(format!("{{ {setup} {guard} }}"));
+                conditions.push(format!("{{ {guard} }}"));
             }
             let guard = if conditions.is_empty() {
                 String::new()
@@ -39,12 +32,12 @@ impl Generator<'_> {
                 format!(" if {}", conditions.join(" && "))
             };
             let body = self.expression(module, &arm.body, &local, substitutions)?;
-            branches.push_str(&format!("{pattern}{guard} => {{ {setup} {body} }},"));
+            branches.push_str(&format!("{pattern}{guard} => {{ {body} }},"));
         }
         // String tests become Rust guards, whose exhaustiveness Rust cannot
         // prove. Arem has already checked coverage, so the fallback is unreachable.
         Ok(format!(
-            "{{ let {subject} = {value}; #[allow(unreachable_patterns)] let {result} = match &{subject} {{ {branches} _ => unreachable!(\"checked exhaustive Arem match\"), }}; {result} }}"
+            "{{ let {subject} = {value}; #[allow(unreachable_patterns)] let {result} = match {subject} {{ {branches} _ => unreachable!(\"checked exhaustive Arem match\"), }}; {result} }}"
         ))
     }
 
@@ -53,7 +46,6 @@ impl Generator<'_> {
         pattern: &CheckedPattern,
         local: &mut Environment,
         substitutions: &Substitutions,
-        setup: &mut String,
         conditions: &mut Vec<String>,
     ) -> String {
         match pattern {
@@ -61,7 +53,6 @@ impl Generator<'_> {
                 if name == "_" {
                     return "_".into();
                 }
-                let borrowed = self.fresh();
                 let runtime = self.fresh();
                 local.insert(
                     name.clone(),
@@ -70,10 +61,7 @@ impl Generator<'_> {
                         ty: substitute(ty, substitutions),
                     },
                 );
-                setup.push_str(&format!(
-                    "let {runtime} = ::std::rc::Rc::new((*{borrowed}).clone());"
-                ));
-                borrowed
+                runtime
             }
             CheckedPattern::Constructor {
                 nominal,
@@ -82,8 +70,7 @@ impl Generator<'_> {
             } => {
                 let index = self.type_index(nominal);
                 if let Some(payload) = payload {
-                    let payload =
-                        self.native_pattern(payload, local, substitutions, setup, conditions);
+                    let payload = self.native_pattern(payload, local, substitutions, conditions);
                     format!("__AremType{index}::V{variant} {{ __payload: {payload}, .. }}")
                 } else {
                     format!("__AremType{index}::V{variant} {{ .. }}")
@@ -108,7 +95,10 @@ impl Generator<'_> {
                 let value = literal.rust_literal(ty).expect("validated literal");
                 if ty.float() {
                     let borrowed = self.fresh();
-                    conditions.push(format!("*{borrowed} == {value}"));
+                    conditions.push(format!(
+                        "*::std::borrow::Borrow::<{}>::borrow(&{borrowed}) == {value}",
+                        ty.rust()
+                    ));
                     borrowed
                 } else {
                     value

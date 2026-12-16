@@ -76,9 +76,9 @@ let value : U8 = Zero.zero ()
 ```
 
 Calls such as `let helper x = Combine.combine x x` now infer an ordinary trait
-predicate rather than guessing a concrete `Self`. This works in checking, but
-generic dispatch still receives an explicit diagnostic if executable emission
-actually reaches it. Unused generic function definitions need not be lowered.
+predicate rather than guessing a concrete `Self`. Executable emission specializes
+generic dispatch and normalizes associated projections using checked implementations.
+Unused generic function definitions need not be lowered.
 
 Implementations must be checked before use, in dependency/source order. Dispatch
 through the implementation currently being checked (including forward or mutual
@@ -88,12 +88,12 @@ can recurse through their own lexical function name.
 Concrete method values support partial application, higher-order calls, and
 polymorphic method parameters. Resolved method identities retain definition-site
 scopes under later trait shadowing. Executable lowering preserves private captures
-from implementation modules, cloning immutable captures for reusable closures.
+from implementation modules, borrowing non-Copy definition-site captures without hidden clones.
 It uses the existing native typed closures and specialization, not dynamic trait
 objects or an erased-value interpreter. Methods and ordinary source functions
 share the same purity and deferred-IO rules.
 
-## Generic bounds and associated projections (checker)
+## Generic bounds and associated projections
 
 ```ocaml
 let combine<'a: Combine> (left : 'a) (right : 'a) : Combine.Output<'a> =
@@ -116,7 +116,7 @@ parameters scope over local annotations. Unbounded headers such as
 
 Name associated projections with `Combine.Output<'a>` or
 `Wrap.Wrapped<'self, 'value>`: the **first argument is Self**, followed by the
-associated type's own parameters. Qualification follows ordinary trait scope,
+trait parameters, then the associated type's own parameters. Qualification follows ordinary trait scope,
 for example `Library.Combine.Output<'a>`. Projections normalize using the
 concrete implementation once Self is known. They currently appear in value
 binding signatures, not type declarations, foreign signatures, or trait
@@ -146,18 +146,35 @@ Check [the constrained example](../examples/Constrained.arem) with:
 cargo run -p aremc -- --check examples/Constrained.arem
 ```
 
-Generic ordinary trait-method executable specialization remains the next backend
-stage. Concrete dispatch still runs; marker-bound pure functions can use existing
-specialization when no method dispatch is needed. The first-order Rust library
-backend still rejects trait declarations. Implementation methods cannot add
-undeclared generic method bounds, and generic Monad constraints remain deferred.
-Numeric operators still use the concrete numeric checker: native Rust bridges,
-generic numeric literals, and trait-driven operator inference are not implemented.
+The first-order Rust library backend still rejects trait declarations.
+Implementation methods cannot add undeclared generic method bounds, and generic
+Monad constraints remain deferred. Numeric operators still use the concrete
+numeric checker: generic numeric literals and trait-driven operator inference
+are not implemented. Use explicit bridge methods for trait-generic arithmetic.
 
-## Next stages
+## Pure Rust trait bridges
 
-The [numeric-trait plan](numeric-traits.md) still requires generic dispatch lowering,
-Core arithmetic/ordering APIs, and Rust trait bridges.
-Rust bridge syntax, associated-output constraints, borrowing, supertraits, and
-the purity contract for arbitrary Rust implementations remain design questions.
-Ordinary pure Arem methods do not authorize arbitrary Rust calls outside IO.
+```ocaml
+pure foreign trait Add<'rhs> = rust "core::ops::Add" {
+  type Output;
+  let add : Self -> FnOnce<'rhs, Output>
+}
+foreign impl Add<I32> for I32 { type Output = I32 }
+let add<'a: Add<'b>, 'b> (left : 'a) = fun once (right : 'b) -> Add.add left right
+```
+
+Trait arguments are explicit, with no defaults. A projection such as
+`Add.Output<'self, 'rhs>` puts Self before trait parameters. Method names default
+to their Rust spelling; append `= rust "lt"` to rename a method. A single
+`Unit -> Self` signature adapts a nullary Rust method such as `Default.default`.
+
+`pure` promises that the selected implementations are pure; it is not a Rust
+purity proof or an `unsafe` block. Rust validates implementation evidence,
+associated types, and adapters even when they are unused. The trait must be in
+scope, but evidence need not be local to the trait or target type.
+
+Bundled bridges include `Core.Clone`, `Core.Ops`, `Core.Cmp.PartialOrd`, and
+`Core.Cmp.Ord`. Floats have partial-order evidence, not total-order evidence.
+See [native ownership and bridge limits](ownership-revision.md) for the current
+reference, target-type, and lifetime restrictions. Supertraits and associated
+equality-bound syntax remain future work.

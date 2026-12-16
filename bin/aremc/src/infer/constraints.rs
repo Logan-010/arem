@@ -18,7 +18,11 @@ impl Inferencer {
     pub(super) fn resolve_predicate(&self, predicate: &Predicate) -> Predicate {
         Predicate {
             trait_name: predicate.trait_name.clone(),
-            arguments: predicate.arguments.iter().map(|ty| self.resolve(ty)).collect(),
+            arguments: predicate
+                .arguments
+                .iter()
+                .map(|ty| self.resolve(ty))
+                .collect(),
             self_type: self.resolve(&predicate.self_type),
         }
     }
@@ -35,9 +39,11 @@ impl Inferencer {
         if !target_args.is_empty() {
             return None;
         }
-        let instance = self
-            .trait_instances
-            .get(&(trait_name.into(), target.clone(), arguments[1..1 + self.traits[trait_name].parameters.len()].to_vec()))?;
+        let instance = self.trait_instances.get(&(
+            trait_name.into(),
+            target.clone(),
+            arguments[1..1 + self.traits[trait_name].parameters.len()].to_vec(),
+        ))?;
         let canonical = self.traits.get(trait_name)?.associated.get(associated)?;
         expand_aliases(
             &Type::Named {
@@ -131,15 +137,33 @@ impl Inferencer {
                     ));
                 }
                 let arity = self.traits[&trait_name].parameters.len();
-                if bound.arguments.len() != arity { return Err(self.error(bound.span, format!("trait bound expects {arity} type argument(s)"))); }
+                if bound.arguments.len() != arity {
+                    return Err(self.error(
+                        bound.span,
+                        format!("trait bound expects {arity} type argument(s)"),
+                    ));
+                }
                 let mut variables = self.explicit_type_scope.clone();
-                let arguments = bound.arguments.iter().map(|ty| self.annotation(ty, &mut variables)).collect::<Result<Vec<_>,_>>()?;
-                if variables.keys().any(|name| !self.explicit_type_scope.contains_key(name)) { return Err(self.error(bound.span, "undeclared type parameter in trait bound")); }
-                predicates.push(Predicate {
+                let arguments = bound
+                    .arguments
+                    .iter()
+                    .map(|ty| self.annotation(ty, &mut variables))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if variables
+                    .keys()
+                    .any(|name| !self.explicit_type_scope.contains_key(name))
+                {
+                    return Err(self.error(bound.span, "undeclared type parameter in trait bound"));
+                }
+                let predicate = Predicate {
                     trait_name,
                     arguments,
                     self_type: self.explicit_type_scope[&parameter.name].clone(),
-                });
+                };
+                if predicates.contains(&predicate) {
+                    return Err(self.error(bound.span, "duplicate resolved trait bound"));
+                }
+                predicates.push(predicate);
             }
         }
         self.given_predicates.extend(predicates.clone());
@@ -171,7 +195,9 @@ impl Inferencer {
         }
         let mut variables = BTreeSet::new();
         ty.free_variables(&mut variables);
-        for argument in &predicate.arguments { self.resolve(argument).free_variables(&mut variables); }
+        for argument in &predicate.arguments {
+            self.resolve(argument).free_variables(&mut variables);
+        }
         if !variables.is_empty() {
             return Ok(false);
         }
@@ -179,10 +205,15 @@ impl Inferencer {
             if !arguments.is_empty() {
                 return Err(self.error(span, "generic ordinary trait targets or unresolved projections are not supported here"));
             }
-            if self
-                .trait_instances
-                .contains_key(&(predicate.trait_name.clone(), name.clone(), predicate.arguments.iter().map(|ty| self.resolve(ty)).collect()))
-            {
+            if self.trait_instances.contains_key(&(
+                predicate.trait_name.clone(),
+                name.clone(),
+                predicate
+                    .arguments
+                    .iter()
+                    .map(|ty| self.resolve(ty))
+                    .collect(),
+            )) {
                 return Ok(true);
             }
         }
@@ -262,11 +293,29 @@ impl Inferencer {
                     span: binding.span,
                 }),
         );
+        for obligation in &obligations {
+            let required = self.resolve_predicate(&obligation.predicate);
+            let candidates = self
+                .given_predicates
+                .iter()
+                .map(|predicate| self.resolve_predicate(predicate))
+                .filter(|given| {
+                    given.trait_name == required.trait_name && given.self_type == required.self_type
+                })
+                .collect::<Vec<_>>();
+            if candidates.len() == 1 {
+                for (actual, expected) in required.arguments.iter().zip(&candidates[0].arguments) {
+                    self.unify(actual, expected, obligation.span)?;
+                }
+            }
+        }
         let mut numeric = BTreeSet::new();
         for obligation in &obligations {
             self.resolve(&obligation.predicate.self_type)
                 .free_variables(&mut numeric);
-            for argument in &obligation.predicate.arguments { self.resolve(argument).free_variables(&mut numeric); }
+            for argument in &obligation.predicate.arguments {
+                self.resolve(argument).free_variables(&mut numeric);
+            }
         }
         self.default_numeric_variables(&numeric);
         for obligation in &obligations {
@@ -301,7 +350,9 @@ impl Inferencer {
             for predicate in &scheme.predicates {
                 self.resolve(&predicate.self_type)
                     .free_variables(&mut variables);
-                for argument in &predicate.arguments { self.resolve(argument).free_variables(&mut variables); }
+                for argument in &predicate.arguments {
+                    self.resolve(argument).free_variables(&mut variables);
+                }
             }
             captured.extend(variables.difference(&scheme.variables).copied());
         }
@@ -328,7 +379,9 @@ impl Inferencer {
             }
             let mut variables = BTreeSet::new();
             predicate.self_type.free_variables(&mut variables);
-            for argument in &predicate.arguments { argument.free_variables(&mut variables); }
+            for argument in &predicate.arguments {
+                argument.free_variables(&mut variables);
+            }
             if !variables.is_subset(&determined) {
                 return Err(self.error(obligation.span, "ambiguous trait constraint: Self is not determined by the function type; associated projections are not injective"));
             }
@@ -388,7 +441,9 @@ impl Inferencer {
             ));
         }
         self.ensure_public_type(&predicate.self_type, span)?;
-        for argument in &predicate.arguments { self.ensure_public_type(argument, span)?; }
+        for argument in &predicate.arguments {
+            self.ensure_public_type(argument, span)?;
+        }
         Ok(())
     }
 }

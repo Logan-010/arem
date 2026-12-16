@@ -182,14 +182,14 @@ fn strings_characters_unit_and_repeated_values_use_native_rust_types() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
         r#"
-pub let choose flag (a : String) (b : String) = if flag then a else b
-pub let reuse (text : String) = let a = choose true text text in choose false a text
+pub let choose flag (a : &String) (_ : Unit) = if flag then a else a
+pub let reuse (text : &String) = choose false (choose true text ()) ()
 pub let text (_ : Unit) = "quote: \"\nslash: \\ λ"
 pub let character (_ : Unit) = 'λ'
 pub let unit (_ : Unit) = ()
 "#,
     )]);
-    succeeds(fixture.run(r#"assert_eq!(generated::reuse(String::from("hello")), "hello"); assert_eq!(generated::text(()), "quote: \"\nslash: \\ λ"); assert_eq!(generated::character(()), 'λ'); let _: () = generated::unit(());"#, false));
+    succeeds(fixture.run(r#"assert_eq!(generated::reuse(&String::from("hello")), "hello"); assert_eq!(generated::text(()), "quote: \"\nslash: \\ λ"); assert_eq!(generated::character(()), 'λ'); let _: () = generated::unit(());"#, false));
 }
 
 #[test]

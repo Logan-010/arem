@@ -4,11 +4,11 @@ let rec factorial number =
   if number = 0 then 1
   else number * factorial (number - 1)
 
-let rec repeat count action =
+let rec repeat count make_action =
   if count = 0 then pure ()
-  else let* _ = action in repeat (count - 1) action
+  else let* _ = make_action () in repeat (count - 1) make_action
 
 let main =
   if factorial 6 = 720 then
-    repeat 3 (print_line "Recursion works")
+    repeat 3 (fun _ -> print_line "Recursion works")
   else pure ()

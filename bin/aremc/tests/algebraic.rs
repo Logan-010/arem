@@ -120,16 +120,20 @@ open Core.IO
 open Core.Option (Option, Option (Some, None))
 open Core.Result (Result, Result (Ok, Err))
 let append_bang value = if value = 1 then "one" else "other"
-let success : Result<I32, String> = Ok 1
-let failure : Result<I32, String> = Err "failure"
+let success (_ : Unit) : Result<I32, String> = Ok 1
+let failure (_ : Unit) : Result<I32, String> = Err "failure"
 let main =
   let* _ = print_line (Core.Option.unwrap_or (Core.Option.map append_bang (Some 1)) "absent") in
   let* _ = print_line (Core.Option.unwrap_or (Core.Option.and_then (Some "bound") (fun x -> Some x)) "absent") in
   let* _ = print_line (Core.Option.unwrap_or (None : Option<String>) "none") in
-  let* _ = print_line (Core.Result.unwrap_or (Core.Result.map append_bang success) "bad") in
-  let* _ = print_line (Core.Result.unwrap_or (Core.Result.and_then success (fun _ -> Ok "bound result")) "bad") in
-  let* _ = print_line (match Core.Result.map_err (fun _ -> "mapped error") failure with | Ok _ -> "bad" | Err e -> e) in
-  if Core.Option.is_some (Some 1) && Core.Option.is_none (None : Option<I32>) && Core.Result.is_ok success && Core.Result.is_err failure
+  let* _ = print_line (Core.Result.unwrap_or (Core.Result.map append_bang (success ())) "bad") in
+  let* _ = print_line (Core.Result.unwrap_or (Core.Result.and_then (success ()) (fun _ -> Ok "bound result")) "bad") in
+  let* _ = print_line (match Core.Result.map_err (fun _ -> "mapped error") (failure ()) with | Ok _ -> "bad" | Err e -> e) in
+  let present = Some 1 in
+  let absent : Option<I32> = None in
+  let ok = success () in
+  let err = failure () in
+  if Core.Option.is_some &present && Core.Option.is_none &absent && Core.Result.is_ok &ok && Core.Result.is_err &err
   then print_line "predicates" else pure ()
 "#).stdout("one\nbound\nnone\none\nbound result\nmapped error\npredicates\n");
 }
@@ -156,8 +160,8 @@ fn patterns_bind_locally_and_closures_retain_payload_values() {
 open Core.IO
 open Core.Option
 let text = "outer"
-let make option = match option with | None -> fun _ -> "none" | Some text -> fun _ -> text
-let saved : Unit -> String = make (Some "captured")
+let make option = match option with | None -> fun once _ -> "none" | Some text -> fun once _ -> text
+let saved : FnOnce<Unit, String> = make (Some "captured")
 let main = let* _ = print_line (saved ()) in print_line text
 "#,
     )
@@ -358,16 +362,17 @@ fn catch_all_bindings_support_inference_and_underscore_prefixed_names() {
 }
 
 #[test]
-fn nested_matches_use_explicit_grouping_and_values_remain_reusable() {
+fn nested_matches_use_explicit_grouping_and_borrowed_values_remain_reusable() {
     Fixture::new(
         r#"
 open Core.IO
 open Core.Option
+open Core.Clone
 let nested : Option<Option<String>> = Some (Some "nested")
-let render outer = match outer with
-| Some inner -> (match inner with | Some text -> text | None -> "inner none")
+let render (outer : &Option<Option<String>>) = match outer with
+| Some inner -> (match inner with | Some text -> clone text | None -> "inner none")
 | None -> "outer none"
-let main = let* _ = print_line (render nested) in print_line (render nested)
+let main = let* _ = print_line (render &nested) in print_line (render &nested)
 "#,
     )
     .stdout("nested\nnested\n");
@@ -533,7 +538,7 @@ fn guards_evaluate_only_after_structure_and_string_literals_match() {
         r#"
 open Core.IO
 open Core.Option
-let observe text result = unsafe_perform_io (let* _ = print_line text in pure result)
+let observe text = fun once result -> unsafe_perform_io (let* _ = print_line text in pure result)
 let subject = observe "subject once" (Some "chosen")
 let text = match subject with
 | None when observe "wrong structure" true -> "wrong"
@@ -557,9 +562,9 @@ open Core.Result
 let text = "outer"
 let make value = match value with
 | Some ((Ok text) : Result<String, I32>) when true ->
-  (let rec repeat count = if count = 0 then text else repeat (count - 1) in repeat)
-| _ -> fun (_ : I32) -> "fallback"
-let saved : I32 -> String = make (Some (Ok "captured"))
+  fun once (count : I32) -> (let rec repeat n = if n = 0 then 0 else repeat (n - 1) in let ignored = repeat count in text)
+| _ -> fun once (_ : I32) -> "fallback"
+let saved : FnOnce<I32, String> = make (Some (Ok "captured"))
 let main = let* _ = print_line (saved 4) in print_line text
 "#,
     )
@@ -609,7 +614,7 @@ open Core.IO
 open Core.Option
 foreign type MissingEnv = rust "std::env::VarError"
 foreign read_var : String -> IO<String> = rust "std::env::var" throws MissingEnv
-let action = defer (fun _ -> match Some "value" with
+let action = defer (fun once _ -> match Some "value" with
   | Some value when unsafe_perform_io (let* _ = read_var "=" in pure true) -> ()
   | _ -> ())
 let main = catch action (fun (_ : MissingEnv) -> print_line "guard error caught")
@@ -624,20 +629,20 @@ fn richer_patterns_example_compiles_and_runs() {
 }
 
 #[test]
-fn guards_in_deferred_actions_run_only_on_execution_and_repeat_on_reuse() {
+fn guards_in_deferred_actions_run_only_on_execution_and_repeat_when_rebuilt() {
     Fixture::new(
         r#"
 open Core.IO
 open Core.Option
-let observe text result = unsafe_perform_io (let* _ = print_line text in pure result)
-let choose flag = defer (fun _ -> match Some flag with
+let observe text = fun once result -> unsafe_perform_io (let* _ = print_line text in pure result)
+let choose flag = defer (fun once _ -> match Some flag with
   | Some true when observe "first" false -> ()
   | Some true when observe "second" true -> unsafe_perform_io (print_line "body")
   | _ -> ())
-let action = choose true
+let action (_ : Unit) = choose true
 let unused = choose false
 let initialized = unsafe_perform_io (print_line "initialized")
-let main = let* _ = action in action
+let main = let* _ = action () in action ()
 "#,
     )
     .stdout("initialized\nfirst\nsecond\nbody\nfirst\nsecond\nbody\n");

@@ -1,0 +1,23 @@
+unopen Core.Prelude
+
+(** Explicit Rust cloning. The purity promise includes the chosen Clone implementations. *)
+pub pure foreign trait Clone = rust "core::clone::Clone" {
+  let clone : &Self -> Self
+}
+
+foreign impl Clone for String {}
+foreign impl Clone for Bool {}
+foreign impl Clone for Char {}
+foreign impl Clone for Unit {}
+foreign impl Clone for U64 {}
+foreign impl Clone for U32 {}
+foreign impl Clone for U16 {}
+foreign impl Clone for U8 {}
+foreign impl Clone for I64 {}
+foreign impl Clone for I32 {}
+foreign impl Clone for I16 {}
+foreign impl Clone for I8 {}
+foreign impl Clone for F64 {}
+foreign impl Clone for F32 {}
+
+pub let clone value = Clone.clone value

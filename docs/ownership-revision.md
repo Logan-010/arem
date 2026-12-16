@@ -28,4 +28,23 @@ Approved design for the current implementation task:
 - External dependencies remain aremgo's responsibility. This task supports std/core
   paths, not compiler-managed Cargo dependencies.
 
-This document records the design, not a claim that all migration steps are complete.
+## Implementation and current limits
+
+Executable lowering implements these rules with native owned values, boxed
+lifetime-aware callables, and compile-time Rust evidence/adapters. Matching owned
+ADTs moves payloads; matching shared ADTs binds borrowed payloads. `Core.Option`
+and `Core.Result` inspection helpers now take references. Clone explicitly with
+`Core.Clone.clone &value`.
+
+Foreign evidence currently targets concrete nongeneric named Self types, not
+generic or reference Self targets. Foreign generic associated types are rejected;
+ordinary Arem generic associated types still specialize normally. Explicit
+lifetime relationships, mutable references, and borrowed bridge results remain
+deferred. Some function-valued bindings and consuming callable parameters need
+annotations: inference does not automatically select FnOnce from a call alone.
+Returning reusable closures that borrow definition-site owned locals is subject
+to rustc lifetime rejection; move owned payloads into `fun once` when appropriate.
+
+The first-order Rust-library backend supports native moves and shared references,
+but trait dispatch and higher-order values require executable emission. External
+crate dependency management is not added by this revision.

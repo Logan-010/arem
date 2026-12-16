@@ -132,13 +132,27 @@ impl Parser {
             let item_start = self.position().start;
             let public = self.eat(&TokenKind::Pub);
             let pure_trait = matches!(self.peek(), Some(TokenKind::Identifier(name)) if name == "pure")
-                && self.tokens.get(self.cursor + 1).is_some_and(|token| token.kind == TokenKind::Foreign)
-                && self.tokens.get(self.cursor + 2).is_some_and(|token| token.kind == TokenKind::Trait);
-            if pure_trait { self.bump()?; self.bump()?; }
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| token.kind == TokenKind::Foreign)
+                && self
+                    .tokens
+                    .get(self.cursor + 2)
+                    .is_some_and(|token| token.kind == TokenKind::Trait);
+            if pure_trait {
+                self.bump()?;
+                self.bump()?;
+            }
             let foreign_impl = self.peek() == Some(&TokenKind::Foreign)
-                && self.tokens.get(self.cursor + 1).is_some_and(|token| token.kind == TokenKind::Impl);
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| token.kind == TokenKind::Impl);
             if foreign_impl {
-                if public { return Err(self.error("implementations do not take pub")); }
+                if public {
+                    return Err(self.error("implementations do not take pub"));
+                }
                 self.bump()?;
             }
             if public
@@ -176,7 +190,9 @@ impl Parser {
                     declaration.span.start = start;
                     items.push(Item::Type(declaration));
                 } else {
-                    if self.peek() == Some(&TokenKind::Trait) { return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise")); }
+                    if self.peek() == Some(&TokenKind::Trait) {
+                        return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));
+                    }
                     let name = self.identifier()?;
                     self.expect(&TokenKind::Colon, ": after foreign name")?;
                     let signature = self.type_expression()?;
@@ -209,7 +225,9 @@ impl Parser {
                     self.expect(&TokenKind::Equal, "= before Rust trait path")?;
                     self.expect(&TokenKind::Rust, "rust")?;
                     Some(self.string_literal()?)
-                } else { None };
+                } else {
+                    None
+                };
                 self.expect(&TokenKind::LeftBrace, "{ after trait name")?;
                 let mut associated = Vec::new();
                 let mut methods = Vec::new();
@@ -233,7 +251,11 @@ impl Parser {
                         self.expect(&TokenKind::Colon, ": after method name")?;
                         methods.push((name.clone(), self.type_expression()?));
                         if self.eat(&TokenKind::Equal) {
-                            if !pure_trait { return Err(self.error("Rust method mappings require pure foreign trait")); }
+                            if !pure_trait {
+                                return Err(
+                                    self.error("Rust method mappings require pure foreign trait")
+                                );
+                            }
                             self.expect(&TokenKind::Rust, "rust before method rename")?;
                             method_rust.push((name, self.string_literal()?));
                         }
@@ -469,13 +491,19 @@ impl Parser {
                         start,
                         end: self.previous_end(),
                     };
-                    if bounds.iter().any(|bound| bound.path == path) {
+                    if bounds.iter().any(|bound| {
+                        bound.path == path && bound.arguments.is_empty() && arguments.is_empty()
+                    }) {
                         return Err(ParseError {
                             span,
                             message: format!("duplicate trait bound `{}`", path.join(".")),
                         });
                     }
-                    bounds.push(TraitBound { path, arguments, span });
+                    bounds.push(TraitBound {
+                        path,
+                        arguments,
+                        span,
+                    });
                     if !self.eat(&TokenKind::Operator("+".into())) {
                         break;
                     }
@@ -580,7 +608,13 @@ impl Parser {
         let start = self.position().start;
         if self.eat(&TokenKind::Operator("&".into())) {
             let inner = self.type_atom()?;
-            return Ok(Type { span: Span { start, end: inner.span.end }, kind: TypeKind::Borrowed(Box::new(inner)) });
+            return Ok(Type {
+                span: Span {
+                    start,
+                    end: inner.span.end,
+                },
+                kind: TypeKind::Borrowed(Box::new(inner)),
+            });
         }
         if self.eat(&TokenKind::LeftParen) {
             let mut ty = self.type_expression()?;
@@ -614,7 +648,9 @@ impl Parser {
         let mut arguments = Vec::new();
         if self.eat(&TokenKind::Operator("<".into())) {
             arguments.push(self.type_expression()?);
-            while self.eat(&TokenKind::Comma) { arguments.push(self.type_expression()?); }
+            while self.eat(&TokenKind::Comma) {
+                arguments.push(self.type_expression()?);
+            }
             self.close_type_arguments()?;
         }
         Ok(arguments)
@@ -662,8 +698,14 @@ impl Parser {
         let mut left = self.prefix()?;
         loop {
             // Function application binds more tightly than infix operators.
-            if minimum <= 90 && (self.starts_atom() || self.peek() == Some(&TokenKind::Operator("&".into()))) {
-                let argument = if self.peek() == Some(&TokenKind::Operator("&".into())) { self.prefix()? } else { self.atom()? };
+            if minimum <= 90
+                && (self.starts_atom() || self.peek() == Some(&TokenKind::Operator("&".into())))
+            {
+                let argument = if self.peek() == Some(&TokenKind::Operator("&".into())) {
+                    self.prefix()?
+                } else {
+                    self.atom()?
+                };
                 let span = Span {
                     start: left.span.start,
                     end: argument.span.end,
@@ -797,8 +839,13 @@ impl Parser {
             }
         } else if self.eat(&TokenKind::Fun) {
             let once = matches!(self.peek(), Some(TokenKind::Identifier(name)) if name == "once")
-                && self.tokens.get(self.cursor + 1).is_some_and(|token| token.kind != TokenKind::Arrow);
-            if once { self.bump()?; }
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| token.kind != TokenKind::Arrow);
+            if once {
+                self.bump()?;
+            }
             let mut parameters = vec![self.parameter()?];
             while self.peek() != Some(&TokenKind::Arrow) {
                 parameters.push(self.parameter()?);
@@ -809,7 +856,8 @@ impl Parser {
                 parameters,
                 body: Box::new(self.expression(0)?),
             }
-        } else if matches!(self.peek(), Some(TokenKind::Operator(op)) if ["-", "+", "&", "*"].contains(&op.as_str())) {
+        } else if matches!(self.peek(), Some(TokenKind::Operator(op)) if ["-", "+", "&", "*"].contains(&op.as_str()))
+        {
             let TokenKind::Operator(operator) = self.bump()?.kind else {
                 unreachable!()
             };
@@ -819,7 +867,11 @@ impl Parser {
                 };
                 ExprKind::Number(value.negated())
             } else {
-                let precedence = if operator == "&" || operator == "*" { 91 } else { 80 };
+                let precedence = if operator == "&" || operator == "*" {
+                    91
+                } else {
+                    80
+                };
                 ExprKind::Unary {
                     operator,
                     operand: Box::new(self.expression(precedence)?),

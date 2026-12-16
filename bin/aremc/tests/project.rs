@@ -1021,7 +1021,7 @@ fn private_monad_instances_do_not_pollute_unrelated_instance_selection() {
         ),
         (
             "Library.arem",
-            "open Core.Monad\ntype Box<'a> = Box of 'a\nimpl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure value = Box value; let bind action next = match action with | Box value -> next value }",
+            "open Core.Monad\ntype Box<'a> = Box of 'a\nimpl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure value = Box value; let bind (action : Box<'a>) = fun once (next : FnOnce<'a, Box<'b>>) -> match action with | Box value -> next value }",
         ),
     ]);
     assert_eq!(

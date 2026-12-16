@@ -8,7 +8,10 @@ checked concrete implementations, and trait-qualified executable dispatch.
 The checker now infers ordinary trait predicates and enforces complete explicit
 generic headers, including unbounded universal parameters. Qualified associated
 projections use `Combine.Output<'a>`, with Self as the first argument.
-Generic trait-method executable specialization remains a separate backend stage.
+Generic trait-method executable specialization and explicit pure Rust bridges now
+work. `Core.Ops`, `Core.Clone`, `Core.Cmp.PartialOrd`, and `Core.Cmp.Ord` provide
+initial bridge APIs. Operator syntax itself still uses concrete numeric checking;
+the generic operator examples below describe the remaining target, not current syntax behavior.
 
 ## Approved direction
 
@@ -22,7 +25,7 @@ Generic trait-method executable specialization remains a separate backend stage.
 
 - Multiple bounds use `+`; qualified bounds use Arem module paths:
   `let helper<'a: Core.Cmp.Ord + Clone> ...`. These names are illustrative;
-  the corresponding Core trait APIs are not defined yet.
+   use `Core.Cmp.Ord.Ord` and `Core.Clone.Clone` for the current qualified traits.
 - Infer and generalize trait constraints for unannotated operator functions.
   For example, `let lesser x y = x < y` should become constrained-polymorphic,
   rather than defaulting its parameters to `I32`. Literal defaulting remains

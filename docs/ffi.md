@@ -8,17 +8,17 @@ are checked and specialized normally, not replaced by intrinsic implementations.
 ## Types and abstraction
 
 ```ocaml
-pub opaque type IO<'a> = IO of (Unit -> 'a)
+pub opaque type IO<'a> = IO of FnOnce<Unit, 'a>
 
 pub let defer thunk = IO thunk
-pub let pure value = IO (fun _ -> value)
+pub let pure value = IO (fun once _ -> value)
 
 pub let unsafe_perform_io action =
   match action with
   | IO thunk -> thunk ()
 
-pub let bind (action : IO<'a>) (continuation : 'a -> IO<'b>) : IO<'b> =
-  IO (fun _ ->
+pub let bind (action : IO<'a>) : FnOnce<FnOnce<'a, IO<'b>>, IO<'b>> =
+  fun once (continuation : FnOnce<'a, IO<'b>>) -> IO (fun once _ ->
     unsafe_perform_io (continuation (unsafe_perform_io action)))
 ```
 
@@ -40,21 +40,21 @@ variants lower to their own native Rust enums, not automatically to Rust's
 `Option` or `Result`; the foreign `throws` conversion below remains separate.
 
 `IO` is not a builtin type: open `Core.IO` to bring it into scope. Constructing
-an action never runs its thunk. Actions are reusable and share immutable
-reference-counted captures. `unsafe_perform_io` executes/unboxes an action. Its
+an action never runs its thunk. Actions are consuming, single-execution values;
+repeat effects by constructing fresh actions. `unsafe_perform_io` consumes and executes an action. Its
 explicit name acknowledges the purity escape; no extra unsafe block is required.
 As with any abstraction implemented using unsafe facilities, its author is
 responsible for the purity of exported safe operations. Core has no exemption.
 
 ## Monad bind sugar
 
-The standard trait is defined in `Core/Monad.arem`:
+The standard trait is defined in `Arem/Core/Monad.arem`:
 
 ```ocaml
 pub trait Monad {
   type Action<'a>;
   let pure : 'a -> Action<'a>;
-  let bind : Action<'a> -> ('a -> Action<'b>) -> Action<'b>
+  let bind : Action<'a> -> FnOnce<FnOnce<'a, Action<'b>>, Action<'b>>
 }
 ```
 
@@ -64,12 +64,12 @@ A library implements the trait directly for its action type:
 impl<'a> Monad for IO<'a> {
   type Action<'a> = IO<'a>;
   let pure value = pure value;
-  let bind action continuation = bind action continuation
+  let bind action = fun once (continuation : FnOnce<'a, IO<'b>>) -> bind action continuation
 }
 ```
 
 `let* value = action in body` is dedicated syntax sugar for the selected standard
-`Core.Monad.Monad.bind action (fun value -> body)`. It is **not** an operator
+`Core.Monad.Monad.bind action (fun once value -> body)`. It is **not** an operator
 declaration/lookup mechanism. Local functions named `bind` cannot change dispatch;
 `let+`, `(let*)` declarations, and other let operators are not supported.
 
@@ -93,27 +93,29 @@ lowering specializes source method bodies, not a public Rust trait ABI.
 open Core.IO
 
 pub foreign type IoError = rust "std::io::Error"
-pub foreign write_file : String -> String -> IO<Unit> =
+pub foreign write_file : String -> FnOnce<String, IO<Unit>> =
   rust "std::fs::write" throws IoError
 ```
 
 Every module can declare foreign functions and opaque foreign types. Paths are
 explicit `::`-separated Rust identifiers, not arbitrary expressions or macros.
-Initial calls use owned primitive values, immutable reference-counted foreign
-handles, and typed callbacks. `Unit -> IO<T>` denotes a nullary Rust function;
-other curried arguments map to Rust's positional arguments. Arem `Int` is `i64`:
-no implicit numeric cast is inserted. Foreign type names currently name concrete,
-nongeneric Rust types. Borrow/lifetime syntax, methods requiring receiver
-adaptation, Rust unsafe-function declarations, and generic foreign data layouts
-are not implemented.
+Calls use native owned values, shared references, and typed callbacks, with no
+automatic cloning of foreign handles. `Unit -> IO<T>` denotes a nullary Rust
+function; curried arguments map to Rust's positional arguments. Use consuming
+partial applications when earlier owned arguments are captured. Numeric widths
+map directly to Rust without implicit casts; there is no `Int` alias. Foreign
+type names currently name concrete, nongeneric Rust types. Explicit lifetimes,
+mutable references, Rust unsafe-function declarations, and generic foreign data
+layouts are not implemented.
 
-All foreign declarations must return the ordinary standard `IO<T>` type. Applying
+Ordinary foreign functions must return the standard `IO<T>` type; explicit
+[pure trait bridges](traits.md#pure-rust-trait-bridges) are separate. Applying
 a foreign function constructs a deferred action through the library's `defer`;
 it never invokes Rust immediately. `throws ErrorType` declares a Rust
 `Result<T, ErrorType>` return, exposing `IO<T>` and converting `Err` to a typed
 exception. Without `throws`, no Result conversion is implied. The underlying
 error type must implement Rust `Display` and be `'static`; its actual payload is
-retained, not reduced to a message. An opaque error handle shares that payload.
+retained as an owned value, not cloned or reduced to a message.
 
 Signatures are explicit interoperability contracts: Arem checks their source
 types/effect boundary; compiling emitted Rust validates the Rust arguments,
@@ -135,13 +137,13 @@ let main : IO<Unit> =
     (fun (error : IoError) -> print_line "Recovered from a file-write error")
 ```
 
-`catch : IO<'a> -> ('error -> IO<'a>) -> IO<'a>` is an ordinary library function.
+`catch : IO<'a> -> FnOnce<('error -> IO<'a>), IO<'a>>` is an ordinary library function.
 The handler's parameter type, inferred from annotations or usage, selects the
 exact Rust exception payload type. An unconstrained type cannot be lowered and
 needs an annotation. Nonmatching errors propagate to an outer handler. Errors
 raised by a handler likewise propagate outward rather than re-entering that
 same handler. Successful actions never invoke their handlers. Recovery and
-effects remain deferred, and catching/reusing an action does not execute it early.
+effects remain deferred; constructing a caught action does not execute it early.
 
 The native runtime uses an explicit typed error channel, not Rust panic unwinding.
 Rust panics, including integer arithmetic panics when overflow checks are enabled

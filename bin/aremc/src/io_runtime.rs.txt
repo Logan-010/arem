@@ -4,14 +4,13 @@ mod __arem {
     use std::any::Any;
     use std::fmt;
     use std::io::{self, Write};
-    use std::rc::Rc;
 
     pub type Outcome<T> = Result<T, Thrown>;
-    pub type Function<A, B> = Rc<dyn Fn(A) -> Outcome<B>>;
+    pub type Function<'env, A, B> = Box<dyn Fn(A) -> Outcome<B> + 'env>;
+    pub type Once<'env, A, B> = Box<dyn FnOnce(A) -> Outcome<B> + 'env>;
 
-    #[derive(Clone)]
     pub struct Thrown {
-        payload: Rc<dyn Any>,
+        payload: Box<dyn Any>,
         message: String,
         origin: String,
     }
@@ -26,24 +25,23 @@ mod __arem {
         pub fn foreign<E: Any + fmt::Display>(error: E, origin: &str) -> Self {
             // Re-propagating a language exception must preserve its original
             // payload/type, not wrap it as a new RuntimeException exception.
-            if let Some(thrown) = (&error as &dyn Any).downcast_ref::<Thrown>() {
-                return thrown.clone();
-            }
-            Self {
-                message: error.to_string(), origin: origin.into(),
-                payload: Rc::new(Rc::new(error)),
+            let message = error.to_string();
+            let payload: Box<dyn Any> = Box::new(error);
+            match payload.downcast::<Thrown>() {
+                Ok(thrown) => *thrown,
+                Err(payload) => Self { message, origin: origin.into(), payload },
             }
         }
     }
 
-    pub fn catch_typed<A: Clone + 'static, E: Clone + 'static>(
-        action: Function<(), A>, handler: Function<E, A>,
+    pub fn catch_typed<'env, A, E: 'static>(
+        action: Once<'env, (), A>, handler: Once<'env, E, A>,
     ) -> Outcome<A> {
         match action(()) {
             Ok(value) => Ok(value),
-            Err(thrown) => match thrown.payload.downcast_ref::<E>() {
-                Some(error) => handler(error.clone()),
-                None => Err(thrown),
+            Err(Thrown { payload, message, origin }) => match payload.downcast::<E>() {
+                Ok(error) => handler(*error),
+                Err(payload) => Err(Thrown { payload, message, origin }),
             },
         }
     }

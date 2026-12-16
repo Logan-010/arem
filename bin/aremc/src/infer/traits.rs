@@ -37,26 +37,62 @@ pub struct TraitInstance {
 
 /// Normalize projections after executable specialization, without assuming that
 /// associated types are injective or reconstructing their arguments from outputs.
-pub fn normalize_type(ty: &Type, traits: &BTreeMap<String, TraitDefinition>, instances: &BTreeMap<(String, String, Vec<Type>), TraitInstance>) -> Result<Type, String> {
-    fn normalize(ty: &Type, traits: &BTreeMap<String, TraitDefinition>, instances: &BTreeMap<(String, String, Vec<Type>), TraitInstance>, depth: usize) -> Result<Type, String> {
-        if depth > 128 { return Err("associated projection normalization limit exceeded".into()); }
+pub fn normalize_type(
+    ty: &Type,
+    traits: &BTreeMap<String, TraitDefinition>,
+    instances: &BTreeMap<(String, String, Vec<Type>), TraitInstance>,
+) -> Result<Type, String> {
+    fn normalize(
+        ty: &Type,
+        traits: &BTreeMap<String, TraitDefinition>,
+        instances: &BTreeMap<(String, String, Vec<Type>), TraitInstance>,
+        depth: usize,
+    ) -> Result<Type, String> {
+        if depth > 128 {
+            return Err("associated projection normalization limit exceeded".into());
+        }
         match ty {
             Type::Named { name, arguments } => {
-                let arguments = arguments.iter().map(|ty| normalize(ty, traits, instances, depth + 1)).collect::<Result<Vec<_>, _>>()?;
+                let arguments = arguments
+                    .iter()
+                    .map(|ty| normalize(ty, traits, instances, depth + 1))
+                    .collect::<Result<Vec<_>, _>>()?;
                 if let Some((trait_name, associated)) = projection_parts(name)
-                    && let Some(Type::Named { name: target, arguments: target_args }) = arguments.first()
+                    && let Some(Type::Named {
+                        name: target,
+                        arguments: target_args,
+                    }) = arguments.first()
                     && target_args.is_empty()
                     && let Some(definition) = traits.get(trait_name)
                     && arguments.len() > definition.parameters.len()
-                    && let Some(instance) = instances.get(&(trait_name.into(), target.clone(), arguments[1..1 + definition.parameters.len()].to_vec())) {
-                    let canonical = traits.get(trait_name).and_then(|definition| definition.associated.get(associated))
+                    && let Some(instance) = instances.get(&(
+                        trait_name.into(),
+                        target.clone(),
+                        arguments[1..1 + definition.parameters.len()].to_vec(),
+                    ))
+                {
+                    let canonical = traits
+                        .get(trait_name)
+                        .and_then(|definition| definition.associated.get(associated))
                         .ok_or_else(|| "unknown checked associated projection".to_owned())?;
-                    let expanded = expand_aliases(&Type::Named { name: canonical.clone(), arguments: arguments[1 + definition.parameters.len()..].to_vec() }, &instance.aliases)?;
+                    let expanded = expand_aliases(
+                        &Type::Named {
+                            name: canonical.clone(),
+                            arguments: arguments[1 + definition.parameters.len()..].to_vec(),
+                        },
+                        &instance.aliases,
+                    )?;
                     return normalize(&expanded, traits, instances, depth + 1);
                 }
-                Ok(Type::Named { name: name.clone(), arguments })
+                Ok(Type::Named {
+                    name: name.clone(),
+                    arguments,
+                })
             }
-            Type::Function(a, b) => Ok(Type::function(normalize(a, traits, instances, depth + 1)?, normalize(b, traits, instances, depth + 1)?)),
+            Type::Function(a, b) => Ok(Type::function(
+                normalize(a, traits, instances, depth + 1)?,
+                normalize(b, traits, instances, depth + 1)?,
+            )),
             other => Ok(other.clone()),
         }
     }
@@ -73,7 +109,7 @@ pub(super) struct PendingMethod {
     span: Span,
 }
 
-pub(super) fn expand_aliases(
+pub(crate) fn expand_aliases(
     ty: &Type,
     aliases: &BTreeMap<String, TypeAlias>,
 ) -> Result<Type, String> {
@@ -127,13 +163,25 @@ impl Inferencer {
         let mut trait_parameters = Vec::new();
         for parameter in &declaration.parameters {
             let ty = self.fresh();
-            let Type::Variable(id) = ty else { unreachable!() };
+            let Type::Variable(id) = ty else {
+                unreachable!()
+            };
             trait_parameters.push(id);
             trait_variables.insert(parameter.clone(), ty);
         }
         if let Some(path) = &declaration.rust {
-            declarations::validate_rust_path(path).map_err(|message| self.error(declaration.span, message))?;
-            if !path.starts_with("core::") && !path.starts_with("std::") { return Err(self.error(declaration.span, "Rust trait bridges currently support only std/core paths; external dependencies belong to aremgo")); }
+            if declaration
+                .associated
+                .iter()
+                .any(|item| !item.parameters.is_empty())
+            {
+                return Err(self.error(declaration.span, "foreign generic associated types require a later bridge design; ordinary Arem GATs remain supported"));
+            }
+            declarations::validate_rust_path(path)
+                .map_err(|message| self.error(declaration.span, message))?;
+            if !path.starts_with("core::") && !path.starts_with("std::") {
+                return Err(self.error(declaration.span, "Rust trait bridges currently support only std/core paths; external dependencies belong to aremgo"));
+            }
         }
         let self_name = format!("{name}.Self");
         let mut associated = BTreeMap::new();
@@ -193,20 +241,44 @@ impl Inferencer {
         for (method, signature) in &declaration.methods {
             let ty = self.annotation(signature, &mut trait_variables.clone())?;
             let mut borrowed = Vec::new();
-            let mut part = signature;
-            while let TypeKind::Function { argument, result } = &part.kind {
-                borrowed.push(matches!(argument.kind, TypeKind::Borrowed(_)));
+            let mut part = &ty;
+            while let Some((argument, result, _)) = part.callable_parts() {
+                borrowed.push(matches!(argument, Type::Named { name, .. } if name == "@ref"));
                 part = result;
             }
             if declaration.rust.is_some() {
-                if matches!(part.kind, TypeKind::Borrowed(_)) { return Err(self.error(part.span, "borrowed Rust bridge results are not supported; return an owned value")); }
-                let rust_name = declaration.method_rust.iter().find(|(name, _)| name == method).map_or(method.as_str(), |(_, name)| name.as_str());
-                if rust_name.contains("::") { return Err(self.error(signature.span, "Rust method mappings must be single identifiers")); }
-                declarations::validate_rust_path(rust_name).map_err(|message| self.error(signature.span, message))?;
-                let nullary = matches!(&signature.kind, TypeKind::Function { argument, result } if matches!(&argument.kind, TypeKind::Named { path, arguments } if path == &["Unit"] && arguments.is_empty()) && !matches!(result.kind, TypeKind::Function { .. }));
-                rust_methods.insert(method.clone(), RustMethod { name: rust_name.into(), borrowed, nullary });
+                if matches!(part, Type::Named { name, .. } if name == "@ref") {
+                    return Err(self.error(
+                        signature.span,
+                        "borrowed Rust bridge results are not supported; return an owned value",
+                    ));
+                }
+                let rust_name = declaration
+                    .method_rust
+                    .iter()
+                    .find(|(name, _)| name == method)
+                    .map_or(method.as_str(), |(_, name)| name.as_str());
+                if rust_name.contains("::") {
+                    return Err(self.error(
+                        signature.span,
+                        "Rust method mappings must be single identifiers",
+                    ));
+                }
+                declarations::validate_rust_path(rust_name)
+                    .map_err(|message| self.error(signature.span, message))?;
+                let nullary = ty.callable_parts().is_some_and(|(argument, result, _)| {
+                    *argument == Type::named("Unit") && result.callable_parts().is_none()
+                });
+                rust_methods.insert(
+                    method.clone(),
+                    RustMethod {
+                        name: rust_name.into(),
+                        borrowed,
+                        nullary,
+                    },
+                );
             }
-            if !matches!(ty, Type::Function(..)) {
+            if ty.callable_parts().is_none() {
                 return Err(self.error(signature.span, "static trait methods require function signatures (use Unit for nullary methods)"));
             }
             if methods.insert(method.clone(), ty).is_some() {
@@ -241,12 +313,35 @@ impl Inferencer {
             self.error(implementation.span, format!("unknown trait `{spelling}`"))
         })?;
         let definition = self.traits[&trait_name].clone();
-        if implementation.foreign != definition.rust.is_some() { return Err(self.error(implementation.span, "Rust trait evidence requires foreign impl; source traits require ordinary impl")); }
-        if implementation.trait_arguments.len() != definition.parameters.len() { return Err(self.error(implementation.span, format!("trait expects {} type argument(s)", definition.parameters.len()))); }
+        if implementation.foreign != definition.rust.is_some() {
+            return Err(self.error(
+                implementation.span,
+                "Rust trait evidence requires foreign impl; source traits require ordinary impl",
+            ));
+        }
+        if implementation.trait_arguments.len() != definition.parameters.len() {
+            return Err(self.error(
+                implementation.span,
+                format!(
+                    "trait expects {} type argument(s)",
+                    definition.parameters.len()
+                ),
+            ));
+        }
         let mut argument_variables = AnnotationVariables::new();
-        let trait_arguments = implementation.trait_arguments.iter().map(|ty| self.annotation(ty, &mut argument_variables)).collect::<Result<Vec<_>,_>>()?;
-        if !argument_variables.is_empty() { return Err(self.error(implementation.span, "trait implementation arguments must be concrete")); }
-        let family_style = definition.parameters.is_empty() && definition.associated.len() == 1
+        let trait_arguments = implementation
+            .trait_arguments
+            .iter()
+            .map(|ty| self.annotation(ty, &mut argument_variables))
+            .collect::<Result<Vec<_>, _>>()?;
+        if !argument_variables.is_empty() {
+            return Err(self.error(
+                implementation.span,
+                "trait implementation arguments must be concrete",
+            ));
+        }
+        let family_style = definition.parameters.is_empty()
+            && definition.associated.len() == 1
             && definition
                 .associated
                 .values()
@@ -346,6 +441,28 @@ impl Inferencer {
                 "missing trait implementation associated types",
             ));
         }
+        if implementation.foreign {
+            let replacements = definition
+                .parameters
+                .iter()
+                .copied()
+                .zip(trait_arguments.iter().cloned())
+                .collect();
+            for signature in definition.methods.values() {
+                let signature = expand_aliases(&signature.replace(&replacements), &aliases)
+                    .map_err(|message| self.error(implementation.span, message))?;
+                let mut result = &signature;
+                while let Some((_, following, _)) = result.callable_parts() {
+                    result = following;
+                }
+                if matches!(result, Type::Named { name, .. } if name == "@ref") {
+                    return Err(self.error(
+                        implementation.span,
+                        "borrowed Rust bridge results are not supported",
+                    ));
+                }
+            }
+        }
         for (name, alias) in &aliases {
             let ty = Type::Named {
                 name: name.clone(),
@@ -374,7 +491,12 @@ impl Inferencer {
             if methods.contains_key(&method.name) {
                 return Err(self.error(method.span, "duplicate implementation method"));
             }
-            let replacements = definition.parameters.iter().copied().zip(trait_arguments.iter().cloned()).collect();
+            let replacements = definition
+                .parameters
+                .iter()
+                .copied()
+                .zip(trait_arguments.iter().cloned())
+                .collect();
             let expected = expand_aliases(&template.replace(&replacements), &aliases)
                 .map_err(|message| self.error(method.span, message))?;
             let mut variables = BTreeSet::new();
@@ -444,15 +566,28 @@ impl Inferencer {
                 },
             );
         }
-        if implementation.foreign && !methods.is_empty() { return Err(self.error(implementation.span, "foreign impl contains associated type evidence, not Arem method bodies")); }
+        if implementation.foreign && !methods.is_empty() {
+            return Err(self.error(
+                implementation.span,
+                "foreign impl contains associated type evidence, not Arem method bodies",
+            ));
+        }
         if !implementation.foreign && methods.len() != definition.methods.len() {
             return Err(self.error(implementation.span, "missing trait implementation methods"));
         }
         self.type_scope = old_scope;
         self.associated_aliases = old_aliases;
         self.implemented_traits.insert(key.clone());
-        self.trait_instances
-            .insert(key, TraitInstance { aliases, methods, foreign: implementation.foreign, module: self.module_path.clone(), span: implementation.span });
+        self.trait_instances.insert(
+            key,
+            TraitInstance {
+                aliases,
+                methods,
+                foreign: implementation.foreign,
+                module: self.module_path.clone(),
+                span: implementation.span,
+            },
+        );
         Ok(())
     }
 
@@ -471,8 +606,13 @@ impl Inferencer {
         let mut variables = BTreeSet::new();
         template.free_variables(&mut variables);
         variables.extend(definition.parameters.iter().copied());
-        let replacements: BTreeMap<_, _> = variables.into_iter().map(|id| (id, self.fresh())).collect();
-        let arguments = definition.parameters.iter().map(|id| replacements[id].clone()).collect::<Vec<_>>();
+        let replacements: BTreeMap<_, _> =
+            variables.into_iter().map(|id| (id, self.fresh())).collect();
+        let arguments = definition
+            .parameters
+            .iter()
+            .map(|id| replacements[id].clone())
+            .collect::<Vec<_>>();
         let template = template.replace(&replacements);
         let self_type = self.fresh();
         fn abstract_type(
@@ -487,7 +627,9 @@ impl Inferencer {
                 Type::Named { name, arguments } => {
                     let arguments = arguments
                         .iter()
-                        .map(|ty| abstract_type(ty, definition, trait_name, trait_arguments, self_type))
+                        .map(|ty| {
+                            abstract_type(ty, definition, trait_name, trait_arguments, self_type)
+                        })
                         .collect::<Vec<_>>();
                     if let Some((local, _)) = definition
                         .associated
@@ -542,8 +684,14 @@ impl Inferencer {
             let self_type = self.resolve(&usage.self_type);
             let mut variables = BTreeSet::new();
             self_type.free_variables(&mut variables);
-            let arguments = usage.arguments.iter().map(|ty| self.resolve(ty)).collect::<Vec<_>>();
-            for argument in &arguments { argument.free_variables(&mut variables); }
+            let arguments = usage
+                .arguments
+                .iter()
+                .map(|ty| self.resolve(ty))
+                .collect::<Vec<_>>();
+            for argument in &arguments {
+                argument.free_variables(&mut variables);
+            }
             if !variables.is_empty() {
                 self.generic_trait_methods.insert(
                     usage.span,
@@ -573,7 +721,15 @@ impl Inferencer {
                     )
                 })?;
             if instance.foreign {
-                self.generic_trait_methods.insert(usage.span, GenericTraitMethod { trait_name: usage.trait_name, arguments, self_type: Type::named(&name), method: usage.method });
+                self.generic_trait_methods.insert(
+                    usage.span,
+                    GenericTraitMethod {
+                        trait_name: usage.trait_name,
+                        arguments,
+                        self_type: Type::named(&name),
+                        method: usage.method,
+                    },
+                );
                 continue;
             }
             let expected = expand_aliases(&usage.template, &instance.aliases)

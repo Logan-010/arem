@@ -32,6 +32,10 @@ impl Inferencer {
         span: Span,
     ) -> Result<(), Diagnostic> {
         match self.resolve(ty) {
+            projected if traits::is_projection(&projected) => {
+                self.projected_numbers.push((projected, allowed, span));
+                Ok(())
+            }
             Type::Variable(id) => {
                 let mask = self
                     .numeric_constraints
@@ -93,6 +97,13 @@ impl Inferencer {
 
     pub(super) fn finish_numbers(&mut self) -> Result<(), Diagnostic> {
         self.default_numeric_variables(&self.numeric_constraints.keys().copied().collect());
+        for (ty, mask, span) in std::mem::take(&mut self.projected_numbers) {
+            let resolved = self.resolve(&ty);
+            if traits::is_projection(&resolved) {
+                return Err(self.error(span, "numeric operations on generic associated projections require numeric trait constraints, which are not implemented yet"));
+            }
+            self.restrict_numeric(&resolved, mask, span)?;
+        }
         for usage in std::mem::take(&mut self.numeric_literals) {
             let Type::Named { name, .. } = self.resolve(&usage.ty) else {
                 unreachable!("defaulted numeric literal")

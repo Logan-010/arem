@@ -395,7 +395,7 @@ fn overflow_example_runs_under_both_rust_configurations() {
 
 #[test]
 fn arithmetic_stays_deferred_and_overflow_panics_are_not_io_exceptions() {
-    let source = "open Core.IO\nlet unused = defer (fun _ -> 1u8 / 0)\nlet action = defer (fun _ -> let ignored = 255u8 + 1 in ())\nlet announced = unsafe_perform_io (print_line \"constructed\")\nlet main = catch (let* _ = action in print_line \"done\") (fun (error : IoError) -> print_line \"caught\")";
+    let source = "open Core.IO\nlet unused = defer (fun once _ -> 1u8 / 0)\nlet action = defer (fun once _ -> let ignored = 255u8 + 1 in ())\nlet announced = unsafe_perform_io (print_line \"constructed\")\nlet main = catch (let* _ = action in print_line \"done\") (fun (error : IoError) -> print_line \"caught\")";
     for overflow_checks in [false, true] {
         let output = Fixture::new(source).run_profile(None, overflow_checks, true);
         assert_eq!(

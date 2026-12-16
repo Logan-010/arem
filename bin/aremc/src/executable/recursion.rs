@@ -16,14 +16,21 @@ pub(super) struct RecursiveFunction {
     name: String,
     pub ty: Type,
     pub captures: BTreeMap<String, Type>,
+    once: bool,
 }
 
 impl RecursiveFunction {
-    pub fn construct(&self) -> String {
+    pub fn construct(&self, generator: &Generator<'_>) -> String {
         let captures = self
             .captures
             .keys()
-            .map(|name| format!("{name}.clone()"))
+            .map(|name| {
+                if self.once || Generator::native_copy(&self.captures[name]) {
+                    generator.value_place(name)
+                } else {
+                    format!("&({})", generator.value_place(name))
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         format!("{}({captures})", self.name)
@@ -39,9 +46,13 @@ impl Generator<'_> {
     ) -> Result<String, ProjectError> {
         let module = &definition.module;
         let span = definition.binding.span;
-        let native = self.native(module, span, ty)?;
         let mut captures = BTreeMap::new();
-        collect_captures(self, &definition.environment, &mut captures, &mut BTreeSet::new());
+        collect_captures(
+            self,
+            &capture_environment(definition),
+            &mut captures,
+            &mut BTreeSet::new(),
+        );
         let key = SpecializationKey {
             module: module.clone(),
             span,
@@ -50,16 +61,25 @@ impl Generator<'_> {
             captures: captures.clone(),
         };
         if let Some(function) = self.recursive_functions.get(&key) {
-            return Ok(function.construct());
+            return Ok(function.construct(self));
         }
 
         let name = format!("__arem_recursive_{}", self.next);
         self.next += 1;
+        let once = ty.callable_parts().is_some_and(|(_, _, once)| once);
+        let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
+        let saved_aliases = self.value_aliases.clone();
+        let native = self.native(module, span, ty)?;
         let parameters = captures
             .iter()
             .map(|(name, ty)| {
-                self.native(module, span, ty)
-                    .map(|native| format!("{name}: ::std::rc::Rc<{native}>"))
+                self.native(module, span, ty).map(|native| {
+                    if once || Generator::native_copy(ty) {
+                        format!("{name}: {native}")
+                    } else {
+                        format!("{name}: &'env {native}")
+                    }
+                })
             })
             .collect::<Result<Vec<_>, _>>()?
             .join(", ");
@@ -67,7 +87,18 @@ impl Generator<'_> {
             name: name.clone(),
             ty: ty.clone(),
             captures,
+            once,
         });
+        for name in function.captures.keys() {
+            self.value_aliases.insert(
+                name.clone(),
+                if once || Generator::native_copy(&function.captures[name]) {
+                    name.clone()
+                } else {
+                    format!("(*{name})")
+                },
+            );
+        }
         self.recursive_functions.insert(key, function.clone());
         let slot = self.recursive_definitions.len();
         self.recursive_definitions.push(String::new());
@@ -97,8 +128,10 @@ impl Generator<'_> {
             )?
         };
         self.recursive_definitions[slot] = format!(
-            "#[allow(unused_variables, unused_braces, unused_parens)]\nfn {name}({parameters}) -> {native} {{ {body} }}\n"
+            "#[allow(unused_variables, unused_braces, unused_parens)]\nfn {name}<'env>({parameters}) -> {native} {{ {body} }}\n"
         );
-        Ok(function.construct())
+        self.lifetime = saved_lifetime;
+        self.value_aliases = saved_aliases;
+        Ok(function.construct(self))
     }
 }

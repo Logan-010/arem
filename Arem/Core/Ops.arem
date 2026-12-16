@@ -1,0 +1,76 @@
+unopen Core.Prelude
+
+(** Ordinary declarations bridging native Rust operators. Partial applications consume their captured operand. *)
+pub pure foreign trait Add<'rhs> = rust "core::ops::Add" {
+  type Output;
+  let add : Self -> FnOnce<'rhs, Output>
+}
+pub pure foreign trait Sub<'rhs> = rust "core::ops::Sub" {
+  type Output;
+  let sub : Self -> FnOnce<'rhs, Output>
+}
+pub pure foreign trait Mul<'rhs> = rust "core::ops::Mul" {
+  type Output;
+  let mul : Self -> FnOnce<'rhs, Output>
+}
+pub pure foreign trait Div<'rhs> = rust "core::ops::Div" {
+  type Output;
+  let div : Self -> FnOnce<'rhs, Output>
+}
+pub pure foreign trait Neg = rust "core::ops::Neg" {
+  type Output;
+  let neg : Self -> Output
+}
+
+foreign impl Add<U64> for U64 { type Output = U64 }
+foreign impl Add<U32> for U32 { type Output = U32 }
+foreign impl Add<U16> for U16 { type Output = U16 }
+foreign impl Add<U8> for U8 { type Output = U8 }
+foreign impl Add<I64> for I64 { type Output = I64 }
+foreign impl Add<I32> for I32 { type Output = I32 }
+foreign impl Add<I16> for I16 { type Output = I16 }
+foreign impl Add<I8> for I8 { type Output = I8 }
+foreign impl Add<F64> for F64 { type Output = F64 }
+foreign impl Add<F32> for F32 { type Output = F32 }
+foreign impl Sub<U64> for U64 { type Output = U64 }
+foreign impl Sub<U32> for U32 { type Output = U32 }
+foreign impl Sub<U16> for U16 { type Output = U16 }
+foreign impl Sub<U8> for U8 { type Output = U8 }
+foreign impl Sub<I64> for I64 { type Output = I64 }
+foreign impl Sub<I32> for I32 { type Output = I32 }
+foreign impl Sub<I16> for I16 { type Output = I16 }
+foreign impl Sub<I8> for I8 { type Output = I8 }
+foreign impl Sub<F64> for F64 { type Output = F64 }
+foreign impl Sub<F32> for F32 { type Output = F32 }
+foreign impl Mul<U64> for U64 { type Output = U64 }
+foreign impl Mul<U32> for U32 { type Output = U32 }
+foreign impl Mul<U16> for U16 { type Output = U16 }
+foreign impl Mul<U8> for U8 { type Output = U8 }
+foreign impl Mul<I64> for I64 { type Output = I64 }
+foreign impl Mul<I32> for I32 { type Output = I32 }
+foreign impl Mul<I16> for I16 { type Output = I16 }
+foreign impl Mul<I8> for I8 { type Output = I8 }
+foreign impl Mul<F64> for F64 { type Output = F64 }
+foreign impl Mul<F32> for F32 { type Output = F32 }
+foreign impl Div<U64> for U64 { type Output = U64 }
+foreign impl Div<U32> for U32 { type Output = U32 }
+foreign impl Div<U16> for U16 { type Output = U16 }
+foreign impl Div<U8> for U8 { type Output = U8 }
+foreign impl Div<I64> for I64 { type Output = I64 }
+foreign impl Div<I32> for I32 { type Output = I32 }
+foreign impl Div<I16> for I16 { type Output = I16 }
+foreign impl Div<I8> for I8 { type Output = I8 }
+foreign impl Div<F64> for F64 { type Output = F64 }
+foreign impl Div<F32> for F32 { type Output = F32 }
+foreign impl Neg for I64 { type Output = I64 }
+foreign impl Neg for I32 { type Output = I32 }
+foreign impl Neg for I16 { type Output = I16 }
+foreign impl Neg for I8 { type Output = I8 }
+foreign impl Neg for F64 { type Output = F64 }
+foreign impl Neg for F32 { type Output = F32 }
+
+pub let add left = fun once right -> Add.add left right
+pub let sub left = fun once right -> Sub.sub left right
+pub let mul left = fun once right -> Mul.mul left right
+pub let div left = fun once right -> Div.div left right
+pub let neg value = Neg.neg value

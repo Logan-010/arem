@@ -163,7 +163,7 @@ fn nongeneric_source_types_can_implement_static_traits() {
 
 #[test]
 fn multi_parameter_associated_types_can_expand_to_native_functions() {
-    Fixture::new("open Core.IO\ntrait Map { type Mapped<'a, 'b>; let map : Self -> 'a -> 'b -> Mapped<'a, 'b> }\nimpl Map for Bool { type Mapped<'a, 'b> = 'a -> 'b; let map _ first second ignored = second }\nlet main = print_line (Map.map true 1u8 \"mapped\" 2u8)").stdout("mapped\n");
+    Fixture::new("open Core.IO\ntrait Map { type Mapped<'a, 'b>; let map : Self -> 'a -> 'b -> Mapped<'a, 'b> }\nimpl Map for Bool { type Mapped<'a, 'b> = FnOnce<'a, 'b>; let map _ first second = fun once ignored -> second }\nlet main = print_line (Map.map true 1u8 \"mapped\" 2u8)").stdout("mapped\n");
 }
 
 #[test]
@@ -397,13 +397,13 @@ fn imported_trait_methods_retain_private_captures_in_reusable_closures() {
         "Traits.arem",
         "pub trait Display { let display : Self -> String }",
     );
-    fixture.write("Implementation.arem", "open Traits (Display)\nlet text = \"captured\"\nimpl Display for I32 { let display _ = text }");
+    fixture.write("Implementation.arem", "open Traits (Display)\nopen Core.Clone\nlet text = \"captured\"\nimpl Display for I32 { let display _ = clone &text }");
     fixture.stdout("captured\ncaptured\n");
 }
 
 #[test]
-fn trait_methods_construct_reusable_io_actions_without_running_them() {
-    Fixture::new("open Core.IO\ntrait Announce { type Action; let announce : Self -> Action }\nimpl Announce for String { type Action = IO<Unit>; let announce text = print_line text }\nlet unused = Announce.announce \"unused\"\nlet action = Announce.announce \"used\"\nlet main = let* _ = action in action").stdout("used\nused\n");
+fn trait_methods_construct_fresh_io_actions_without_running_them() {
+    Fixture::new("open Core.IO\ntrait Announce { type Action; let announce : Self -> Action }\nimpl Announce for String { type Action = IO<Unit>; let announce text = print_line text }\nlet unused = Announce.announce \"unused\"\nlet action (_ : Unit) = Announce.announce \"used\"\nlet main = let* _ = action () in action ()").stdout("used\nused\n");
 }
 
 #[test]

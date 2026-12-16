@@ -381,21 +381,12 @@ fn cli_displays_shared_type_variable_names_and_deterministic_constraints() {
 }
 
 #[test]
-fn generic_dispatch_lowering_fails_explicitly_without_creating_output() {
-    let fixture = Fixture::new(&format!(
+fn generic_dispatch_lowering_executes_checked_implementations() {
+    let mut fixture = Fixture::new(&format!(
         "open Core.IO\n{STEP}let helper x = Step.step x\nlet main = if helper 1i32 = 2 then print_line \"next stage\" else pure ()"
     ));
     assert!(fixture.command(&["--check", "Main.arem"]).status.success());
-    let output = fixture.command(&["--emit-rust-bin", "Main.arem", "-o", "must-not-exist.rs"]);
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    assert!(!fixture.root.join("must-not-exist.rs").exists());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.contains("generic trait-method executable specialization is not implemented yet"),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("panicked"));
+    fixture.stdout("next stage\n");
 }
 
 #[test]

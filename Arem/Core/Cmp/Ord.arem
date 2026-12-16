@@ -1,0 +1,22 @@
+unopen Core.Prelude
+
+(** Total ordering. Floats deliberately have no Ord evidence. *)
+pub pure foreign trait Ord = rust "core::cmp::Ord" {
+  let min : Self -> FnOnce<Self, Self>;
+  let max : Self -> FnOnce<Self, Self>
+}
+foreign impl Ord for U64 {}
+foreign impl Ord for U32 {}
+foreign impl Ord for U16 {}
+foreign impl Ord for U8 {}
+foreign impl Ord for I64 {}
+foreign impl Ord for I32 {}
+foreign impl Ord for I16 {}
+foreign impl Ord for I8 {}
+foreign impl Ord for String {}
+foreign impl Ord for Bool {}
+foreign impl Ord for Char {}
+foreign impl Ord for Unit {}
+
+pub let min left = fun once right -> Ord.min left right
+pub let max left = fun once right -> Ord.max left right

@@ -49,11 +49,14 @@ fn local_recursive_functions_capture_definition_site_values() {
     Fixture::new(
         r#"
 open Core.IO
-let make text =
-  let rec repeat count = if count = 0 then text else repeat (count - 1) in
+open Core.Clone
+let make (text : &String) =
+  let rec repeat count = if count = 0 then clone text else repeat (count - 1) in
   repeat
-let first : I32 -> String = make "first"
-let second : I32 -> String = make "second"
+let first_text = "first"
+let second_text = "second"
+let first : I32 -> String = make &first_text
+let second : I32 -> String = make &second_text
 let text = "wrong"
 let main = let* _ = print_line (first 3) in print_line (second 3)
 "#,
@@ -116,7 +119,7 @@ let text = "wrong"
 let main = let* _ = print_line (repeat 4) in print_line (Library.repeat 2)
 "#,
     );
-    fixture.write("Library.arem", "let text = \"dependency\"\nlet helper value = text\npub let rec repeat count = if count = 0 then helper () else repeat (count - 1)");
+    fixture.write("Library.arem", "open Core.Clone\nlet text = \"dependency\"\nlet helper value = clone &text\npub let rec repeat count = if count = 0 then helper () else repeat (count - 1)");
     assert_eq!(
         fixture
             .emit()
@@ -133,12 +136,14 @@ fn higher_order_recursive_calls_and_captured_helpers_work() {
     Fixture::new(
         r#"
 open Core.IO
+open Core.Clone
 let invoke f x = f x
-let make text =
-  let helper _ = text in
+let make (text : &String) =
+  let helper _ = clone text in
   let rec repeat count = if count = 0 then helper () else invoke repeat (count - 1) in
   repeat
-let main = print_line (make "higher order" 6)
+let text = "higher order"
+let main = print_line (make &text 6)
 "#,
     )
     .stdout("higher order\n");
@@ -150,13 +155,16 @@ fn recursion_captures_match_payloads_and_whole_value_bindings() {
         r#"
 open Core.IO
 open Core.Option
-let make option = match option with
-| Some text -> (let rec repeat count = if count = 0 then text else repeat (count - 1) in repeat)
+open Core.Clone
+let make (option : &Option<String>) = match option with
+| Some text -> (let rec repeat count = if count = 0 then clone text else repeat (count - 1) in repeat)
 | None -> fun (_ : I32) -> "none"
-let whole option = match option with
-| original -> (let rec repeat count = if count = 0 then original else repeat (count - 1) in repeat)
-let main = let* _ = print_line (make (Some "payload") 4) in
-  print_line (Core.Option.unwrap_or (whole (Some "whole") 4) "wrong")
+let whole (option : &Option<String>) = match option with
+| original -> (let rec repeat count = if count = 0 then (match original with | Some value -> Some (clone value) | None -> None) else repeat (count - 1) in repeat)
+let payload = Some "payload"
+let original = Some "whole"
+let main = let* _ = print_line (make &payload 4) in
+  print_line (Core.Option.unwrap_or (whole &original 4) "wrong")
 "#,
     )
     .stdout("payload\nwhole\n");
@@ -177,16 +185,16 @@ let main = if outer 3 = 15 then print_line "nested recursion" else pure ()
 }
 
 #[test]
-fn recursive_actions_defer_effects_and_are_reusable() {
+fn recursive_actions_defer_effects_and_can_be_rebuilt() {
     Fixture::new(
         r#"
 open Core.IO
 let rec repeat count = if count = 0 then pure () else
   let* _ = print_line "step" in repeat (count - 1)
-let action = repeat 2
+let action (_ : Unit) = repeat 2
 let unused = repeat 5
 let initialized = unsafe_perform_io (print_line "initialized")
-let main = let* _ = action in action
+let main = let* _ = action () in action ()
 "#,
     )
     .stdout("initialized\nstep\nstep\nstep\nstep\n");
@@ -250,7 +258,7 @@ fn recursive_example_compiles_and_runs() {
 
 #[test]
 fn implementation_headers_check_arity_declarations_and_specialization() {
-    let body = "{ type Action<'b> = Box<'b>; let pure value = Box value; let bind action next = match action with | Box value -> next value }";
+    let body = "{ type Action<'b> = Box<'b>; let pure value = Box value; let bind (action : Box<'a>) = fun once (next : FnOnce<'a, Box<'b>>) -> match action with | Box value -> next value }";
     for (header, message) in [
         ("impl<'a> Monad for Box<'a>", None),
         ("impl Monad for Box", Some("expects 1 type argument")),
@@ -370,8 +378,8 @@ fn hello_program_sequences_output() {
 }
 
 #[test]
-fn construction_is_deferred_and_actions_are_reusable() {
-    Fixture::new("open Core.IO\nlet unused = print_line \"never\"\nlet action = print_line \"again\"\nlet main = let* _ = action in let* _ = action in pure ()")
+fn construction_is_deferred_and_actions_can_be_rebuilt() {
+    Fixture::new("open Core.IO\nlet unused = print_line \"never\"\nlet action (_ : Unit) = print_line \"again\"\nlet main = let* _ = action () in let* _ = action () in pure ()")
         .stdout("again\nagain\n");
 }
 
@@ -385,21 +393,21 @@ fn continuation_is_not_called_until_execution_and_bind_is_not_lexical() {
 
 #[test]
 fn polymorphic_higher_order_helpers_and_partial_applications_are_typed() {
-    Fixture::new("open Core.IO\nlet id x = x\nlet apply f x = f x\nlet choose a b = a\nlet first : I32 -> String = choose \"hello\"\nlet main = let number = id 42 in let truth = id true in print_line (apply first number)")
+    Fixture::new("open Core.IO\nlet id x = x\nlet apply (f : FnOnce<'a, 'b>) = fun once x -> f x\nlet choose a = fun once b -> a\nlet first : FnOnce<I32, String> = choose \"hello\"\nlet main = let number = id 42 in let truth = id true in print_line (apply first number)")
         .stdout("hello\n");
-    Fixture::new("open Core.IO\nlet keep message = let inner n = if n > 0 then message else \"empty\" in inner\nlet saved = keep \"λ\"\nlet main = let* f = pure saved in print_line (f 2)")
+    Fixture::new("open Core.IO\nlet keep message = fun once n -> if n > 0 then message else \"empty\"\nlet saved : FnOnce<I32, String> = keep \"λ\"\nlet main = let* (f : FnOnce<I32, String>) = pure saved in print_line (f 2)")
         .stdout("λ\n");
 }
 
 #[test]
 fn local_polymorphic_functions_and_reusable_captures() {
-    Fixture::new("open Core.IO\nlet make message = let id x = x in let* _ = pure (id true) in print_line (id message)\nlet action = make \"shared\"\nlet main = bind action (fun _ -> action)")
+    Fixture::new("open Core.IO\nlet make message = let id x = x in let* _ = pure (id true) in print_line (id message)\nlet action (_ : Unit) = make \"shared\"\nlet main = bind (action ()) (fun once _ -> action ())")
         .stdout("shared\nshared\n");
 }
 
 #[test]
 fn nested_functions_capture_definition_site_values_even_after_shadowing() {
-    Fixture::new("open Core.IO\nlet text = \"original\"\nlet show _ = print_line text\nlet text = \"shadowed\"\nlet make _ = let* _ = pure () in show ()\nlet action = make ()\nlet main = let* _ = action in action")
+    Fixture::new("open Core.IO\nopen Core.Clone\nlet text = \"original\"\nlet show _ = print_line (clone &text)\nlet text = \"shadowed\"\nlet make _ = let* _ = pure () in show ()\nlet action (_ : Unit) = make ()\nlet main = let* _ = action () in action ()")
         .stdout("original\noriginal\n");
 }
 
@@ -436,11 +444,11 @@ fn shared_dependency_initializers_are_emitted_once() {
     let mut fixture = Fixture::new(
         "open Left\nopen Right\nopen Core.IO\nlet main = let* _ = left () in right ()",
     );
-    fixture.write("Left.arem", "open Shared\npub let left _ = action");
-    fixture.write("Right.arem", "open Shared\npub let right _ = action");
+    fixture.write("Left.arem", "open Shared\npub let left _ = action ()");
+    fixture.write("Right.arem", "open Shared\npub let right _ = action ()");
     fixture.write(
         "Shared.arem",
-        "open Core.IO\nlet marker = 81234567\npub let action = print_line \"shared\"",
+        "open Core.IO\nlet marker = 81234567\npub let action (_ : Unit) = print_line \"shared\"",
     );
     assert_eq!(fixture.emit().unwrap().matches("81234567_i32").count(), 1);
     fixture.stdout("shared\nshared\n");
@@ -487,7 +495,7 @@ fn definition_site_shadowing_and_dependency_values_are_preserved() {
         Fixture::new("open Dependency\nopen Core.IO\nlet text = \"wrong\"\nlet main = show ()");
     fixture.write(
         "Dependency.arem",
-        "open Core.IO\nlet text = \"right\"\npub let show _ = print_line text",
+        "open Core.IO\nopen Core.Clone\nlet text = \"right\"\npub let show _ = print_line (clone &text)",
     );
     fixture.stdout("right\n");
 }
@@ -607,7 +615,7 @@ fn any_library_can_declare_rust_calls_and_map_typed_errors() {
 fn typed_catch_preserves_unmatched_errors_and_handler_failures() {
     let source = "open Core.IO\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv\nlet bad = let* _ = read_var \"=\" in pure ()\nlet main = catch (catch bad (fun (error : IoError) -> print_line \"wrong\")) (fun (error : MissingEnv) -> print_line \"outer\")";
     Fixture::new(source).stdout("outer\n");
-    let source = "open Core.IO\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv\nlet bad = let* _ = read_var \"=\" in pure ()\nlet main = catch (catch bad (fun (error : MissingEnv) -> bad)) (fun (error : MissingEnv) -> print_line \"recovered\")";
+    let source = "open Core.IO\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv\nlet bad (_ : Unit) = let* _ = read_var \"=\" in pure ()\nlet main = catch (catch (bad ()) (fun (error : MissingEnv) -> bad ())) (fun (error : MissingEnv) -> print_line \"recovered\")";
     Fixture::new(source).stdout("recovered\n");
     Fixture::new("open Core.IO\nlet main = catch (pure ()) (fun (error : IoError) -> let bad = 1 / 0 in pure ())")
         .stdout("");
@@ -617,7 +625,7 @@ fn typed_catch_preserves_unmatched_errors_and_handler_failures() {
 fn unsafe_runner_is_ordinary_source_and_explicitly_executes_actions() {
     Fixture::new("open Core.IO\nlet eager = unsafe_perform_io (print_line \"explicit unsafe execution\")\nlet main = print_line \"main\"")
         .stdout("explicit unsafe execution\nmain\n");
-    let output = Fixture::new("open Core.IO\nlet main = catch (defer (fun _ -> let bad = 1 / 0 in ())) (fun (error : IoError) -> print_line \"not caught\")").run();
+    let output = Fixture::new("open Core.IO\nlet main = catch (defer (fun once _ -> let bad = 1 / 0 in ())) (fun (error : IoError) -> print_line \"not caught\")").run();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("unhandled exception"));
@@ -628,7 +636,7 @@ fn opaque_wrappers_and_source_defined_monad_bind_need_no_core_privileges() {
     let mut fixture = Fixture::new(
         "open Core.IO\nopen Boxed\nlet bind = 99\nlet result = let* text = wrap \"custom monad\" in wrap text\nlet main = print_line (unwrap result)",
     );
-    fixture.write("Boxed.arem", "open Core.Monad\npub opaque type Box<'a> = Box of 'a\npub let wrap value = Box value\npub let unwrap value = match value with | Box payload -> payload\nlet pure value = wrap value\nlet bind action next = next (unwrap action)\nimpl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure value = pure value; let bind action next = bind action next }");
+    fixture.write("Boxed.arem", "open Core.Monad\npub opaque type Box<'a> = Box of 'a\npub let wrap value = Box value\npub let unwrap value = match value with | Box payload -> payload\nlet pure value = wrap value\nlet bind (action : Box<'a>) = fun once (next : FnOnce<'a, Box<'b>>) -> next (unwrap action)\nimpl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure value = pure value; let bind action = fun once (next : FnOnce<'a, Box<'b>>) -> bind action next }");
     fixture.stdout("custom monad\n");
 }
 
@@ -660,7 +668,7 @@ fn file_write_errors_are_catchable_without_panicking() {
     let file = fixture.root.join("created.txt");
     fixture.files.push(file.clone());
     let source = format!(
-        "open Core.IO\nforeign write_file : String -> String -> IO<Unit> = rust \"std::fs::write\" throws IoError\nlet main = write_file {:?} \"written by Rust\"",
+        "open Core.IO\nforeign write_file : String -> FnOnce<String, IO<Unit>> = rust \"std::fs::write\" throws IoError\nlet main = write_file {:?} \"written by Rust\"",
         file.to_str().unwrap()
     );
     fixture.write("Main.arem", &source);

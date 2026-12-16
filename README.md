@@ -66,7 +66,7 @@ The compiler can parse and type-check a pure subset across source modules and
 emit native Rust libraries for monomorphic, first-order functions. `aremdoc` can
 generate documentation for the supported syntax subset; `aremgo`, `aremfmt`, and
 `aremlsp` are currently placeholders. An initial typed executable backend supports
-reusable, deferred console-output actions and Monad-dispatched `let*`. See
+consuming, deferred console-output actions and Monad-dispatched `let*`. See
 [the language design](docs/language.md) for approved requirements and open questions.
 
 ### Executable programs
@@ -90,7 +90,8 @@ rustc --edition=2024 target/arem_hello.rs -o target/arem_hello
 Output files must be new. `--check` and emission never execute actions.
 `Core.IO` defines its opaque `IO` wrapper, `pure`, `bind`, `catch`, and
 `unsafe_perform_io` in ordinary Arem source, without private compiler privileges.
-Actions are reusable and deferred. `let*` is sugar for the standard Monad trait's
+Actions are deferred and consumed by execution; rebuild them to repeat effects.
+`let*` is sugar for the standard Monad trait's
 generic bind, selected by the action type—not a user-defined operator.
 
 General `foreign` declarations expose Rust operations through IO. Opt-in `throws`

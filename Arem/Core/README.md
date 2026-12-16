@@ -14,6 +14,10 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core.Cmp` | `min`, `max` (currently `I32`-specific) |
 | `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
 | `Core.IO` | Opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io`, output |
+| `Core.Clone` | Explicit cloning through Rust Clone evidence |
+| `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
+| `Core.Cmp.PartialOrd` | Borrowed partial comparisons, including floats |
+| `Core.Cmp.Ord` | Consuming total-order min/max; no float evidence |
 | `Core.Monad` | Ordinary Monad trait with generic associated Action family |
 | `Core.Option` | `Option` (`None`, `Some`), `map`, `and_then`, `unwrap_or`, `is_some`, `is_none` |
 | `Core.Result` | `Result` (`Ok`, `Err`), `map`, `map_err`, `and_then`, `unwrap_or`, `is_ok`, `is_err` |

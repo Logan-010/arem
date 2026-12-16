@@ -22,6 +22,7 @@ mod patterns;
 mod traits;
 pub use declarations::{DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition};
 pub use patterns::CheckedPattern;
+pub(crate) use traits::expand_aliases as expand_trait_aliases;
 pub use traits::{TraitInstance, TypeAlias, normalize_type};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -32,6 +33,22 @@ pub enum Type {
 }
 
 impl Type {
+    pub(crate) fn once(argument: Type, result: Type) -> Self {
+        Self::Named {
+            name: "FnOnce".into(),
+            arguments: vec![argument, result],
+        }
+    }
+
+    pub(crate) fn callable_parts(&self) -> Option<(&Type, &Type, bool)> {
+        match self {
+            Self::Function(a, b) => Some((a, b, false)),
+            Self::Named { name, arguments } if name == "FnOnce" && arguments.len() == 2 => {
+                Some((&arguments[0], &arguments[1], true))
+            }
+            _ => None,
+        }
+    }
     fn named(name: &str) -> Self {
         Self::Named {
             name: name.into(),
@@ -176,7 +193,9 @@ impl fmt::Display for CheckedBinding {
             if !predicate.arguments.is_empty() {
                 write!(f, "<")?;
                 for (index, argument) in predicate.arguments.iter().enumerate() {
-                    if index > 0 { write!(f, ", ")?; }
+                    if index > 0 {
+                        write!(f, ", ")?;
+                    }
                     argument.format(f, &mut names, false)?;
                 }
                 write!(f, ">")?;
@@ -288,6 +307,7 @@ struct Inferencer {
     checked_patterns: BTreeMap<Span, CheckedPattern>,
     numeric_constraints: BTreeMap<u32, u16>,
     numeric_literals: Vec<numbers::LiteralUse>,
+    projected_numbers: Vec<(Type, u16, Span)>,
     pending_matches: Vec<patterns::PendingMatch>,
     module_path: PathBuf,
     module_name: String,
@@ -410,7 +430,9 @@ impl Inferencer {
             self.resolve(&scheme.ty).free_variables(&mut free);
             for predicate in &scheme.predicates {
                 self.resolve(&predicate.self_type).free_variables(&mut free);
-                for argument in &predicate.arguments { self.resolve(argument).free_variables(&mut free); }
+                for argument in &predicate.arguments {
+                    self.resolve(argument).free_variables(&mut free);
+                }
             }
             for variable in free.difference(&scheme.variables) {
                 variables.remove(variable);
@@ -448,7 +470,11 @@ impl Inferencer {
             self.obligations.push(traits::Obligation {
                 predicate: Predicate {
                     trait_name: predicate.trait_name.clone(),
-                    arguments: predicate.arguments.iter().map(|ty| self.resolve(ty).replace(&replacements)).collect(),
+                    arguments: predicate
+                        .arguments
+                        .iter()
+                        .map(|ty| self.resolve(ty).replace(&replacements))
+                        .collect(),
                     self_type: self.resolve(&predicate.self_type).replace(&replacements),
                 },
                 span: Span { start: 0, end: 0 },
@@ -830,7 +856,10 @@ impl Inferencer {
         variables: &mut AnnotationVariables,
     ) -> Result<Type, Diagnostic> {
         match &annotation.kind {
-            TypeKind::Borrowed(inner) => Ok(Type::Named { name: "@ref".into(), arguments: vec![self.annotation(inner, variables)?] }),
+            TypeKind::Borrowed(inner) => Ok(Type::Named {
+                name: "@ref".into(),
+                arguments: vec![self.annotation(inner, variables)?],
+            }),
             TypeKind::Variable(name) => {
                 if let Some(ty) = variables.get(name) {
                     return Ok(ty.clone());
@@ -916,16 +945,35 @@ impl Inferencer {
                 let function_type = self.expression(environment, function, annotations)?;
                 let argument_type = self.expression(environment, argument, annotations)?;
                 let result = self.fresh();
-                let expected = if matches!(self.resolve(&function_type), Type::Named { name, .. } if name == "FnOnce") { Type::Named { name: "FnOnce".into(), arguments: vec![argument_type, result.clone()] } } else { Type::function(argument_type, result.clone()) };
+                let expected = if matches!(self.resolve(&function_type), Type::Named { name, .. } if name == "FnOnce")
+                {
+                    Type::Named {
+                        name: "FnOnce".into(),
+                        arguments: vec![argument_type, result.clone()],
+                    }
+                } else {
+                    Type::function(argument_type, result.clone())
+                };
                 self.unify(&function_type, &expected, span)?;
                 Ok(self.resolve(&result))
             }
-            ExprKind::Function { parameters, body, once } => {
+            ExprKind::Function {
+                parameters,
+                body,
+                once,
+            } => {
                 let mut local = environment.clone();
                 let parameters = self.parameters(&mut local, parameters, annotations)?;
                 let mut ty = self.expression(&local, body, annotations)?;
                 for parameter in parameters.into_iter().rev() {
-                    ty = if *once { Type::Named { name: "FnOnce".into(), arguments: vec![parameter, ty] } } else { Type::function(parameter, ty) };
+                    ty = if *once {
+                        Type::Named {
+                            name: "FnOnce".into(),
+                            arguments: vec![parameter, ty],
+                        }
+                    } else {
+                        Type::function(parameter, ty)
+                    };
                 }
                 Ok(ty)
             }
@@ -968,7 +1016,7 @@ impl Inferencer {
                 });
                 let expected = Type::function(
                     action_type,
-                    Type::function(Type::function(value, result_type.clone()), result_type),
+                    Type::once(Type::once(value, result_type.clone()), result_type),
                 );
                 self.unify(&method, &expected, span)?;
                 self.bind_methods.insert(span, instance.bind);
@@ -992,12 +1040,26 @@ impl Inferencer {
             ExprKind::Unary { operator, operand } => {
                 if operator == "&" {
                     let inner = self.expression(environment, operand, annotations)?;
-                    return Ok({ let ty = Type::Named { name: "@ref".into(), arguments: vec![inner] }; self.expression_types.insert(span, ty.clone()); ty });
+                    return Ok({
+                        let ty = Type::Named {
+                            name: "@ref".into(),
+                            arguments: vec![inner],
+                        };
+                        self.expression_types.insert(span, ty.clone());
+                        ty
+                    });
                 }
                 if operator == "*" {
                     let operand_type = self.expression(environment, operand, annotations)?;
                     let inner = self.fresh();
-                    self.unify(&operand_type, &Type::Named { name: "@ref".into(), arguments: vec![inner.clone()] }, span)?;
+                    self.unify(
+                        &operand_type,
+                        &Type::Named {
+                            name: "@ref".into(),
+                            arguments: vec![inner.clone()],
+                        },
+                        span,
+                    )?;
                     let ty = self.resolve(&inner);
                     self.expression_types.insert(span, ty.clone());
                     return Ok(ty);

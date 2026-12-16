@@ -5,5 +5,5 @@ unopen Core.Prelude
 pub trait Monad {
   type Action<'a>;
   let pure : 'a -> Action<'a>;
-  let bind : Action<'a> -> ('a -> Action<'b>) -> Action<'b>
+  let bind : Action<'a> -> FnOnce<FnOnce<'a, Action<'b>>, Action<'b>>
 }

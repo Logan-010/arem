@@ -115,6 +115,26 @@ pub struct CoreModule {
 
 pub static CORE_MODULES: &[CoreModule] = &[
     CoreModule {
+        name: &["Core", "Clone"],
+        path: "Core/Clone.arem",
+        source: include_str!("../../../Arem/Core/Clone.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Ops"],
+        path: "Core/Ops.arem",
+        source: include_str!("../../../Arem/Core/Ops.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Cmp", "PartialOrd"],
+        path: "Core/Cmp/PartialOrd.arem",
+        source: include_str!("../../../Arem/Core/Cmp/PartialOrd.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Cmp", "Ord"],
+        path: "Core/Cmp/Ord.arem",
+        source: include_str!("../../../Arem/Core/Cmp/Ord.arem"),
+    },
+    CoreModule {
         name: &["Core", "Option"],
         path: "Core/Option.arem",
         source: include_str!("../../../Arem/Core/Option.arem"),
