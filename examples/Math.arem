@@ -1,0 +1,9 @@
+-- Ordinary comments are not included in generated API documentation.
+(* Block comments can span lines and (* nest *). *)
+
+(** Adds two numbers. *)
+let add x y = x + y
+
+(** Squares a number.
+    This documentation spans multiple lines. *)
+let square x = x * x -- An ordinary inline comment.

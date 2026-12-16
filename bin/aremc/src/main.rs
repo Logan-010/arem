@@ -1,3 +1,139 @@
-fn main() {
-    println!("Hello, world!");
+use std::env;
+use std::ffi::OsString;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const HELP: &str = "aremc — Arem compiler (initial native Rust library subset)
+
+Usage: aremc --check [--source-root DIR] SOURCE.arem
+       aremc --emit-rust [--source-root DIR] [-o FILE] SOURCE.arem
+
+Options:
+      --check            Check reachable modules and print entry binding types
+      --emit-rust        Check and emit a native Rust library to stdout
+  -o, --output FILE      Write emitted Rust to a new file (never overwrite)
+      --source-root DIR  Import root (default: entry file's directory)
+  -h, --help             Print help
+  -V, --version          Print version
+
+The initial Rust backend supports monomorphic first-order function bindings,
+primitive values, and source imports. The checker supports a broader subset.
+No code is executed. Traits, Rust imports, foreign calls, and the IO runtime
+are not implemented yet. Library modules do not need a main binding.";
+
+fn main() -> ExitCode {
+    match run(env::args_os().skip(1)) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("aremc: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
+    let mut path = None;
+    let mut check = false;
+    let mut emit = false;
+    let mut output = None;
+    let mut positional_only = false;
+    let mut source_root = None;
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
+        if !positional_only {
+            if argument == "--" {
+                positional_only = true;
+                continue;
+            }
+            if argument == "--help" || argument == "-h" {
+                println!("{HELP}");
+                return Ok(());
+            }
+            if argument == "--version" || argument == "-V" {
+                println!("aremc {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            if argument == "--check" {
+                check = true;
+                continue;
+            }
+            if argument == "--emit-rust" {
+                emit = true;
+                continue;
+            }
+            if argument == "-o" || argument == "--output" {
+                let value = arguments.next().ok_or("expected a file after --output")?;
+                if value.to_string_lossy().starts_with('-') {
+                    return Err(
+                        "expected a file after --output (use ./ for names starting with '-')"
+                            .into(),
+                    );
+                }
+                output = Some(PathBuf::from(value));
+                continue;
+            }
+            if argument == "--source-root" {
+                let value = arguments
+                    .next()
+                    .ok_or("expected a directory after --source-root")?;
+                if value.to_string_lossy().starts_with('-') {
+                    return Err("expected a directory after --source-root (use ./ for names starting with '-')".into());
+                }
+                source_root = Some(PathBuf::from(value));
+                continue;
+            }
+            if argument.to_string_lossy().starts_with('-') {
+                return Err(format!(
+                    "unknown option {}; use --help for usage",
+                    argument.to_string_lossy()
+                ));
+            }
+        }
+        if path.replace(PathBuf::from(argument)).is_some() {
+            return Err("expected exactly one source file".into());
+        }
+    }
+    if check == emit {
+        return Err("select exactly one mode: --check or --emit-rust".into());
+    }
+    if check && output.is_some() {
+        return Err("--output requires --emit-rust".into());
+    }
+    let path = path.ok_or("missing source file; use --help for usage")?;
+    if path.extension().is_none_or(|extension| extension != "arem") {
+        return Err("source file must have an .arem extension".into());
+    }
+    let checked = aremc::project::check_file(&path, source_root.as_deref())
+        .map_err(|error| error.to_string())?;
+    if check {
+        for binding in &checked.entry().bindings {
+            println!("{} : {}", binding.name, binding.ty);
+        }
+    } else {
+        let rust = aremc::codegen::emit_rust(&checked).map_err(|error| error.to_string())?;
+        if let Some(output) = output {
+            // Finish checking and lowering before creating output. create_new
+            // also protects source files, symlinks, and earlier generated work.
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&output)
+                .map_err(|error| {
+                    format!(
+                        "cannot create {} (output must not already exist): {error}",
+                        output.display()
+                    )
+                })?;
+            file.write_all(rust.as_bytes())
+                .map_err(|error| format!("cannot write {}: {error}", output.display()))?;
+        } else {
+            std::io::stdout()
+                .lock()
+                .write_all(rust.as_bytes())
+                .map_err(|error| format!("cannot write Rust output: {error}"))?;
+        }
+    }
+    Ok(())
 }

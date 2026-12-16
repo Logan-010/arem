@@ -41,19 +41,28 @@
       in
       {
         packages.aremc = naersk-lib.buildPackage {
-          src = ./bin/aremc;
+          src = ./.;
+          cargoBuildOptions = [ "-p" "aremc" ];
         };
         
         packages.aremgo = naersk-lib.buildPackage {
-          src = ./bin/aremgo;
+          src = ./.;
+          cargoBuildOptions = [ "-p" "aremgo" ];
         };
         
         packages.aremlsp = naersk-lib.buildPackage {
-          src = ./bin/aremclsp;
+          src = ./.;
+          cargoBuildOptions = [ "-p" "aremlsp" ];
         };
 
         packages.aremfmt= naersk-lib.buildPackage {
-          src = ./bin/aremcfmt;
+          src = ./.;
+          cargoBuildOptions = [ "-p" "aremfmt" ];
+        };
+
+        packages.aremdoc = naersk-lib.buildPackage {
+          src = ./.;
+          cargoBuildOptions = [ "-p" "aremdoc" ];
         };
 
         devShells.default = pkgs.mkShell {

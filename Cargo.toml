@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["aremc", "aremfmt", "aremgo", "aremlsp"]
+members = ["bin/aremc", "bin/aremfmt", "bin/aremgo", "bin/aremlsp", "bin/aremdoc"]
 
 [profile.release]
 lto = "fat"

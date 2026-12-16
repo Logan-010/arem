@@ -1,0 +1,327 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture {
+    root: PathBuf,
+    extra_files: Vec<PathBuf>,
+    directories: BTreeSet<PathBuf>,
+}
+
+impl Fixture {
+    fn new(source: &str) -> Self {
+        let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/aremc-tests");
+        fs::create_dir_all(&parent).unwrap();
+        let root = parent.join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("Example.arem"), source).unwrap();
+        Self {
+            root,
+            extra_files: Vec::new(),
+            directories: BTreeSet::new(),
+        }
+    }
+
+    fn write(&mut self, relative: &str, source: &str) {
+        let path = self.root.join(relative);
+        let mut parent = path.parent().unwrap();
+        while parent != self.root {
+            self.directories.insert(parent.into());
+            parent = parent.parent().unwrap();
+        }
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, source).unwrap();
+        self.extra_files.push(path);
+    }
+
+    fn command(&self, arguments: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_aremc"))
+            .current_dir(&self.root)
+            .args(arguments)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for path in self.extra_files.iter().rev() {
+            let _ = fs::remove_file(path);
+        }
+        let mut directories: Vec<_> = self.directories.iter().collect();
+        directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+        for directory in directories {
+            let _ = fs::remove_dir(directory);
+        }
+        let _ = fs::remove_file(self.root.join("Example.arem"));
+        let _ = fs::remove_dir(&self.root);
+    }
+}
+
+#[test]
+fn checks_the_example_and_prints_inferred_signatures() {
+    let source = include_str!("../../../examples/Math.arem");
+    let fixture = Fixture::new(source);
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "add : Int -> Int -> Int\nsquare : Int -> Int\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("Example.arem")).unwrap(),
+        source
+    );
+    assert_eq!(fs::read_dir(&fixture.root).unwrap().count(), 1);
+}
+
+#[test]
+fn polymorphic_signatures_are_deterministic() {
+    let fixture = Fixture::new("let id x = x\nlet number = id 1\nlet boolean = id true");
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "id : 'a -> 'a\nnumber : Int\nboolean : Bool\n"
+    );
+    assert_eq!(
+        output.stdout,
+        fixture.command(&["--check", "Example.arem"]).stdout
+    );
+}
+
+#[test]
+fn type_errors_include_source_locations_and_underlines() {
+    let fixture = Fixture::new("-- Heading\nlet x = 1 + true");
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Example.arem:2:13: error: type mismatch"));
+    assert!(stderr.contains("2 | let x = 1 + true"));
+    assert!(stderr.contains("^^^^"));
+}
+
+#[test]
+fn syntax_and_name_errors_fail_without_partial_signatures() {
+    for source in ["let x =", "let ok = 1\nlet bad = missing"] {
+        let fixture = Fixture::new(source);
+        let output = fixture.command(&["--check", "Example.arem"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("error:"));
+    }
+}
+
+#[test]
+fn check_does_not_execute_recursion_or_io_actions() {
+    let fixture = Fixture::new("let rec loop x = loop x\nlet main : IO<Unit> = loop ()");
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("main : IO<Unit>"));
+}
+
+#[test]
+fn main_rust_imports_and_missing_modules_are_rejected() {
+    for (source, message) in [
+        ("let main = 1", "type mismatch"),
+        ("open rust Rayon.Prelude", "Rust imports"),
+        ("open Module", "cannot load module `Module`"),
+    ] {
+        let fixture = Fixture::new(source);
+        let output = fixture.command(&["--check", "Example.arem"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(message));
+    }
+}
+
+#[test]
+fn help_and_version_succeed_without_check_or_source() {
+    let fixture = Fixture::new("");
+    let help = fixture.command(&["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Usage: aremc --check"));
+    let version = fixture.command(&["--version"]);
+    assert!(version.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&version.stdout).trim(),
+        format!("aremc {}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
+fn missing_arguments_unknown_options_and_read_errors_fail() {
+    let fixture = Fixture::new("");
+    for arguments in [
+        vec![],
+        vec!["Example.arem"],
+        vec!["--unknown"],
+        vec!["--check"],
+        vec!["--check", "missing.arem"],
+        vec!["--check", "wrong.txt"],
+        vec!["--check", "Example.arem", "other.arem"],
+        vec!["--check", "--source-root"],
+        vec!["--check", "--source-root", "--help"],
+        vec!["--check", "--source-root", "missing", "Example.arem"],
+        vec!["--check", "--emit-rust", "Example.arem"],
+        vec!["--emit-rust"],
+        vec!["--emit-rust", "-o"],
+        vec!["--emit-rust", "-o", "--help"],
+        vec!["--check", "-o", "generated.rs", "Example.arem"],
+    ] {
+        let output = fixture.command(&arguments);
+        assert!(!output.status.success(), "accepted {arguments:?}");
+        assert!(!output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn option_terminator_is_supported() {
+    let fixture = Fixture::new("let x = 1");
+    assert!(
+        fixture
+            .command(&["--check", "--", "Example.arem"])
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn cli_checks_source_imports_and_prints_only_entry_bindings() {
+    let mut fixture = Fixture::new("open Module.Sub\nlet answer = Module.Sub.increment 1");
+    fixture.write("Module/Sub.arem", "let increment x = x + 1");
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "answer : Int\n");
+}
+
+#[test]
+fn cli_accepts_an_explicit_source_root() {
+    let mut fixture = Fixture::new("open Shared\nlet answer = value");
+    fixture.write("lib/Shared.arem", "let value = 1");
+    assert!(
+        !fixture
+            .command(&["--check", "Example.arem"])
+            .status
+            .success()
+    );
+    let output = fixture.command(&["--check", "--source-root", "lib", "Example.arem"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "answer : Int\n");
+}
+
+#[test]
+fn imported_errors_and_cycles_fail_with_the_dependency_location() {
+    let mut fixture = Fixture::new("open Broken");
+    fixture.write("Broken.arem", "let broken = true + 1");
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Broken.arem:1:14: error: type mismatch")
+    );
+    fs::write(fixture.root.join("Broken.arem"), "open Example").unwrap();
+    let output = fixture.command(&["--check", "Example.arem"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Broken.arem:1:1:"));
+    assert!(stderr.contains("cyclic module import"));
+}
+
+#[test]
+fn emit_rust_stdout_contains_only_generated_code() {
+    let fixture = Fixture::new(include_str!("../../../examples/Math.arem"));
+    let output = fixture.command(&["--emit-rust", "Example.arem"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rust = String::from_utf8(output.stdout).unwrap();
+    assert!(rust.starts_with("// Generated by aremc."));
+    assert!(rust.contains("as r#add;"));
+    assert!(rust.contains("i64"));
+    assert!(output.stderr.is_empty());
+    assert_eq!(fs::read_dir(&fixture.root).unwrap().count(), 1);
+}
+
+#[test]
+fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
+    let mut fixture = Fixture::new("let increment x = x + 1");
+    let path = fixture.root.join("generated.rs");
+    fixture.extra_files.push(path.clone());
+    let arguments = ["--emit-rust", "Example.arem", "-o", "generated.rs"];
+    let output = fixture.command(&arguments);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let rust = fs::read_to_string(&path).unwrap();
+    assert!(rust.contains("as r#increment;"));
+    let output = fixture.command(&arguments);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("output must not already exist"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), rust);
+}
+
+#[test]
+fn frontend_and_backend_errors_do_not_create_output_or_print_partial_rust() {
+    for source in ["let bad x = x + true", "let id x = x"] {
+        let mut fixture = Fixture::new(source);
+        fixture.extra_files.push(fixture.root.join("generated.rs"));
+        let output = fixture.command(&["--emit-rust", "-o", "generated.rs", "Example.arem"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!fixture.root.join("generated.rs").exists());
+    }
+}
+
+#[test]
+fn emission_cannot_overwrite_its_source() {
+    let source = "let increment x = x + 1";
+    let fixture = Fixture::new(source);
+    let output = fixture.command(&["--emit-rust", "Example.arem", "--output", "Example.arem"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("Example.arem")).unwrap(),
+        source
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn emission_refuses_existing_symlink_outputs() {
+    let source = "let increment x = x + 1";
+    let mut fixture = Fixture::new(source);
+    let path = fixture.root.join("generated.rs");
+    std::os::unix::fs::symlink("Example.arem", &path).unwrap();
+    fixture.extra_files.push(path);
+    let output = fixture.command(&["--emit-rust", "Example.arem", "-o", "generated.rs"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("Example.arem")).unwrap(),
+        source
+    );
+}

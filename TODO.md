@@ -1,0 +1,112 @@
+# Arem implementation plan
+
+Work in small, tested milestones. Resolve language-design questions with the
+user before treating a proposed syntax or semantic rule as settled.
+
+## 0. Workspace foundation
+
+- [x] Inspect the existing repository and preserve the four binary crates.
+- [x] Correct workspace member paths to use `bin/`.
+- [x] Correct Nix package paths and build from the workspace root.
+- [x] Document development commands and current placeholder status.
+- [x] Verify workspace checks, tests, formatting, and linting.
+- [ ] Verify Nix package builds.
+
+## 1. Language design (requires user input)
+
+- [ ] Agree on the first runnable program and OCaml-inspired syntax.
+- [ ] Define the initial expression, binding, function, and type subset.
+- [x] Choose inferred types by default with optional annotations.
+- [ ] Define evaluation order, recursion, and runtime representation.
+- [x] Choose strict evaluation (exact argument order remains open).
+- [x] Set the entry point to `let main : IO<Unit> = ...`.
+- [x] Adopt snake_case value/function naming and `unsafe_perform_io`.
+- [x] Choose an IO monad, evaluated only through main in safe code.
+- [x] Require IO for Rust calls, with an explicitly unsafe purity escape hatch.
+- [x] Require IOVar and MVar-style mutable facilities inside IO.
+- [ ] Define Rust imports, type mapping, ownership, and the purity boundary.
+- [ ] Define module resolution, visibility, and project layout.
+- [ ] Record approved decisions and executable examples in `docs/language.md`.
+- [x] Record approved requirements and distinguish unresolved details in `docs/language.md`.
+- [x] Record native Rust-style traits as a core language requirement.
+- [ ] Design native trait declarations, implementations, bounds, and Rust interoperability.
+- [x] Add `--` line comments alongside nested OCaml block comments.
+- [x] Record `aremdoc` as a required app and document its initial comment convention.
+
+## 2. Compiler vertical slice (`aremc`)
+
+- [x] Reuse the `aremc` compiler library from the documentation app.
+- [x] Add UTF-8 byte spans and lexical error diagnostics.
+- [x] Implement and test the initial OCaml-style lexical subset.
+- [x] Add and test a syntax tree and initial parser, including `IO<Unit>` annotations.
+- [x] Preserve comment kinds, contents, and spans for documentation and formatting.
+- [ ] Implement lexer and parser for the approved initial subset.
+- [ ] Implement name resolution and type checking/inference.
+- [x] Add lexical name resolution and let-polymorphic inference for the pure single-module subset.
+- [x] Check recursive functions, annotations, constructor arities, and main's IO<Unit> type.
+- [x] Add occurs-check and captured-variable generalization regression tests.
+- [x] Expose `aremc --check` with inferred signatures and source-located diagnostics.
+- [x] Load reachable Arem modules using exact `Module.arem` and `Module/Sub.arem` paths.
+- [x] Add fixed-root imports, a CLI root override, qualified value access, and cross-module polymorphism.
+- [x] Cache dependencies and diagnose missing sources, cycles, and dependency errors.
+- [ ] Finalize visibility/re-export syntax and module-to-Rust name mapping.
+- [ ] Extend resolution and checking to imports, user-defined types, effects, and traits.
+- [ ] Emit Rust for one small end-to-end program.
+- [x] Emit native Rust libraries for monomorphic first-order functions across source modules.
+- [x] Add CLI input/output handling and nonzero failure exit codes for the implemented subset.
+- [x] Test tokens, precedence, types, diagnostics, and generated Rust for the initial subset.
+- [x] Compile and run generated Rust libraries and separate Rust consumers in integration tests.
+- [x] Preserve lexical shadowing and diagnose unsupported lowering before creating output files.
+- [ ] Extend native lowering to polymorphism, higher-order functions, and partial applications.
+- [ ] Implement strict top-level value initialization and the IO executable entry point.
+- [ ] Settle integer semantics, persistent-value sharing, and the public Rust module/ownership mapping.
+
+## 3. Core trait system
+
+- [ ] Agree on trait/implementation syntax and the initial supported subset.
+- [ ] Represent native and imported traits in name resolution and type checking.
+- [ ] Implement bounds, method resolution, and coherence checks.
+- [ ] Lower native trait declarations/implementations to Rust traits.
+- [ ] Test generic trait-constrained functions and Rust trait interoperability.
+
+## 4. Project tooling (`aremgo`)
+
+- [ ] Specify a project manifest and dependency model.
+- [ ] Scaffold projects without overwriting existing files.
+- [ ] Add build, run, and test workflows backed by Cargo.
+- [ ] Test generated layouts, failure cases, and the full build pipeline.
+
+## 5. Formatter (`aremfmt`)
+
+- [ ] Define canonical formatting for the approved syntax.
+- [ ] Implement formatting with shared syntax infrastructure.
+- [ ] Preserve comments and expose a check-only mode.
+- [ ] Test snapshots, idempotence, and parse/format round trips.
+
+## 6. Language server (`aremlsp`)
+
+- [ ] Implement LSP initialization, shutdown, and document synchronization.
+- [ ] Publish compiler diagnostics with correct source ranges.
+- [ ] Add hover, navigation, and completion incrementally.
+- [ ] Test protocol exchanges and document updates.
+
+## 7. Documentation generator (`aremdoc`)
+
+- [x] Add the fifth binary crate to Cargo and Nix package configuration.
+- [x] Generate HTML for top-level bindings and explicit signatures in one module.
+- [x] Extract leading OCaml-style documentation comments using the compiler lexer.
+- [x] Escape HTML and provide binding navigation anchors.
+- [x] Add CLI help, version, input/output handling, and failure exit codes.
+- [x] Test comment attachment, escaping, regeneration, diagnostics, and CLI failures.
+- [ ] Render Markdown and resolve documentation cross-links.
+- [ ] Add project/module discovery and multi-module output.
+- [ ] Include inferred signatures once type inference is available.
+- [ ] Document types, native traits, implementations, and foreign interfaces.
+- [ ] Implement documentation tests and integrate with `aremgo`.
+
+## 8. Expand and harden
+
+- [ ] Add agreed language features incrementally, with regression tests.
+- [ ] Exercise Rust interoperability and effect-safety boundaries.
+- [ ] Add CI for formatting, linting, and workspace tests.
+- [ ] Document examples, limitations, installation, and releases.

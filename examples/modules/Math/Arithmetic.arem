@@ -1,0 +1,5 @@
+(** Adds two numbers. *)
+let add x y = x + y
+
+(** Squares a number. *)
+let square x = x * x

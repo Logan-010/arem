@@ -1,0 +1,4 @@
+open Math.Arithmetic
+
+(** Uses both opened names and a fully qualified module path. *)
+let answer = Math.Arithmetic.square (add 3 4)
