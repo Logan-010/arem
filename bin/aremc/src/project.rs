@@ -175,10 +175,24 @@ impl Loader {
         self.load_parsed(path, source, syntax)
     }
 
-    fn load_parsed(&mut self, path: &Path, source: String, mut syntax: Module) -> Result<(), ProjectError> {
+    fn load_parsed(
+        &mut self,
+        path: &Path,
+        source: String,
+        mut syntax: Module,
+    ) -> Result<(), ProjectError> {
         let bundled = crate::stdlib::by_path(path);
-        if !matches!(syntax.items.first(), Some(Item::UnopenPrelude { .. })) {
-            syntax.items.insert(0, Item::Open { rust: false, path: vec!["Core".into(), "Prelude".into()], span: Span { start: 0, end: 0 } });
+        if !matches!(syntax.items.first(), Some(Item::Unopen { path, selectors: None, .. }) if path == &["Core", "Prelude"])
+        {
+            syntax.items.insert(
+                0,
+                Item::Open {
+                    rust: false,
+                    path: vec!["Core".into(), "Prelude".into()],
+                    selectors: None,
+                    span: Span { start: 0, end: 0 },
+                },
+            );
         }
         let mut module = SourceModule {
             path: path.into(),
@@ -192,6 +206,7 @@ impl Loader {
                 rust: false,
                 path: logical_path,
                 span,
+                ..
             } = item
             else {
                 continue;

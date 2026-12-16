@@ -52,13 +52,19 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
         let mut own = Environment::new();
         for item in &source.syntax.items {
             match item {
-                Item::UnopenPrelude { .. } => {}
+                Item::Unopen { span, .. } => {
+                    for name in &checked.modules[path].import_values[span] {
+                        environment.remove(name);
+                    }
+                }
                 Item::Open {
-                    path, rust: false, ..
+                    path: import_path, rust: false, span, ..
                 } => {
-                    for (name, symbol) in &generator.exports[&source.dependencies[path]] {
-                        environment.insert(name.clone(), symbol.clone());
-                        environment.insert(format!("{}.{name}", path.join(".")), symbol.clone());
+                    for (name, symbol) in &generator.exports[&source.dependencies[import_path]] {
+                        if checked.modules[path].import_values[span].contains(name) {
+                            environment.insert(name.clone(), symbol.clone());
+                        }
+                        environment.insert(format!("{}.{name}", import_path.join(".")), symbol.clone());
                     }
                 }
                 Item::Open { span, .. } => {

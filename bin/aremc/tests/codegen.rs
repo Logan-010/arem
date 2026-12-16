@@ -9,6 +9,25 @@ use aremc::project::{ProjectError, check_file};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn selective_opens_and_unopens_preserve_native_library_resolution() {
+    let mut fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "unopen Core.Prelude (abs)\nopen A (step)\nlet earlier x = step x\nunopen A (step)\nopen B (step)\nunopen A\npub let answer x = earlier x + step x + A.step x + Core.Prelude.abs x\nlet step x = x + 100\nunopen B (step)\npub let local x = step x",
+        ),
+        (
+            "A.arem",
+            "pub let step x = x + 1\npub let unused x = x + 1000",
+        ),
+        ("B.arem", "pub let step x = x + 10"),
+    ]);
+    succeeds(fixture.run(
+        "assert_eq!(generated::answer(2), 20); assert_eq!(generated::local(2), 102);",
+        true,
+    ));
+}
+
 struct Fixture {
     root: PathBuf,
     files: BTreeSet<PathBuf>,

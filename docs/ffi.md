@@ -58,7 +58,7 @@ pub trait Monad {
 A library implements the trait directly for its action type:
 
 ```ocaml
-impl Monad for IO {
+impl<'a> Monad for IO<'a> {
   type Action<'a> = IO<'a>;
   let pure value = pure value;
   let bind action continuation = bind action continuation

@@ -40,7 +40,7 @@ pub let catch action handler =
         (fun _ -> unsafe_perform_io action)
         (fun error -> unsafe_perform_io (handler error))))
 
-impl Monad for IO {
+impl<'a> Monad for IO<'a> {
   type Action<'a> = IO<'a>;
   let pure value = pure value;
   let bind action continuation = bind action continuation

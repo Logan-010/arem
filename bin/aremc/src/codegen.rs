@@ -63,15 +63,21 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
         let collected = (|| -> Result<(), Diagnostic> {
             for (binding_id, item) in source.syntax.items.iter().enumerate() {
                 match item {
-                    Item::UnopenPrelude { .. } => {}
+                    Item::Unopen { span, .. } => {
+                        for name in &checked.modules[path].import_values[span] {
+                            environment.remove(name);
+                        }
+                    }
                     Item::Open {
-                        path, rust: false, ..
+                        path: import_path, rust: false, span, ..
                     } => {
-                        let dependency = &source.dependencies[path];
+                        let dependency = &source.dependencies[import_path];
                         for (name, function) in &exports_by_file[dependency] {
-                            environment.insert(name.clone(), Symbol::Function(*function));
+                            if checked.modules[path].import_values[span].contains(name) {
+                                environment.insert(name.clone(), Symbol::Function(*function));
+                            }
                             environment.insert(
-                                format!("{}.{name}", path.join(".")),
+                                format!("{}.{name}", import_path.join(".")),
                                 Symbol::Function(*function),
                             );
                         }

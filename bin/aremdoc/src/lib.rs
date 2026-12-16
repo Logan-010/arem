@@ -46,7 +46,7 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
     let mut previous_end = 0;
     for (index, item) in module.items.iter().enumerate() {
         match item {
-            Item::Open { span, .. } | Item::UnopenPrelude { span } => previous_end = span.end,
+            Item::Open { span, .. } | Item::Unopen { span, .. } => previous_end = span.end,
             Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_) => {
                 previous_end = item.span().end
             }
@@ -175,10 +175,19 @@ mod tests {
 
     #[test]
     fn renders_public_signatures_and_does_not_attach_docs_across_unopen() {
-        let html = render_module("Example", "(** Unattached. *)\nunopen Core.Prelude\n(** Public API. *)\npub let rec identity value = value").unwrap();
-        assert!(html.contains("pub let rec identity value"));
-        assert!(html.contains("Public API."));
-        assert!(!html.contains("Unattached."));
+        for directive in [
+            "unopen Core.Prelude",
+            "unopen Core.Prelude (abs)",
+            "open Library (Box, Box (Box))",
+        ] {
+            let source = format!(
+                "(** Unattached. *)\n{directive}\n(** Public API. *)\npub let rec identity value = value"
+            );
+            let html = render_module("Example", &source).unwrap();
+            assert!(html.contains("pub let rec identity value"));
+            assert!(html.contains("Public API."));
+            assert!(!html.contains("Unattached."));
+        }
     }
 
     #[test]

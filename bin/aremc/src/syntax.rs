@@ -12,9 +12,14 @@ pub enum Item {
     Open {
         rust: bool,
         path: Vec<String>,
+        selectors: Option<Vec<ImportSelector>>,
         span: Span,
     },
-    UnopenPrelude { span: Span },
+    Unopen {
+        path: Vec<String>,
+        selectors: Option<Vec<ImportSelector>>,
+        span: Span,
+    },
     Let(Binding),
     Type(TypeDeclaration),
     Foreign(ForeignDeclaration),
@@ -25,7 +30,7 @@ pub enum Item {
 impl Item {
     pub fn span(&self) -> Span {
         match self {
-            Self::Open { span, .. } | Self::UnopenPrelude { span } => *span,
+            Self::Open { span, .. } | Self::Unopen { span, .. } => *span,
             Self::Let(value) => value.span,
             Self::Type(value) => value.span,
             Self::Foreign(value) => value.span,
@@ -33,6 +38,13 @@ impl Item {
             Self::Impl(value) => value.span,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSelector {
+    pub name: String,
+    /// None selects the name itself; Some selects only these constructors.
+    pub constructors: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,8 +80,9 @@ pub struct TraitDeclaration {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Implementation {
+    pub parameters: Vec<String>,
     pub trait_path: Vec<String>,
-    pub target: Vec<String>,
+    pub target: Type,
     pub associated: String,
     pub parameter: String,
     pub action: Type,

@@ -8,6 +8,51 @@ use aremc::project::check_file;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn selective_imports_and_unopen_compile_with_definition_site_scopes() {
+    let mut fixture = Fixture::new(
+        "open Core.IO (print_line)\nopen Library (Box, Box (Box), render)\nlet first = Box \"selected\"\nlet captured value = render value\nunopen Library (Box, Box (Box), render)\nlet second = Library.Box \"qualified\"\nlet render value = print_line \"local\"\nunopen Library\nlet main = let* _ = captured first in let* _ = Library.render second in render ()",
+    );
+    fixture.write("Library.arem", "open Core.IO (print_line)\npub type Box<'a> = Box of 'a\npub let render action = match action with | Box value -> print_line value");
+    fixture.stdout("selected\nqualified\nlocal\n");
+}
+
+#[test]
+fn implementation_headers_check_arity_declarations_and_specialization() {
+    let body = "{ type Action<'b> = Box<'b>; let pure value = Box value; let bind action next = match action with | Box value -> next value }";
+    for (header, message) in [
+        ("impl<'a> Monad for Box<'a>", None),
+        ("impl Monad for Box", Some("expects 1 type argument")),
+        ("impl Monad for Box<'a>", Some("undeclared type variable")),
+        (
+            "impl<'a> Monad for Box<'b>",
+            Some("undeclared type variable"),
+        ),
+        (
+            "impl Monad for Box<Int>",
+            Some("specialized implementations are not supported"),
+        ),
+        (
+            "impl<'a, 'b> Monad for Box<'a>",
+            Some("forward its declared type parameters"),
+        ),
+    ] {
+        let source = format!(
+            "open Core.IO (pure)\nopen Core.Monad\ntype Box<'a> = Box of 'a\n{header} {body}\nlet main = pure ()"
+        );
+        let fixture = Fixture::new(&source);
+        match message {
+            None => {
+                fixture.emit().unwrap();
+            }
+            Some(message) => {
+                let error = fixture.emit().unwrap_err();
+                assert!(error.contains(message), "{source}\n{error}");
+            }
+        }
+    }
+}
+
 struct Fixture {
     root: PathBuf,
     files: Vec<PathBuf>,
@@ -356,7 +401,7 @@ fn opaque_wrappers_and_source_defined_monad_bind_need_no_core_privileges() {
     let mut fixture = Fixture::new(
         "open Core.IO\nopen Boxed\nlet bind = 99\nlet result = let* text = wrap \"custom monad\" in wrap text\nlet main = print_line (unwrap result)",
     );
-    fixture.write("Boxed.arem", "open Core.Monad\npub opaque type Box<'a> = Box of 'a\npub let wrap value = Box value\npub let unwrap value = match value with | Box payload -> payload\nlet pure value = wrap value\nlet bind action next = next (unwrap action)\nimpl Monad for Box { type Action<'a> = Box<'a>; let pure value = pure value; let bind action next = bind action next }");
+    fixture.write("Boxed.arem", "open Core.Monad\npub opaque type Box<'a> = Box of 'a\npub let wrap value = Box value\npub let unwrap value = match value with | Box payload -> payload\nlet pure value = wrap value\nlet bind action next = next (unwrap action)\nimpl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure value = pure value; let bind action next = bind action next }");
     fixture.stdout("custom monad\n");
 }
 
@@ -457,19 +502,19 @@ fn monad_methods_must_preserve_generic_signatures_and_family_coherence() {
         "open Core.IO\nopen Core.Monad\ntype Box<'a> = Box of 'a\n";
     for (implementation, message) in [
         (
-            "impl Monad for Box { type Action<'a> = Box<'a>; let pure (value : Int) = Box value; let bind action next = match action with | Box value -> next value }",
+            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure (value : Int) = Box value; let bind action next = match action with | Box value -> next value }",
             "type mismatch",
         ),
         (
-            "impl Monad for Box { type Action<'a> = Box<'a>; let pure value = Box value }",
+            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure value = Box value }",
             "missing trait",
         ),
         (
-            "impl Monad for IO { type Action<'a> = IO<'a>; let pure value = pure value; let bind action next = bind action next }",
+            "impl<'a> Monad for IO<'a> { type Action<'a> = IO<'a>; let pure value = pure value; let bind action next = bind action next }",
             "overlapping",
         ),
         (
-            "impl Monad for Box { type Action<'a> = Box<Int>; let pure value = Box value; let bind action next = match action with | Box value -> next value }",
+            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<Int>; let pure value = Box value; let bind action next = match action with | Box value -> next value }",
             "unchanged",
         ),
     ] {
@@ -482,7 +527,7 @@ fn monad_methods_must_preserve_generic_signatures_and_family_coherence() {
 #[test]
 fn direct_monad_targets_have_no_marker_and_the_default_prelude_runs() {
     let source = aremc::stdlib::find(&["Core".into(), "IO".into()]).unwrap().source;
-    assert!(source.contains("impl Monad for IO {"));
+    assert!(source.contains("impl<'a> Monad for IO<'a> {"));
     assert!(!source.contains("IOMonad"));
     Fixture::new("open Core.IO\nlet main = if min (abs (-42)) 100 = 42 then print_line \"default prelude\" else pure ()")
         .stdout("default prelude\n");

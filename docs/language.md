@@ -118,9 +118,11 @@ open rust Rayon.Prelude
 
 The initial `Core/` sources provide pure `Core.Bool`, `Core.Cmp`, and `Core.Num`
 functions, plus forwarding bindings in `Core.Prelude`. The Prelude is opened
-implicitly at the beginning of every module. A leading `unopen Core.Prelude`
-disables that file-wide import; it must precede other declarations (comments are
-allowed). It does not change dependencies' own defaults. An explicit later
+implicitly at the beginning of every module. A leading whole-module
+`unopen Core.Prelude` disables loading that default import (comments are allowed).
+Selective `unopen Core.Prelude (abs)` instead hides only `abs`; later whole-module
+unopens remove the currently imported names without unloading the module.
+These directives do not change dependencies' own defaults. An explicit later
 `open Core.Prelude` can restore its names. Implicit opens are ordinary imports:
 they are cached, not re-exported, and can be shadowed by later bindings/opens.
 Core's bootstrap sources opt out explicitly to avoid cycles; there is no special
@@ -188,8 +190,9 @@ type/trait documentation, and documentation tests remain planned work.
 - The initial Monad subset supports one unary generic associated action type,
   static method signatures, direct type implementations, and type-directed bind
   sugar; see [the supported source syntax](ffi.md#monad-bind-sugar).
-- Implement Monad directly for its declared action type: `impl Monad for IO`.
-  There is no separate marker type, and no generic implementation-header syntax.
+- Implement Monad directly for its declared action type: `impl<'a> Monad for IO<'a>`.
+  There is no separate marker type. Header parameters must be declared and forwarded
+  unchanged to the target; specialized implementations are not supported yet.
   Generic associated `Action<'a>` and bind signatures remain supported.
 - Trait declaration/implementation syntax, bounds, associated items, coherence,
   method resolution, dispatch, and Rust trait compatibility need a dedicated
@@ -228,6 +231,28 @@ The initial file loader uses the following bootstrap policies:
 - `open Module.Sub` makes that module's exported values available both as
   unqualified names and as `Module.Sub.value`. Names become available at the
   `open` declaration, not before it.
+- Select unqualified imports with a nonempty comma-separated list:
+  `open Core.IO (IO, pure)` imports the `IO` type and `pure` value. A bare type
+  selector imports only the type, never its constructor. For a public wrapper
+  `Box`, `open Library (Box (Box))` imports only its constructor, and
+  `open Library (Box, Box (Box))` imports both. Traits can also be selected by name.
+  Constructor lists are checked against the named type and cannot expose private
+  or opaque constructors. Unknown/private selections are errors.
+- `unopen` accepts the same selectors: `unopen Library (Box)` hides only the
+  imported type, while `unopen Library (Box (Box))` hides only its constructor.
+  Without a list it hides all current imports from that module. Except for the
+  leading Prelude opt-out, the module must already have been opened. Directives
+  affect only subsequent declarations, not earlier definition-site scopes.
+  They preserve local declarations and names most recently imported from a
+  different module, and do not restore previously shadowed imports. Reopening
+  can restore names explicitly.
+- Every open, including a selective one, enables qualified access to all public
+  exports. Unopen affects only unqualified names and retains that qualified access.
+  It neither removes dependencies nor suppresses strict module initialization.
+- The selector grammar also accepts `Result (Ok, Err)`, selecting constructors
+  without the `Result` type; selecting both is `(Result, Result (Ok, Err))`.
+  Multi-constructor ADTs and `Core.Result` remain deferred; currently this behavior
+  is implemented and tested with single-constructor wrappers.
 - Export a module's own public declarations, using the last own definition of
   each value name. A later private definition revokes an earlier public export
   of that name. Merely opening a dependency (including the default Prelude) does

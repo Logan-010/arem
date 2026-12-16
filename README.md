@@ -179,7 +179,12 @@ All module declarations are private by default. Use `pub let`, `pub type`,
 `pub trait`, or `pub foreign` to expose an API. `pub type` exposes its constructor
 unless declared `opaque`; public signatures cannot leak private types. `main`
 does not need `pub`. Monad implementations target their action type directly:
-`impl Monad for IO`, not a separate IOMonad marker.
+`impl<'a> Monad for IO<'a>`, not a separate IOMonad marker.
+
+Imports support selectors: `open Core.IO (IO, print_line)` imports a type and a
+function; `open Library (Box (Box))` imports only the wrapper constructor.
+`unopen` uses the same syntax to hide selected unqualified imports, for example
+`unopen Core.Prelude (abs)`. Qualified access remains available.
 
 ### Rust library emission
 

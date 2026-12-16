@@ -226,8 +226,35 @@ impl Inferencer {
                 "implementation associated type does not match its trait",
             ));
         }
-        let spelling = implementation.target.join(".");
-        let target = self.type_scope.get(&spelling).cloned().ok_or_else(|| self.error(implementation.span, format!("unknown implementation target `{spelling}`")))?;
+        let mut header_variables = AnnotationVariables::new();
+        for name in &implementation.parameters {
+            header_variables.insert(name.clone(), self.fresh());
+        }
+        let target_type = self.annotation(&implementation.target, &mut header_variables)?;
+        if header_variables.len() != implementation.parameters.len() {
+            return Err(self.error(
+                implementation.target.span,
+                "undeclared type variable in implementation target",
+            ));
+        }
+        let Type::Named {
+            name: target,
+            arguments: target_arguments,
+        } = target_type
+        else {
+            return Err(self.error(
+                implementation.target.span,
+                "implementation target must be a named type",
+            ));
+        };
+        let declared_arguments: Vec<_> = implementation
+            .parameters
+            .iter()
+            .map(|name| header_variables[name].clone())
+            .collect();
+        if target_arguments != declared_arguments {
+            return Err(self.error(implementation.target.span, "implementation target must forward its declared type parameters unchanged; specialized implementations are not supported"));
+        }
         let parameter = self.fresh();
         let mut variables = BTreeMap::from([(implementation.parameter.clone(), parameter.clone())]);
         let action = self.annotation(&implementation.action, &mut variables)?;

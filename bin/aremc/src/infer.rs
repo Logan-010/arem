@@ -14,6 +14,7 @@ use crate::project::{Project, ProjectError};
 use crate::syntax::{self, Binding, Expr, ExprKind, Item, Module, TypeKind};
 
 mod declarations;
+mod imports;
 pub use declarations::{DefinedType, MethodRef, MonadInstance, TraitDefinition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,6 +135,8 @@ pub struct CheckedBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedModule {
+    /// Unqualified value names added/removed by each import directive.
+    pub import_values: BTreeMap<Span, BTreeSet<String>>,
     pub bindings: Vec<CheckedBinding>,
     /// Resolved expression and binding types, keyed by source byte spans.
     pub expression_types: BTreeMap<Span, Type>,
@@ -351,33 +354,84 @@ impl Inferencer {
         let mut type_exports = BTreeMap::new();
         let mut trait_exports = BTreeMap::new();
         let mut bindings = Vec::new();
-        for item in &module.items {
+        let mut import_values = BTreeMap::new();
+        let mut owners = BTreeMap::new();
+        let mut opened = BTreeSet::new();
+        for (index, item) in module.items.iter().enumerate() {
             match item {
-                Item::UnopenPrelude { .. } => {}
-                Item::Open { rust, path, span } => {
-                    if *rust {
+                Item::Open { .. } | Item::Unopen { .. } => {
+                    let (path, selectors, span, hide) = match item {
+                        Item::Open { rust: true, span, .. } => {
+                            return Err(self.error(
+                                *span,
+                                "Rust imports and foreign-call checking are not implemented yet",
+                            ));
+                        }
+                        Item::Open { path, selectors, span, .. } => {
+                            (path, selectors, span, false)
+                        }
+                        Item::Unopen { path, selectors, span } => (path, selectors, span, true),
+                        _ => unreachable!(),
+                    };
+                    if hide && index == 0 && path == &["Core", "Prelude"] && selectors.is_none() {
+                        import_values.insert(*span, BTreeSet::new());
+                        continue;
+                    }
+                    if hide && !opened.contains(path) {
                         return Err(self.error(
                             *span,
-                            "Rust imports and foreign-call checking are not implemented yet",
+                            format!("module `{}` has not been opened", path.join(".")),
                         ));
                     }
-                    let imported = imports.get(path).ok_or_else(|| self.error(*span,
-                        "module loading requires the file-based checker (project::check_file or aremc --check)"))?;
+                    if !hide {
+                        opened.insert(path.clone());
+                    }
+                    let imported = imports.get(path).ok_or_else(|| {
+                        self.error(*span, format!("module `{}` has not been opened", path.join(".")))
+                    })?;
+                    let selected = self.select_imports(
+                        path,
+                        selectors.as_deref(),
+                        imported,
+                        &type_imports[path],
+                        &trait_imports[path],
+                        *span,
+                    )?;
                     let prefix = path.join(".");
                     for (name, target) in &type_imports[path] {
-                        self.type_scope.insert(name.clone(), target.clone());
-                        self.type_scope
-                            .insert(format!("{prefix}.{name}"), target.clone());
+                        if !hide {
+                            self.type_scope.insert(format!("{prefix}.{name}"), target.clone());
+                        }
+                        if selected.types.contains(name) {
+                            imports::update_scope(
+                                &mut self.type_scope, &mut owners, 1, path, name, target, hide,
+                            );
+                        }
                     }
                     for (name, target) in &trait_imports[path] {
-                        self.trait_scope.insert(name.clone(), target.clone());
-                        self.trait_scope
-                            .insert(format!("{prefix}.{name}"), target.clone());
+                        if !hide {
+                            self.trait_scope.insert(format!("{prefix}.{name}"), target.clone());
+                        }
+                        if selected.traits.contains(name) {
+                            imports::update_scope(
+                                &mut self.trait_scope, &mut owners, 2, path, name, target, hide,
+                            );
+                        }
                     }
+                    let mut changed = BTreeSet::new();
                     for (name, scheme) in imported {
-                        environment.insert(name.clone(), scheme.clone());
-                        environment.insert(format!("{prefix}.{name}"), scheme.clone());
+                        if !hide {
+                            environment.insert(format!("{prefix}.{name}"), scheme.clone());
+                        }
+                        if selected.values.contains(name)
+                            && imports::update_scope(
+                                &mut environment, &mut owners, 0, path, name, scheme, hide,
+                            )
+                        {
+                            changed.insert(name.clone());
+                        }
                     }
+                    import_values.insert(*span, changed);
                 }
                 Item::Let(binding) => {
                     let ty = self.binding(&environment, binding)?;
@@ -407,13 +461,20 @@ impl Inferencer {
                     if binding.public { exports.insert(binding.name.clone(), scheme.clone()); }
                     else { exports.remove(&binding.name); }
                     environment.insert(binding.name.clone(), scheme);
+                    owners.remove(&(0, binding.name.clone()));
                 }
-                Item::Type(declaration) => self.declare_type(
-                    declaration,
-                    &mut environment,
-                    &mut exports,
-                    &mut type_exports,
-                )?,
+                Item::Type(declaration) => {
+                    self.declare_type(
+                        declaration,
+                        &mut environment,
+                        &mut exports,
+                        &mut type_exports,
+                    )?;
+                    owners.remove(&(1, declaration.name.clone()));
+                    if let Some(name) = &declaration.constructor {
+                        owners.remove(&(0, name.clone()));
+                    }
+                }
                 Item::Foreign(declaration) => {
                     let ty = self.declare_foreign(declaration)?;
                     self.binding_types.insert(declaration.span, ty.clone());
@@ -425,11 +486,13 @@ impl Inferencer {
                         span: declaration.span,
                     });
                     environment.insert(declaration.name.clone(), scheme.clone());
+                    owners.remove(&(0, declaration.name.clone()));
                     if declaration.public { exports.insert(declaration.name.clone(), scheme); }
                     else { exports.remove(&declaration.name); }
                 }
                 Item::Trait(declaration) => {
                     let name = self.declare_trait(declaration)?;
+                    owners.remove(&(2, declaration.name.clone()));
                     if declaration.public { trait_exports.insert(declaration.name.clone(), name); }
                 }
                 Item::Impl(implementation) => {
@@ -466,6 +529,7 @@ impl Inferencer {
             .collect();
         Ok((
             CheckedModule {
+                import_values,
                 bindings,
                 expression_types,
                 binding_types,

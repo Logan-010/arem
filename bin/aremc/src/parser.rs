@@ -4,8 +4,8 @@ use std::fmt;
 
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
-    Binding, Expr, ExprKind, ForeignDeclaration, Implementation, Item, Module, Parameter,
-    TraitDeclaration, Type, TypeDeclaration, TypeKind,
+    Binding, Expr, ExprKind, ForeignDeclaration, Implementation, ImportSelector, Item, Module,
+    Parameter, TraitDeclaration, Type, TypeDeclaration, TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,10 +206,11 @@ impl Parser {
                 }));
             } else if self.peek() == Some(&TokenKind::Impl) {
                 let start = self.bump()?.span.start;
+                let impl_parameters = self.type_parameters()?;
                 let trait_path = self.path()?;
                 self.expect(&TokenKind::For, "for")?;
-                let target = self.path()?;
-                self.expect(&TokenKind::LeftBrace, "{ after implementation target (generic impl parameters are not supported)")?;
+                let target = self.type_expression()?;
+                self.expect(&TokenKind::LeftBrace, "{ after implementation target")?;
                 self.expect(&TokenKind::Type, "associated type")?;
                 let associated = self.identifier()?;
                 let parameters = self.type_parameters()?;
@@ -227,6 +228,7 @@ impl Parser {
                     self.eat(&TokenKind::Semicolon);
                 }
                 items.push(Item::Impl(Implementation {
+                    parameters: impl_parameters,
                     trait_path,
                     target,
                     associated,
@@ -239,17 +241,18 @@ impl Parser {
                     },
                 }));
             } else if self.eat(&TokenKind::Unopen) {
-                if !items.is_empty() { return Err(self.error("unopen Core.Prelude must precede all other declarations")); }
                 let path = self.path()?;
-                if path != ["Core", "Prelude"] { return Err(self.error("only unopen Core.Prelude is supported")); }
-                items.push(Item::UnopenPrelude { span: Span { start: item_start, end: self.previous_end() } });
+                let selectors = self.import_selectors()?;
+                items.push(Item::Unopen { path, selectors, span: Span { start: item_start, end: self.previous_end() } });
             } else if self.peek() == Some(&TokenKind::Open) {
                 let start = self.bump()?.span.start;
                 let rust = self.eat(&TokenKind::Rust);
                 let path = self.path()?;
+                let selectors = self.import_selectors()?;
                 items.push(Item::Open {
                     rust,
                     path,
+                    selectors,
                     span: Span {
                         start,
                         end: self.previous_end(),
@@ -260,6 +263,32 @@ impl Parser {
             }
         }
         Ok(Module { items })
+    }
+
+    fn import_selectors(&mut self) -> Result<Option<Vec<ImportSelector>>, ParseError> {
+        if !self.eat(&TokenKind::LeftParen) {
+            return Ok(None);
+        }
+        let mut selectors = Vec::new();
+        loop {
+            let name = self.identifier()?;
+            let constructors = if self.eat(&TokenKind::LeftParen) {
+                let mut names = vec![self.identifier()?];
+                while self.eat(&TokenKind::Comma) {
+                    names.push(self.identifier()?);
+                }
+                self.expect(&TokenKind::RightParen, ") after constructors")?;
+                Some(names)
+            } else {
+                None
+            };
+            selectors.push(ImportSelector { name, constructors });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightParen, ") after import selectors")?;
+        Ok(Some(selectors))
     }
 
     fn string_literal(&mut self) -> Result<String, ParseError> {
@@ -790,18 +819,71 @@ mod tests {
     }
 
     #[test]
-    fn prelude_opt_out_must_be_a_leading_file_directive() {
-        assert!(matches!(parse("-- comment\nunopen Core.Prelude\nlet x = 1").unwrap().items[0], Item::UnopenPrelude { .. }));
-        for source in ["let x = 1\nunopen Core.Prelude", "open Core.Num\nunopen Core.Prelude", "unopen Core.Prelude\nunopen Core.Prelude", "unopen Other"] {
-            assert!(parse(source).is_err(), "{source}");
+    fn unopen_supports_source_ordered_selectors() {
+        assert!(matches!(
+            parse("-- comment\nunopen Core.Prelude\nlet x = 1")
+                .unwrap()
+                .items[0],
+            Item::Unopen {
+                selectors: None,
+                ..
+            }
+        ));
+        for source in [
+            "let x = 1\nunopen Core.Prelude (abs)",
+            "open Core.Num\nunopen Core.Num",
+            "unopen Other (Thing, Thing (Make))",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
         }
     }
 
     #[test]
-    fn implementations_target_type_declarations_without_generic_headers() {
-        let module = parse("impl Monad for IO { type Action<'a> = IO<'a>; let pure value = pure value; let bind action next = bind action next }").unwrap();
-        assert!(matches!(&module.items[0], Item::Impl(value) if value.target == ["IO"]));
-        for source in ["impl<'a> Monad for IO<'a> {}", "impl Monad for IO<Int> {}"] {
+    fn import_selectors_keep_types_and_constructors_separate() {
+        for directive in ["open", "unopen"] {
+            let module = parse(&format!(
+                "{directive} Core.Result (Result, Result (Ok, Err), map)"
+            ))
+            .unwrap();
+            let selectors = match &module.items[0] {
+                Item::Open {
+                    selectors: Some(selectors),
+                    ..
+                }
+                | Item::Unopen {
+                    selectors: Some(selectors),
+                    ..
+                } => selectors,
+                _ => panic!("missing selectors"),
+            };
+            assert_eq!(selectors.len(), 3);
+            assert_eq!(selectors[0].constructors, None);
+            assert_eq!(
+                selectors[1].constructors,
+                Some(vec!["Ok".into(), "Err".into()])
+            );
+            for list in [
+                "()",
+                "(Result ())",
+                "(Result (Ok,))",
+                "(Result,)",
+                "(Result (Ok)",
+            ] {
+                assert!(
+                    parse(&format!("{directive} Core.Result {list}")).is_err(),
+                    "{list}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn implementations_use_rust_style_generic_headers() {
+        let module = parse("impl<'a> Monad for IO<'a> { type Action<'b> = IO<'b>; let pure value = pure value; let bind action next = bind action next }").unwrap();
+        assert!(
+            matches!(&module.items[0], Item::Impl(value) if value.parameters == ["a"] && matches!(&value.target.kind, TypeKind::Named { path, arguments } if path == &["IO"] && arguments.len() == 1))
+        );
+        for source in ["impl<'a, 'a> Monad for IO<'a> {}", "impl<> Monad for IO {}"] {
             assert!(parse(source).is_err(), "{source}");
         }
     }

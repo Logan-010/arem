@@ -120,6 +120,16 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 3. Standard library (`Core`)
 
+### Selective imports and Rust-style implementation headers
+
+- [x] Define selective open/unopen scope rules and confirm the ADT scope (wrappers now; ADTs deferred).
+- [x] Parse named/constructor selectors and Rust-style impl generic targets.
+- [x] Resolve selective imports/removals without conflating types and constructors.
+- [x] Update lowering, Core sources, examples, and language documentation.
+- [x] Add parser, visibility, implementation, and compiled-output regression tests.
+- [x] Run workspace tests, formatting checks, and linting (210 tests and Clippy pass;
+  workspace rustfmt reports pre-existing formatting differences).
+
 - [x] Bundle registered Arem sources under the reserved `Core` import namespace.
 - [x] Use PascalCase source paths and child modules: Core.Bool, Core.Cmp, Core.Num, Core.Prelude.
 - [x] Add pure boolean, integer comparison, and numeric helper modules.

@@ -45,7 +45,7 @@ no private injected primitives or exclusive privileges: IO, pure, bind, and the
 unsafe runner are ordinary Arem definitions using general opaque types and
 matching. Its Rust support is declared using the same foreign mechanism available
 to every project library. IO requires `--emit-rust-bin` for execution.
-Its implementation is `impl Monad for IO`, with no separate marker type.
+Its implementation is `impl<'a> Monad for IO<'a>`, with no separate marker type.
 
 Module declarations are private unless marked `pub`. A public nonopaque type
 exports its constructor; a public opaque type does not. This policy applies to
