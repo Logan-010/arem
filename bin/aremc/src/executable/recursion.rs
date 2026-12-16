@@ -41,7 +41,7 @@ impl Generator<'_> {
         let span = definition.binding.span;
         let native = self.native(module, span, ty)?;
         let mut captures = BTreeMap::new();
-        collect_captures(&definition.environment, &mut captures, &mut BTreeSet::new());
+        collect_captures(self, &definition.environment, &mut captures, &mut BTreeSet::new());
         let key = SpecializationKey {
             module: module.clone(),
             span,

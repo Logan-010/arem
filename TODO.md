@@ -170,6 +170,18 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 #### Trait pipeline
 
+### Executable traits, pure Rust bridges, and native ownership revision
+
+- [ ] Specialize generic trait calls and associated projections using checked implementation identities.
+- [ ] Preserve definition-site captures, higher-order uses, and recursive specialization.
+- [ ] Add explicit trait parameters to declarations, bounds, implementations, and projections.
+- [ ] Add `pure foreign trait`, explicit `foreign impl`, and optional Rust method renames.
+- [ ] Support std/core paths, shared reference inputs, and owned results; omit external dependencies.
+- [ ] Replace automatic owned-value sharing with native Rust moves/references; delegate borrowing to rustc.
+- [ ] Add `FnOnce<'a, 'b>` and `fun once`; keep ordinary arrows/Fn reusable.
+- [ ] Migrate IO to consuming actions/thunks/continuations and revise sharing tests.
+- [ ] Add bridge/ownership/generic-dispatch integration tests and document limitations.
+
 - [x] Infer ordinary trait predicates through let generalization and source imports.
 - [x] Check complete explicit bounds universally, without adding hidden bounds.
 - [x] Support qualified associated projections such as Combine.Output<'a>.

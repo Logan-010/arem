@@ -19,8 +19,9 @@
 ## AI Disclosure
 
 Arem utilized **heavy use** of AI in the development process. Specifically,
-`GPT 6.1 Sol`. **I** did not *write* most of the code in Arem. Hence, this
-project is not on [my portfolio](https://Logan-010.github.io/portfolio).
+`GPT 6.1 Sol`, or `Qwen3.8:27b` when usage limits ran out. **I** did not *write*
+most of the code in Arem. Hence, this project is not on
+[my portfolio](https://Logan-010.github.io/portfolio).
 
 Most if not all of my projects are written in part or in whole by myself (which
 is, hopefully human). I added this disclosure to responsibly admit that this was

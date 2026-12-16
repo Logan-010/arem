@@ -117,6 +117,9 @@ pub struct ForeignDeclaration {
 pub struct TraitDeclaration {
     pub public: bool,
     pub name: String,
+    pub parameters: Vec<String>,
+    pub rust: Option<String>,
+    pub method_rust: Vec<(String, String)>,
     pub associated: Vec<AssociatedTypeDeclaration>,
     pub methods: Vec<(String, Type)>,
     pub span: Span,
@@ -139,8 +142,10 @@ pub struct AssociatedTypeBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Implementation {
+    pub foreign: bool,
     pub parameters: Vec<String>,
     pub trait_path: Vec<String>,
+    pub trait_arguments: Vec<Type>,
     pub target: Type,
     pub associated: Vec<AssociatedTypeBinding>,
     pub methods: Vec<Binding>,
@@ -150,6 +155,7 @@ pub struct Implementation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraitBound {
     pub path: Vec<String>,
+    pub arguments: Vec<Type>,
     pub span: Span,
 }
 
@@ -189,6 +195,7 @@ pub struct Type {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeKind {
+    Borrowed(Box<Type>),
     Named {
         path: Vec<String>,
         arguments: Vec<Type>,
@@ -219,6 +226,7 @@ pub enum ExprKind {
         argument: Box<Expr>,
     },
     Function {
+        once: bool,
         parameters: Vec<Parameter>,
         body: Box<Expr>,
     },

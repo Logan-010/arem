@@ -18,8 +18,18 @@ pub struct DefinedConstructor {
 pub struct TraitDefinition {
     pub public: bool,
     pub self_name: String,
+    pub parameters: Vec<u32>,
+    pub rust: Option<String>,
+    pub rust_methods: BTreeMap<String, RustMethod>,
     pub associated: BTreeMap<String, String>,
     pub methods: BTreeMap<String, Type>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustMethod {
+    pub name: String,
+    pub borrowed: Vec<bool>,
+    pub nullary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -235,7 +245,7 @@ impl Inferencer {
                 "implementation target must be a named type",
             ));
         };
-        let implementation_key = (trait_name.clone(), target.clone());
+        let implementation_key = (trait_name.clone(), target.clone(), Vec::new());
         if self.implemented_traits.contains(&implementation_key) {
             return Err(self.error(
                 implementation.span,
@@ -486,7 +496,7 @@ fn replace_family(ty: &Type, associated: &str, constructor: &str) -> Type {
     }
 }
 
-fn validate_rust_path(path: &str) -> Result<(), &'static str> {
+pub(super) fn validate_rust_path(path: &str) -> Result<(), &'static str> {
     if path.is_empty()
         || path.split("::").any(|part| {
             part.is_empty()

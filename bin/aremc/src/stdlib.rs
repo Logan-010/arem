@@ -16,6 +16,11 @@ pub struct BuiltinType {
 
 pub static BUILTIN_TYPES: &[BuiltinType] = &[
     BuiltinType {
+        name: "FnOnce",
+        arity: 2,
+        native_rust: None,
+    },
+    BuiltinType {
         name: "I64",
         arity: 0,
         native_rust: Some("i64"),
@@ -112,47 +117,47 @@ pub static CORE_MODULES: &[CoreModule] = &[
     CoreModule {
         name: &["Core", "Option"],
         path: "Core/Option.arem",
-        source: include_str!("../../../Core/Option.arem"),
+        source: include_str!("../../../Arem/Core/Option.arem"),
     },
     CoreModule {
         name: &["Core", "Result"],
         path: "Core/Result.arem",
-        source: include_str!("../../../Core/Result.arem"),
+        source: include_str!("../../../Arem/Core/Result.arem"),
     },
     CoreModule {
         name: &["Core", "Monad"],
         path: "Core/Monad.arem",
-        source: include_str!("../../../Core/Monad.arem"),
+        source: include_str!("../../../Arem/Core/Monad.arem"),
     },
     CoreModule {
         name: &["Core", "IO"],
         path: "Core/IO.arem",
-        source: include_str!("../../../Core/IO.arem"),
+        source: include_str!("../../../Arem/Core/IO.arem"),
     },
     CoreModule {
         name: &["Core"],
         path: "Core/Core.arem",
-        source: include_str!("../../../Core/Core.arem"),
+        source: include_str!("../../../Arem/Core/Core.arem"),
     },
     CoreModule {
         name: &["Core", "Bool"],
         path: "Core/Bool.arem",
-        source: include_str!("../../../Core/Bool.arem"),
+        source: include_str!("../../../Arem/Core/Bool.arem"),
     },
     CoreModule {
         name: &["Core", "Cmp"],
         path: "Core/Cmp.arem",
-        source: include_str!("../../../Core/Cmp.arem"),
+        source: include_str!("../../../Arem/Core/Cmp.arem"),
     },
     CoreModule {
         name: &["Core", "Num"],
         path: "Core/Num.arem",
-        source: include_str!("../../../Core/Num.arem"),
+        source: include_str!("../../../Arem/Core/Num.arem"),
     },
     CoreModule {
         name: &["Core", "Prelude"],
         path: "Core/Prelude.arem",
-        source: include_str!("../../../Core/Prelude.arem"),
+        source: include_str!("../../../Arem/Core/Prelude.arem"),
     },
 ];
 

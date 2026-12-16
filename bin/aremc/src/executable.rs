@@ -25,6 +25,7 @@ enum Symbol {
     Recursive(Rc<RecursiveFunction>),
     Constructor(String, usize),
     Foreign(Rc<ForeignDefinition>),
+    TraitCaptures(String),
 }
 
 type Environment = BTreeMap<String, Symbol>;
@@ -378,13 +379,18 @@ impl Generator<'_> {
     }
 
     fn ty(&self, module: &PathBuf, span: Span, substitutions: &Substitutions) -> Type {
-        substitute(
+        let ty = substitute(
             &self.checked.modules[module].expression_types[&span],
             substitutions,
-        )
+        );
+        crate::infer::normalize_type(&ty, &self.checked.entry().traits, &self.checked.entry().trait_instances)
+            .expect("checked executable projection normalization")
     }
 
     fn native(&self, module: &PathBuf, span: Span, ty: &Type) -> Result<String, ProjectError> {
+        let normalized = crate::infer::normalize_type(ty, &self.checked.entry().traits, &self.checked.entry().trait_instances)
+            .map_err(|message| self.error(module, span, message))?;
+        let ty = &normalized;
         match ty {
             Type::Function(a, b) => Ok(format!("__arem::Function<{}, {}>", self.native(module, span, a)?, self.native(module, span, b)?)),
             Type::Named { name, .. } if name.starts_with("@native:") => Ok(name[8..].into()),
@@ -414,6 +420,11 @@ impl Generator<'_> {
         // imported functions. Retain their immutable captures even when the
         // caller cannot name a method's private source bindings.
         let mut captured = environment.clone();
+        for (span, method) in &self.checked.modules[module].generic_trait_methods {
+            if binding.span.start <= span.start && span.end <= binding.span.end {
+                captured.insert(format!("@trait_capture:{}", span.start), Symbol::TraitCaptures(method.trait_name.clone()));
+            }
+        }
         for (span, method) in &self.checked.modules[module].trait_methods {
             if binding.span.start <= span.start && span.end <= binding.span.end {
                 captured.insert(
@@ -452,6 +463,7 @@ impl Generator<'_> {
         ty: &Type,
     ) -> Result<String, ProjectError> {
         match symbol {
+            Symbol::TraitCaptures(_) => Err(self.error(module, span, "internal trait capture cannot be used as a value")),
             Symbol::Value { name, .. } => Ok(format!("{name}.as_ref().clone()")),
             Symbol::Recursive(function) => {
                 if &function.ty != ty {
@@ -492,7 +504,13 @@ impl Generator<'_> {
                     &definition.substitutions,
                 );
                 let mut substitutions = definition.substitutions.clone();
-                specialize(&template, ty, &mut substitutions);
+                loop {
+                    let before = substitutions.clone();
+                    let normalized = crate::infer::normalize_type(&substitute(&template, &substitutions), &self.checked.entry().traits, &self.checked.entry().trait_instances)
+                        .map_err(|message| self.error(module, span, message))?;
+                    specialize(&normalized, ty, &mut substitutions);
+                    if before == substitutions { break; }
+                }
                 self.depth += 1;
                 let result = if definition.binding.recursive {
                     self.recursive_function(definition, &substitutions, ty)
@@ -556,7 +574,7 @@ impl Generator<'_> {
         // Clone only concrete runtime bindings; templates remain compile-time
         // definitions. Names are hygienic, so aliases must be deduplicated.
         let mut captured_values = BTreeMap::new();
-        collect_captures(environment, &mut captured_values, &mut BTreeSet::new());
+        collect_captures(self, environment, &mut captured_values, &mut BTreeSet::new());
         let captures = captured_values
             .into_keys()
             .map(|name| format!("let {name} = {name}.clone();"))
@@ -590,18 +608,22 @@ impl Generator<'_> {
             ExprKind::Boolean(value) => Ok(value.to_string()),
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => {
-                if self.checked.modules[module]
-                    .generic_trait_methods
-                    .contains_key(&span)
-                {
-                    return Err(self.error(
-                        module,
-                        span,
-                        "generic trait-method executable specialization is not implemented yet",
-                    ));
-                }
                 let ty = self.ty(module, span, substitutions);
-                if let Some(method) = self.checked.modules[module].trait_methods.get(&span) {
+                if let Some(method) = self.checked.modules[module].generic_trait_methods.get(&span) {
+                    let self_type = crate::infer::normalize_type(&substitute(&method.self_type, substitutions), &self.checked.entry().traits, &self.checked.entry().trait_instances)
+                        .map_err(|message| self.error(module, span, message))?;
+                    let Type::Named { name: target, arguments } = &self_type else {
+                        return Err(self.error(module, span, format!("trait specialization needs concrete Self, found {self_type}")));
+                    };
+                    let trait_arguments = method.arguments.iter().map(|ty| crate::infer::normalize_type(&substitute(ty, substitutions), &self.checked.entry().traits, &self.checked.entry().trait_instances)).collect::<Result<Vec<_>,_>>().map_err(|message| self.error(module, span, message))?;
+                    let instance = self.checked.entry().trait_instances.get(&(method.trait_name.clone(), target.clone(), trait_arguments))
+                        .filter(|_| arguments.is_empty())
+                        .ok_or_else(|| self.error(module, span, format!("no executable implementation of {} for {self_type}", method.trait_name)))?;
+                    let reference = &instance.methods[&method.method];
+                    let symbol = self.methods.get(reference).cloned()
+                        .ok_or_else(|| self.error(module, span, "trait implementation is not initialized before this use"))?;
+                    self.symbol(module, span, &symbol, &ty)
+                } else if let Some(method) = self.checked.modules[module].trait_methods.get(&span) {
                     let symbol = self.methods[method].clone();
                     self.symbol(module, span, &symbol, &ty)
                 } else {
@@ -616,7 +638,7 @@ impl Generator<'_> {
                     "{{ let {temporary} = {function}; {temporary}({argument})? }}"
                 ))
             }
-            ExprKind::Function { parameters, body } => {
+            ExprKind::Function { parameters, body, .. } => {
                 let ty = self.ty(module, span, substitutions);
                 self.closure(module, parameters, body, environment, substitutions, &ty)
             }
@@ -726,6 +748,7 @@ fn function_expression(expression: &Expr) -> bool {
 }
 
 fn collect_captures(
+    generator: &Generator<'_>,
     environment: &Environment,
     values: &mut BTreeMap<String, Type>,
     visited: &mut BTreeSet<usize>,
@@ -739,7 +762,18 @@ fn collect_captures(
                 values.extend(function.captures.clone());
             }
             Symbol::Template(definition) if visited.insert(Rc::as_ptr(definition) as usize) => {
-                collect_captures(&definition.environment, values, visited);
+                collect_captures(generator, &definition.environment, values, visited);
+            }
+            Symbol::TraitCaptures(trait_name) => {
+                for ((name, _, _), instance) in &generator.checked.entry().trait_instances {
+                    if name == trait_name {
+                        for method in instance.methods.values() {
+                            if let Some(symbol) = generator.methods.get(method) {
+                                collect_captures(generator, &BTreeMap::from([("@method".into(), symbol.clone())]), values, visited);
+                            }
+                        }
+                    }
+                }
             }
             _ => {}
         }

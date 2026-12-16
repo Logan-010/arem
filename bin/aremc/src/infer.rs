@@ -20,8 +20,9 @@ mod imports;
 mod numbers;
 mod patterns;
 mod traits;
-pub use declarations::{DefinedType, MethodRef, MonadInstance, TraitDefinition};
+pub use declarations::{DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition};
 pub use patterns::CheckedPattern;
+pub use traits::{TraitInstance, TypeAlias, normalize_type};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
@@ -96,6 +97,10 @@ impl Type {
                 }
             }
             Self::Named { name, arguments } => {
+                if name == "@ref" {
+                    write!(f, "&")?;
+                    return arguments[0].format(f, names, true);
+                }
                 if let Some((trait_name, associated)) = traits::projection_parts(name) {
                     write!(f, "{trait_name}.{associated}")?;
                 } else {
@@ -147,12 +152,14 @@ pub struct CheckedBinding {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Predicate {
     pub trait_name: String,
+    pub arguments: Vec<Type>,
     pub self_type: Type,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenericTraitMethod {
     pub trait_name: String,
+    pub arguments: Vec<Type>,
     pub method: String,
     pub self_type: Type,
 }
@@ -166,6 +173,14 @@ impl fmt::Display for CheckedBinding {
             write!(f, "{}", if index == 0 { " where " } else { ", " })?;
             predicate.self_type.format(f, &mut names, false)?;
             write!(f, ": {}", predicate.trait_name)?;
+            if !predicate.arguments.is_empty() {
+                write!(f, "<")?;
+                for (index, argument) in predicate.arguments.iter().enumerate() {
+                    if index > 0 { write!(f, ", ")?; }
+                    argument.format(f, &mut names, false)?;
+                }
+                write!(f, ">")?;
+            }
         }
         Ok(())
     }
@@ -187,6 +202,8 @@ pub struct CheckedModule {
     pub bind_methods: BTreeMap<Span, MethodRef>,
     pub trait_methods: BTreeMap<Span, MethodRef>,
     pub generic_trait_methods: BTreeMap<Span, GenericTraitMethod>,
+    pub traits: BTreeMap<String, TraitDefinition>,
+    pub trait_instances: BTreeMap<(String, String, Vec<Type>), TraitInstance>,
     pub foreign_errors: BTreeMap<Span, Type>,
 }
 
@@ -282,8 +299,8 @@ struct Inferencer {
     bind_methods: BTreeMap<Span, MethodRef>,
     foreign_errors: BTreeMap<Span, Type>,
     type_names: BTreeMap<Span, String>,
-    trait_instances: BTreeMap<(String, String), traits::TraitInstance>,
-    implemented_traits: BTreeSet<(String, String)>,
+    trait_instances: BTreeMap<(String, String, Vec<Type>), traits::TraitInstance>,
+    implemented_traits: BTreeSet<(String, String, Vec<Type>)>,
     associated_aliases: BTreeMap<String, traits::TypeAlias>,
     pending_trait_methods: Vec<traits::PendingMethod>,
     deferred_trait_methods: Vec<traits::PendingMethod>,
@@ -393,6 +410,7 @@ impl Inferencer {
             self.resolve(&scheme.ty).free_variables(&mut free);
             for predicate in &scheme.predicates {
                 self.resolve(&predicate.self_type).free_variables(&mut free);
+                for argument in &predicate.arguments { self.resolve(argument).free_variables(&mut free); }
             }
             for variable in free.difference(&scheme.variables) {
                 variables.remove(variable);
@@ -430,6 +448,7 @@ impl Inferencer {
             self.obligations.push(traits::Obligation {
                 predicate: Predicate {
                     trait_name: predicate.trait_name.clone(),
+                    arguments: predicate.arguments.iter().map(|ty| self.resolve(ty).replace(&replacements)).collect(),
                     self_type: self.resolve(&predicate.self_type).replace(&replacements),
                 },
                 span: Span { start: 0, end: 0 },
@@ -715,6 +734,8 @@ impl Inferencer {
                 bind_methods: std::mem::take(&mut self.bind_methods),
                 trait_methods: std::mem::take(&mut self.trait_methods),
                 generic_trait_methods: std::mem::take(&mut self.generic_trait_methods),
+                traits: self.traits.clone(),
+                trait_instances: self.trait_instances.clone(),
                 foreign_errors: std::mem::take(&mut self.foreign_errors),
             },
             exports,
@@ -809,6 +830,7 @@ impl Inferencer {
         variables: &mut AnnotationVariables,
     ) -> Result<Type, Diagnostic> {
         match &annotation.kind {
+            TypeKind::Borrowed(inner) => Ok(Type::Named { name: "@ref".into(), arguments: vec![self.annotation(inner, variables)?] }),
             TypeKind::Variable(name) => {
                 if let Some(ty) = variables.get(name) {
                     return Ok(ty.clone());
@@ -894,19 +916,16 @@ impl Inferencer {
                 let function_type = self.expression(environment, function, annotations)?;
                 let argument_type = self.expression(environment, argument, annotations)?;
                 let result = self.fresh();
-                self.unify(
-                    &function_type,
-                    &Type::function(argument_type, result.clone()),
-                    span,
-                )?;
+                let expected = if matches!(self.resolve(&function_type), Type::Named { name, .. } if name == "FnOnce") { Type::Named { name: "FnOnce".into(), arguments: vec![argument_type, result.clone()] } } else { Type::function(argument_type, result.clone()) };
+                self.unify(&function_type, &expected, span)?;
                 Ok(self.resolve(&result))
             }
-            ExprKind::Function { parameters, body } => {
+            ExprKind::Function { parameters, body, once } => {
                 let mut local = environment.clone();
                 let parameters = self.parameters(&mut local, parameters, annotations)?;
                 let mut ty = self.expression(&local, body, annotations)?;
                 for parameter in parameters.into_iter().rev() {
-                    ty = Type::function(parameter, ty);
+                    ty = if *once { Type::Named { name: "FnOnce".into(), arguments: vec![parameter, ty] } } else { Type::function(parameter, ty) };
                 }
                 Ok(ty)
             }
@@ -971,6 +990,18 @@ impl Inferencer {
                 Ok(self.resolve(&then_type))
             }
             ExprKind::Unary { operator, operand } => {
+                if operator == "&" {
+                    let inner = self.expression(environment, operand, annotations)?;
+                    return Ok({ let ty = Type::Named { name: "@ref".into(), arguments: vec![inner] }; self.expression_types.insert(span, ty.clone()); ty });
+                }
+                if operator == "*" {
+                    let operand_type = self.expression(environment, operand, annotations)?;
+                    let inner = self.fresh();
+                    self.unify(&operand_type, &Type::Named { name: "@ref".into(), arguments: vec![inner.clone()] }, span)?;
+                    let ty = self.resolve(&inner);
+                    self.expression_types.insert(span, ty.clone());
+                    return Ok(ty);
+                }
                 if operator != "+" && operator != "-" {
                     return Err(
                         self.error(span, format!("unsupported unary operator `{operator}`"))
