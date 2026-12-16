@@ -156,6 +156,24 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 4. Native trait system
 
+### Generic numeric traits: approved direction and staged implementation
+
+- [x] Select ordering and arithmetic together, inline Rust-style bounds, and inferred constraints.
+- [x] Choose Core arithmetic traits that bridge Rust operator traits, not a separate checked hierarchy.
+- [x] Choose Rust-profile overflow behavior as the target, replacing checked integer arithmetic.
+- [x] Choose explicit Zero/One/signed capabilities and Rust-compatible floating abs/signum behavior.
+- [x] Record the design, migration impact, and remaining interoperability decisions in docs/numeric-traits.md.
+- [x] Parse explicit binding type parameters and qualified, multiple trait bounds with spans.
+- [x] Reject unsupported bound checking explicitly rather than silently ignoring constraints.
+- [x] Test header parsing, byte spans, malformed/duplicate bounds, documentation escaping,
+  and CLI failure without output; workspace tests (280) and strict Clippy pass.
+- [ ] Generalize trait declarations/implementations beyond the Monad-specific representation.
+- [ ] Resolve and infer trait predicates; preserve predicates through let generalization and imports.
+- [ ] Implement ordinary Core-to-Rust trait bridges and coherence/effect checks.
+- [ ] Lower constrained functions in both native backends and migrate integer overflow behavior.
+- [ ] Migrate Core.Cmp and Core.Num with explicit capabilities and float edge-case tests.
+- [ ] Test generic inference, invalid bounds, Rust consumers, overflow profiles, and compiled programs.
+
 - [ ] Agree on trait/implementation syntax and the initial supported subset.
 - [x] Implement the approved unary associated-type/static-method subset and source-defined Monad dispatch.
 - [ ] Represent native and imported traits in name resolution and type checking.

@@ -135,10 +135,25 @@ pub struct Implementation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitBound {
+    pub path: Vec<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GenericParameter {
+    pub name: String,
+    pub bounds: Vec<TraitBound>,
+    /// Includes the type variable and its bounds, but not commas or angle brackets.
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
     pub public: bool,
     pub name: String,
     pub recursive: bool,
+    pub type_parameters: Vec<GenericParameter>,
     pub parameters: Vec<Parameter>,
     /// For a function binding this annotates the result, not its parameters.
     pub annotation: Option<Type>,

@@ -247,6 +247,14 @@ type/trait documentation, and documentation tests remain planned work.
   design milestone beyond this initial Monad/type-family subset. Public Rust
   trait ABI lowering is not implemented yet.
 
+The next numeric-trait milestone has an [approved staged direction](numeric-traits.md):
+inline binding bounds, inferred constraints, Core bridges to Rust arithmetic
+traits, Rust-profile integer overflow, and explicit numeric capabilities.
+Binding headers such as `let min<'a: Ord> ...` are parsed and documented, but
+checking rejects them until constraints can be enforced. The current checked
+integer semantics and numeric defaulting described above remain implemented
+behavior; the approved changes are not implemented yet.
+
 ### Modules
 
 - One module per `.arem` source file.

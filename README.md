@@ -153,6 +153,10 @@ cross-type promotion. Rust-trait-generic standard-library math remains planned. 
 See [the runnable numeric example](examples/Numbers.arem) for suffixed literals,
 contextual inference, U8 recursion, and floating-point patterns.
 
+The next [generic numeric trait milestone](docs/numeric-traits.md) has an approved
+design and parsed bound syntax. Constraint checking, Rust trait bridges, and the
+planned Rust-profile overflow migration are not implemented yet.
+
 ### Type checking
 
 ```sh

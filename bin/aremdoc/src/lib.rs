@@ -95,9 +95,25 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
 }
 
 fn signature(binding: &Binding, source: &str) -> String {
-    let mut result = if binding.public { "pub let ".to_owned() } else { "let ".to_owned() };
-    if binding.recursive { result.push_str("rec "); }
+    let mut result = if binding.public {
+        "pub let ".to_owned()
+    } else {
+        "let ".to_owned()
+    };
+    if binding.recursive {
+        result.push_str("rec ");
+    }
     result.push_str(&binding.name);
+    if !binding.type_parameters.is_empty() {
+        result.push('<');
+        for (index, parameter) in binding.type_parameters.iter().enumerate() {
+            if index > 0 {
+                result.push_str(", ");
+            }
+            result.push_str(&source[parameter.span.start..parameter.span.end]);
+        }
+        result.push('>');
+    }
     for parameter in &binding.parameters {
         result.push(' ');
         result.push_str(&source[parameter.span.start..parameter.span.end]);
@@ -216,6 +232,18 @@ mod tests {
         assert_eq!(html, render_module("Example", source).unwrap());
         assert_eq!(html.matches("id=\"binding-0\"").count(), 1);
         assert_eq!(html.matches("id=\"binding-1\"").count(), 1);
+    }
+
+    #[test]
+    fn preserves_and_escapes_explicit_generic_bounds_in_signatures() {
+        let html = render_module(
+            "Example",
+            "pub let min<'a: Core.Cmp.Ord + Clone, 'b> (left : 'a) (right : 'a) : 'a = left",
+        )
+        .unwrap();
+        assert!(html.contains("pub let min&lt;&#39;a: Core.Cmp.Ord + Clone, &#39;b&gt;"));
+        assert!(html.contains("(left : &#39;a) (right : &#39;a) : &#39;a"));
+        assert!(!html.contains("min<'a"));
     }
 
     #[test]

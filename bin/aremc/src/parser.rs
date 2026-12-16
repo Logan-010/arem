@@ -4,9 +4,9 @@ use std::fmt;
 
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
-    Binding, ConstructorDeclaration, Expr, ExprKind, ForeignDeclaration, Implementation,
-    ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind, PatternLiteral,
-    TraitDeclaration, Type, TypeDeclaration, TypeKind,
+    Binding, ConstructorDeclaration, Expr, ExprKind, ForeignDeclaration, GenericParameter,
+    Implementation, ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind,
+    PatternLiteral, TraitBound, TraitDeclaration, Type, TypeDeclaration, TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -397,11 +397,68 @@ impl Parser {
         })
     }
 
+    fn binding_type_parameters(&mut self) -> Result<Vec<GenericParameter>, ParseError> {
+        let mut parameters: Vec<GenericParameter> = Vec::new();
+        if !self.eat(&TokenKind::Operator("<".into())) {
+            return Ok(parameters);
+        }
+        loop {
+            let token = self.bump()?;
+            let TokenKind::TypeVariable(name) = token.kind else {
+                return Err(ParseError {
+                    span: token.span,
+                    message: "expected a type variable in binding generic parameters".into(),
+                });
+            };
+            if parameters.iter().any(|parameter| parameter.name == name) {
+                return Err(ParseError {
+                    span: token.span,
+                    message: format!("duplicate type parameter `'{name}`"),
+                });
+            }
+            let mut bounds: Vec<TraitBound> = Vec::new();
+            if self.eat(&TokenKind::Colon) {
+                loop {
+                    let start = self.position().start;
+                    let path = self.path()?;
+                    let span = Span {
+                        start,
+                        end: self.previous_end(),
+                    };
+                    if bounds.iter().any(|bound| bound.path == path) {
+                        return Err(ParseError {
+                            span,
+                            message: format!("duplicate trait bound `{}`", path.join(".")),
+                        });
+                    }
+                    bounds.push(TraitBound { path, span });
+                    if !self.eat(&TokenKind::Operator("+".into())) {
+                        break;
+                    }
+                }
+            }
+            parameters.push(GenericParameter {
+                name,
+                bounds,
+                span: Span {
+                    start: token.span.start,
+                    end: self.previous_end(),
+                },
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.close_type_arguments()?;
+        Ok(parameters)
+    }
+
     fn binding(&mut self) -> Result<Binding, ParseError> {
         let start = self.position().start;
         self.expect(&TokenKind::Let, "let")?;
         let recursive = self.eat(&TokenKind::Rec);
         let name = self.identifier()?;
+        let type_parameters = self.binding_type_parameters()?;
         let mut parameters = Vec::new();
         while matches!(
             self.peek(),
@@ -421,6 +478,7 @@ impl Parser {
             public: false,
             name,
             recursive,
+            type_parameters,
             parameters,
             annotation,
             value,

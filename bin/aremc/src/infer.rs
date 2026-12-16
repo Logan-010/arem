@@ -622,6 +622,12 @@ impl Inferencer {
         environment: &Environment,
         binding: &Binding,
     ) -> Result<Type, Diagnostic> {
+        if let Some(parameter) = binding.type_parameters.first() {
+            return Err(self.error(
+                parameter.span,
+                "explicit binding type parameters and trait bounds are not supported by the type checker yet",
+            ));
+        }
         if binding.recursive && binding.parameters.is_empty() && !is_function(&binding.value) {
             return Err(self.error(
                 binding.span,

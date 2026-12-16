@@ -6,6 +6,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn unsupported_trait_bounds_fail_before_creating_emitted_output() {
+    let fixture = Fixture::new("pub let min<'a: Ord> (x : 'a) (y : 'a) : 'a = x");
+    for mode in ["--check", "--emit-rust", "--emit-rust-bin"] {
+        let mut args = vec![mode, "Example.arem"];
+        if mode != "--check" {
+            args.extend(["-o", "generated.rs"]);
+        }
+        let output = fixture.command(&args);
+        assert!(!output.status.success(), "{mode}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("not supported by the type checker yet"),
+            "{stderr}"
+        );
+        assert!(!fixture.root.join("generated.rs").exists());
+    }
+}
+
 struct Fixture {
     root: PathBuf,
     extra_files: Vec<PathBuf>,

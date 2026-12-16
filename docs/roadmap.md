@@ -40,6 +40,12 @@ The concrete numeric foundation is implemented. Core helpers currently use `I32`
 making them trait-generic, adding conversions, and trait-driven operator resolution
 remain long-term goals. The implementation does not erase native numeric types.
 
+The [numeric-trait design](numeric-traits.md) records the next approved direction:
+inline bounds and inferred predicates, Core bridges to Rust arithmetic traits,
+explicit numeric capabilities, and a planned switch from checked integers to
+Rust-profile overflow behavior. Current backends still use checked arithmetic;
+the new generic headers are syntax-only and explicitly rejected during checking.
+
 ## Generate only what is needed
 
 Avoid emitting the whole standard library or every function in every imported
