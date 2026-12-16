@@ -1,0 +1,47 @@
+unopen Core.Prelude
+
+open Core.Monad
+
+(** Ordinary opaque wrapper. Only this module can inspect the representation. *)
+pub opaque type IO<'a> = IO of (Unit -> 'a)
+
+(** Construct a deferred action. The thunk is not called during construction. *)
+pub let defer thunk = IO thunk
+
+(** Construct an action that returns a value without performing effects. *)
+pub let pure value = IO (fun _ -> value)
+
+(** Explicit purity escape hatch. Every caller is responsible for its safety. *)
+pub let unsafe_perform_io action =
+  match action with
+  | IO thunk -> thunk ()
+
+(** Sequence an action and a continuation. Neither runs during construction. *)
+pub let bind (action : IO<'a>) (continuation : 'a -> IO<'b>) : IO<'b> =
+  IO (fun _ ->
+    unsafe_perform_io (continuation (unsafe_perform_io action)))
+
+pub foreign type IoError = rust "std::io::Error"
+foreign type RuntimeException = rust "__arem::Thrown"
+
+foreign write_line : String -> IO<Unit> = rust "__arem::write_line" throws IoError
+
+foreign capture : (Unit -> 'a) -> ('error -> 'a) -> IO<'a> =
+  rust "__arem::catch_typed" throws RuntimeException
+
+(** Write a string and a newline when the action runs. Output errors are fatal. *)
+pub let print_line message = write_line message
+
+(** Catch the handler's exact exception type. Unmatched exceptions propagate. *)
+pub let catch action handler =
+  IO (fun _ ->
+    unsafe_perform_io
+      (capture
+        (fun _ -> unsafe_perform_io action)
+        (fun error -> unsafe_perform_io (handler error))))
+
+impl Monad for IO {
+  type Action<'a> = IO<'a>;
+  let pure value = pure value;
+  let bind action continuation = bind action continuation
+}

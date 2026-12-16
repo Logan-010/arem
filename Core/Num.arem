@@ -1,7 +1,9 @@
+unopen Core.Prelude
+
 (** Returns the absolute value of an integer.
     In the initial checked-i64 backend, the minimum i64 value overflows and panics. *)
-let abs (value : Int) : Int = if value < 0 then -value else value
+pub let abs (value : Int) : Int = if value < 0 then -value else value
 
 (** Returns -1, 0, or 1 according to the sign of the integer. *)
-let signum (value : Int) : Int =
+pub let signum (value : Int) : Int =
   if value < 0 then -1 else if value > 0 then 1 else 0

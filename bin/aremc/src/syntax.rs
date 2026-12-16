@@ -14,11 +14,72 @@ pub enum Item {
         path: Vec<String>,
         span: Span,
     },
+    UnopenPrelude { span: Span },
     Let(Binding),
+    Type(TypeDeclaration),
+    Foreign(ForeignDeclaration),
+    Trait(TraitDeclaration),
+    Impl(Implementation),
+}
+
+impl Item {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Open { span, .. } | Self::UnopenPrelude { span } => *span,
+            Self::Let(value) => value.span,
+            Self::Type(value) => value.span,
+            Self::Foreign(value) => value.span,
+            Self::Trait(value) => value.span,
+            Self::Impl(value) => value.span,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeDeclaration {
+    pub public: bool,
+    pub name: String,
+    pub parameters: Vec<String>,
+    pub opaque: bool,
+    pub constructor: Option<String>,
+    pub payload: Option<Type>,
+    pub rust: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignDeclaration {
+    pub public: bool,
+    pub name: String,
+    pub signature: Type,
+    pub rust: String,
+    pub throws: Option<Type>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitDeclaration {
+    pub public: bool,
+    pub name: String,
+    pub associated: String,
+    pub methods: Vec<(String, Type)>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Implementation {
+    pub trait_path: Vec<String>,
+    pub target: Vec<String>,
+    pub associated: String,
+    pub parameter: String,
+    pub action: Type,
+    pub methods: Vec<Binding>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
+    pub public: bool,
     pub name: String,
     pub recursive: bool,
     pub parameters: Vec<Parameter>,
@@ -78,6 +139,17 @@ pub enum ExprKind {
     },
     Let {
         binding: Binding,
+        body: Box<Expr>,
+    },
+    LetBind {
+        parameter: Parameter,
+        action: Box<Expr>,
+        body: Box<Expr>,
+    },
+    MatchWrapper {
+        value: Box<Expr>,
+        constructor: Vec<String>,
+        parameter: Parameter,
         body: Box<Expr>,
     },
     If {

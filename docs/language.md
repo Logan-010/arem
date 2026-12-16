@@ -10,7 +10,8 @@ design sketches, not a claim that the compiler can compile them yet.
 - Follow OCaml syntax closely, including positional, curried function arguments.
 - Do not support optional or labelled arguments.
 - Infer types by default; allow explicit type annotations.
-- Evaluate strictly, not lazily. Exact argument evaluation order remains open.
+- Evaluate strictly, not lazily. Evaluate function/argument expressions left to
+  right and top-level initializers in source order within each module.
 - Use Rust-style naming: snake_case for value/function names, including
   `unsafe_perform_io`. The approved entry-point annotation is `IO<Unit>`;
   type applications therefore use angle brackets rather than OCaml's postfix
@@ -49,9 +50,45 @@ its provisional builtin spellings do not settle the final Rust representation.
   observable mutation, nondeterminism, and evaluation-order-dependent behavior
   cannot be made pure merely by wrapping them.
 
-Bind syntax, scheduling, exception behavior, and the detailed unsafe
-escape-hatch rules remain open. In particular,
-`MVar` requires a concurrency/blocking policy, not just a mutable-cell wrapper.
+#### First executable milestone
+
+IO is defined in ordinary Arem source as an opaque wrapper over a thunk. Core
+has no exclusive compiler privileges. The original private IO primitive injection
+has been removed. See [the type, foreign, and recovery subset](ffi.md).
+
+- IO actions are reusable: each execution performs the action again. Constructing
+  or copying an action never executes its effects.
+- `Core.IO` supplies ordinary `defer`, `pure`, `bind`, `catch`, `print_line`, and
+  `unsafe_perform_io : IO<'a> -> 'a`. The explicit runner name is sufficient to
+  acknowledge unsafe execution; no extra block is required. Mutable cells and
+  concurrency remain deferred.
+- `let* value = action in body` is dedicated sugar for the standard
+  `Core.Monad.Monad.bind` method selected by the action family. It is not an
+  extensible operator or lexical `bind` lookup. Ordinary source traits and
+  implementations supply a generic associated `Action<'a>` type and generic
+  bind. The initial subset supports source-defined instances, but not inferred
+  generic Monad constraints.
+- Bind executes the first action, then constructs and executes the continuation's
+  action. Constructing the composed action does not execute either action or call
+  its continuation.
+- `throws` foreign declarations translate Rust Result failures to typed IO
+  exceptions. Ordinary `catch action handler` uses the handler's parameter type
+  to select recovery; unmatched errors propagate. Unhandled errors terminate with
+  a diagnostic and nonzero status. Rust/integer panics are not converted.
+- Use `aremc --emit-rust-bin` for self-contained executable Rust source, compiled
+  with `rustc`. Preserve existing `--emit-rust` library behavior. Automated
+  build/run remains future `aremgo` work.
+
+Reusable closures/actions share immutable captures through single-threaded Rust
+reference counting. This does not promise thread safety. Dependency modules
+initialize once before their importers, visiting imports in source order; each
+module's strict initializers run in source order, including unused initializers.
+IO effects remain deferred until main executes, unless the programmer explicitly
+uses the unsafe runner.
+
+Scheduling, recoverable error handling, and the detailed unsafe escape-hatch
+rules remain open. In particular, `MVar` requires a concurrency/blocking policy,
+not just a mutable-cell wrapper.
 
 ### Rust interoperability
 
@@ -80,9 +117,15 @@ open rust Rayon.Prelude
   Language/compiler support must precede exposing their APIs.
 
 The initial `Core/` sources provide pure `Core.Bool`, `Core.Cmp`, and `Core.Num`
-functions, plus explicit forwarding bindings in `Core.Prelude`. `open Core`
-loads an empty root module; child modules and the prelude must be opened
-explicitly. There is no automatic value prelude in this bootstrap implementation.
+functions, plus forwarding bindings in `Core.Prelude`. The Prelude is opened
+implicitly at the beginning of every module. A leading `unopen Core.Prelude`
+disables that file-wide import; it must precede other declarations (comments are
+allowed). It does not change dependencies' own defaults. An explicit later
+`open Core.Prelude` can restore its names. Implicit opens are ordinary imports:
+they are cached, not re-exported, and can be shadowed by later bindings/opens.
+Core's bootstrap sources opt out explicitly to avoid cycles; there is no special
+Core exemption. `open Core` itself still loads an empty root module, and other
+child modules require explicit opens.
 Builtin types remain compiler-known independently of value imports, with their
 arities/native mappings in the shared standard-library type catalog.
 
@@ -91,8 +134,10 @@ Bundle registered `.arem` sources into the compiler. The reserved PascalCase
 and the compiler executable's location. Unknown modules are errors; local files
 must not replace standard modules. Bundled modules use virtual source IDs such
 as `Core/Cmp.arem` and carry source text for diagnostics. Core sources pass
-through the normal parser, type checker, and Rust backend, not trusted foreign
-function declarations. Rebuild the tools after changing bundled sources.
+through the normal parser and type checker. Pure helpers lower through the
+ordinary backend. IO uses ordinary opaque types, matching, foreign declarations,
+and source-defined Monad implementations, available equally to project libraries.
+Rebuild the tools after changing bundled sources.
 
 Current numeric/comparison helpers are `Int`-specific, pending native trait and
 generic backend support. `abs` inherits the backend's checked-i64 overflow
@@ -140,9 +185,16 @@ type/trait documentation, and documentation tests remain planned work.
   them for types, and using trait-constrained functions.
 - Keep native traits and imported Rust traits in the compiler design; do not
   replace this requirement with OCaml functors or a foreign-functions-only bridge.
+- The initial Monad subset supports one unary generic associated action type,
+  static method signatures, direct type implementations, and type-directed bind
+  sugar; see [the supported source syntax](ffi.md#monad-bind-sugar).
+- Implement Monad directly for its declared action type: `impl Monad for IO`.
+  There is no separate marker type, and no generic implementation-header syntax.
+  Generic associated `Action<'a>` and bind signatures remain supported.
 - Trait declaration/implementation syntax, bounds, associated items, coherence,
   method resolution, dispatch, and Rust trait compatibility need a dedicated
-  design milestone. No trait syntax is implemented or settled yet.
+  design milestone beyond this initial Monad/type-family subset. Public Rust
+  trait ABI lowering is not implemented yet.
 
 ### Modules
 
@@ -154,7 +206,7 @@ type/trait documentation, and documentation tests remain planned work.
 
 The explicit source paths above are authoritative: do not silently lowercase
 them or substitute Rust's `mod.rs` lookup rules. Naming conversion for emitted
-Rust, final visibility syntax, and cyclic-module support still need design work.
+Rust, general re-export syntax, and cyclic-module support still need design work.
 
 The initial file loader uses the following bootstrap policies:
 
@@ -169,22 +221,32 @@ The initial file loader uses the following bootstrap policies:
   once. Reject import cycles with a source-located dependency-chain diagnostic.
 - Imported project symlinks must resolve inside the source root. An explicit entry file
   may be outside an explicitly chosen root; that root controls its imports.
+- Only declarations marked `pub` are accessible outside their defining module:
+  `pub let`, `pub type`, `pub opaque type`, `pub trait`, `pub foreign`, and
+  `pub foreign type`. A public nonopaque type exports its constructor; opaque
+  constructors always remain private.
 - `open Module.Sub` makes that module's exported values available both as
   unqualified names and as `Module.Sub.value`. Names become available at the
   `open` declaration, not before it.
-- In the absence of visibility syntax, export each module's own top-level value
-  bindings, using its last own definition of a repeated name. Merely opening a
-  dependency does not re-export that dependency's values.
+- Export a module's own public declarations, using the last own definition of
+  each value name. A later private definition revokes an earlier public export
+  of that name. Merely opening a dependency (including the default Prelude) does
+  not re-export its declarations.
+- Reject public interfaces that mention private types, including inferred
+  function signatures, public constructor payloads, trait methods, and foreign
+  return/error types. Public opaque types may hide private representation types.
 - Later opens and local bindings shadow earlier unqualified names. Qualified
   names retain their module association. An `open` can shadow a module's own
   name for subsequent expressions without changing that module's own exports.
 - Validate only the entry source's own `main` as the program entry point; a
   dependency's ordinary function named `main` is not a program entry point.
+  Executable main does not need to be public.
 
-These policies cover value imports, not user-defined type/trait exports or a
-settled privacy/re-export system. The compiler's in-memory `check(source)` helper
-still checks only a standalone source string; use `project::check_file` to load
-and check a file graph.
+Type/trait exports follow the same own-declaration/non-re-export policy, with
+opaque constructor privacy. Additional visibility/re-export forms remain open.
+The compiler's in-memory `check(source)` helper uses the same implicit Prelude
+and bundled Core imports, but never resolves project imports on the filesystem;
+use `project::check_file` for filesystem module graphs.
 
 ## Implementation milestones
 
@@ -232,9 +294,10 @@ The current checker uses Hindley–Milner-style inference for the pure subset:
   unknown type constructors, and incorrect constructor arities.
 
 Initial builtin type spellings are `Int`, `Bool`, `String`, `Char`, and `Unit`,
-plus the unary type constructors `IO`, `IOVar`, and `MVar`. The latter are
-annotation types only: no action constructors, mutable operations, safe runners,
-or `unsafe_perform_io` primitive are implemented yet.
+plus placeholder unary type constructors `IOVar` and `MVar`, which have no mutable
+operations yet. `IO` is no longer builtin: open `Core.IO` for its ordinary opaque
+type and functions. Its unsafe runner is ordinary Arem source, not a primitive;
+there is no safe source-level runner.
 
 Arithmetic and comparisons currently operate on `Int`; boolean operators operate
 on `Bool`. In particular, `=` and `<>` do not yet implement polymorphic equality.
@@ -243,9 +306,11 @@ rules. Integer literals retain the lexer's provisional signed-64-bit bound;
 final runtime representation and overflow semantics remain open. The initial
 backend's concrete behavior is described below.
 
-Rust imports, foreign calls, user-defined types, qualified type resolution,
-trait constraints, mutual recursion, and explicit higher-rank polymorphism are
-not checked yet. Unsupported features and unknown imported values are errors,
+The checker additionally supports ordinary wrapper/marker types, opacity,
+qualified imported types, explicit foreign declarations, and the initial
+source-defined Monad subset. Blanket `open rust` imports, general trait bounds,
+mutual recursion, and explicit higher-rank polymorphism are not checked yet.
+Unsupported features and unknown imported values are errors,
 not silently accepted externals. A successful check is not a successful
 transpilation and does not prove termination or any foreign function pure.
 
@@ -268,7 +333,7 @@ The initial supported subset is deliberately narrower than the checker:
   fully applied curried Arem calls.
 - Lower each live source file into a private generated Rust module. Use unique
   internal identifiers to preserve lexical scopes and shadowing. The entry
-  file's final own functions are re-exported as the public Rust API. Dependency
+  file's final own `pub let` functions are re-exported as the public Rust API. Dependency
   namespaces are not yet a stable public Rust interface.
 - Rust-compatible source names are preserved in exports, using raw identifiers
   for keywords such as `loop`. Names Rust cannot export, such as `self` or names
@@ -281,9 +346,9 @@ The initial supported subset is deliberately narrower than the checker:
   This is a simple initial implementation, not the final persistent-value or
   sharing strategy.
 - Evaluate calls and local values strictly. The initial lowering follows Rust's
-  left-to-right argument evaluation. Conditional branches and `&&`/`||` retain
-  their normal short-circuit behavior. Exact language-wide evaluation-order
-  guarantees still need to be settled before effectful execution is implemented.
+  left-to-right argument evaluation, consistent with the approved language-wide
+  order. Conditional branches and `&&`/`||` retain their normal short-circuit
+  behavior.
 - Use checked integer addition, subtraction, multiplication, division, and
   negation. Overflow and division by zero panic even when Rust's overflow checks
   are disabled. This makes the prototype independent of build profile, without
@@ -308,7 +373,52 @@ This is a limited first step toward the long-term reachability goal, not complet
 whole-program tree shaking. See [the roadmap](roadmap.md) for executable roots,
 types/traits, specialization, effects, matching, and Rust macro requirements.
 
-There is no generated IO runner or Arem executable entry point yet. Integration
-tests compile emitted libraries with `rustc`, link them into separate Rust host
-programs, and execute assertions. A Rust host calling pure generated functions
-is supported; calling foreign Rust code from Arem through IO remains future work.
+Library integration tests compile emitted libraries with `rustc`, link them into
+separate Rust host programs, and execute assertions. A Rust host calling pure
+generated functions is supported. Rust calls through IO use the separate
+executable backend and explicit foreign declarations.
+
+### Initial native typed executable backend
+
+`aremc --emit-rust-bin SOURCE.arem` emits self-contained executable Rust source.
+It shares checking, source loading, output protection, and diagnostics with library
+emission, but uses a separate lowering pipeline. The entry module must define an
+`IO<Unit>` action named `main`.
+
+- Primitive values retain their native Rust representations. Function values use
+  typed `Rc<dyn Fn(A) -> Outcome<B>>` closures. Ordinary source-defined wrapper
+  types lower to typed Rust structs, including IO and project-defined wrappers.
+  `Outcome` carries typed language exceptions without Rust panic unwinding.
+  There is no erased universal value type or interpreter.
+- Nonrecursive function definitions are specialized at use sites, including
+  higher-order functions, local functions, and concrete partial applications.
+  Definition-site environments preserve lexical shadowing across modules.
+- Function literals/definitions can be specialized because constructing them does
+  not evaluate their bodies. Other strict initializers execute once in the
+  specified module/source order, even if their results are unused.
+- `let* value = action in body` is desugared to a call of the selected standard
+  Monad implementation's ordinary generic bind. Lowering specializes that source
+  method body; no hard-coded IO-family registry or runtime IO implementation is
+  used. A locally bound `bind` does not change dispatch. User-defined instances
+  work, but unresolved instance constraints are not generalized.
+- `Core.IO` exports `pure : 'a -> IO<'a>`,
+  `bind : IO<'a> -> ('a -> IO<'b>) -> IO<'b>`, and
+  `print_line : String -> IO<Unit>`, plus defer, catch, and unsafe_perform_io.
+  There are no private injected IO primitive names.
+- The runtime evaluates only the final entry module's own `main` after strict
+  initialization. An unused action has no effects; executing the same action twice
+  repeats its effects. Bind does not invoke its continuation during construction.
+- Output writes and flushes a line to stdout. Typed catch can recover from
+  declared Rust Result errors. An unhandled failure reports
+  `arem: unhandled exception` and returns nonzero status. Integer overflow/division
+  failures retain checked panic behavior and are not caught as IO exceptions.
+
+Recursive specialization, polymorphic value initializers (including function
+aliases and generic partial applications), unresolved concrete closure types,
+general trait constraints, borrowed foreign signatures, mutable cells, concurrency,
+and blanket Rust imports are explicitly unsupported.
+Annotating a partial application's function type can make it concrete. Unsupported
+lowering is diagnosed before output creation, not deferred to a Rust type error.
+Executable tests compile emitted Rust with warnings denied and overflow checks
+disabled, then verify deferred effects, sequencing, reuse, failures, and scopes.
+The initial runtime does not guarantee stack-safe execution of deeply nested binds.

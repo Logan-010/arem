@@ -1,10 +1,8 @@
-open Core.Prelude
-
 (** Returns an integer's magnitude. The minimum i64 value overflows. *)
-let magnitude value = abs value
+pub let magnitude value = abs value
 
 (** Replaces negative integers with zero. *)
-let at_least_zero value = Core.Prelude.max value 0
+pub let at_least_zero value = Core.Prelude.max value 0
 
 (** Reports whether an integer is nonzero. *)
-let is_nonzero value = not (value = 0)
+pub let is_nonzero value = not (value = 0)

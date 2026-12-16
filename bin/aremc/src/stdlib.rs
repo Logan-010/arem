@@ -2,11 +2,12 @@
 //!
 //! Keep this registry explicit so accidental files or traversal paths cannot
 //! become standard modules. Every entry uses the ordinary parser and checker.
+//! Core.IO has no exclusive privileges or private injected primitive names.
 
 use std::path::Path;
 
 /// Compiler-known types during bootstrap. These remain available without
-/// opening the value prelude; IO constructors do not imply implemented effects.
+/// opening the value prelude. IO itself is defined in ordinary Core.IO source.
 pub struct BuiltinType {
     pub name: &'static str,
     pub arity: usize,
@@ -40,11 +41,6 @@ pub static BUILTIN_TYPES: &[BuiltinType] = &[
         native_rust: Some("()"),
     },
     BuiltinType {
-        name: "IO",
-        arity: 1,
-        native_rust: None,
-    },
-    BuiltinType {
         name: "IOVar",
         arity: 1,
         native_rust: None,
@@ -68,6 +64,16 @@ pub struct CoreModule {
 }
 
 pub static CORE_MODULES: &[CoreModule] = &[
+    CoreModule {
+        name: &["Core", "Monad"],
+        path: "Core/Monad.arem",
+        source: include_str!("../../../Core/Monad.arem"),
+    },
+    CoreModule {
+        name: &["Core", "IO"],
+        path: "Core/IO.arem",
+        source: include_str!("../../../Core/IO.arem"),
+    },
     CoreModule {
         name: &["Core"],
         path: "Core/Core.arem",
@@ -120,7 +126,8 @@ mod tests {
         for ty in BUILTIN_TYPES {
             assert!(names.insert(ty.name));
         }
-        for name in ["IO", "IOVar", "MVar"] {
+        assert!(builtin_type("IO").is_none());
+        for name in ["IOVar", "MVar"] {
             let ty = builtin_type(name).unwrap();
             assert_eq!(ty.arity, 1);
             assert!(ty.native_rust.is_none());

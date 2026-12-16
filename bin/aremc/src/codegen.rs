@@ -63,6 +63,7 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
         let collected = (|| -> Result<(), Diagnostic> {
             for (binding_id, item) in source.syntax.items.iter().enumerate() {
                 match item {
+                    Item::UnopenPrelude { .. } => {}
                     Item::Open {
                         path, rust: false, ..
                     } => {
@@ -77,6 +78,12 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
                     }
                     Item::Open { span, .. } => {
                         return Err(error(*span, "Rust import emission is not implemented yet"));
+                    }
+                    Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_) => {
+                        return Err(error(
+                            item.span(),
+                            "type, trait, and foreign declaration emission currently requires --emit-rust-bin",
+                        ));
                     }
                     Item::Let(binding) => {
                         let signature = signatures
@@ -112,7 +119,8 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
                             },
                         );
                         environment.insert(binding.name.clone(), Symbol::Function(function));
-                        exports.insert(binding.name.clone(), function);
+                        if binding.public { exports.insert(binding.name.clone(), function); }
+                        else { exports.remove(&binding.name); }
                     }
                 }
             }
@@ -303,6 +311,10 @@ impl Generator {
                 )),
             },
             ExprKind::Apply { .. } => self.application(expression, environment),
+            ExprKind::LetBind { .. } | ExprKind::MatchWrapper { .. } => Err(error(
+                expression.span,
+                "let* bind sugar and wrapper matching require the executable backend (--emit-rust-bin)",
+            )),
             ExprKind::Function { .. } => Err(error(
                 span,
                 "anonymous functions are not supported by the initial Rust backend",

@@ -127,7 +127,8 @@ fn syntax_and_name_errors_fail_without_partial_signatures() {
 
 #[test]
 fn check_does_not_execute_recursion_or_io_actions() {
-    let fixture = Fixture::new("let rec loop x = loop x\nlet main : IO<Unit> = loop ()");
+    let fixture =
+        Fixture::new("open Core.IO\nlet rec loop x = loop x\nlet main : IO<Unit> = loop ()");
     let output = fixture.command(&["--check", "Example.arem"]);
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stdout).contains("main : IO<Unit>"));
@@ -201,7 +202,7 @@ fn option_terminator_is_supported() {
 #[test]
 fn cli_checks_source_imports_and_prints_only_entry_bindings() {
     let mut fixture = Fixture::new("open Module.Sub\nlet answer = Module.Sub.increment 1");
-    fixture.write("Module/Sub.arem", "let increment x = x + 1");
+    fixture.write("Module/Sub.arem", "pub let increment x = x + 1");
     let output = fixture.command(&["--check", "Example.arem"]);
     assert!(
         output.status.success(),
@@ -214,7 +215,7 @@ fn cli_checks_source_imports_and_prints_only_entry_bindings() {
 #[test]
 fn cli_accepts_an_explicit_source_root() {
     let mut fixture = Fixture::new("open Shared\nlet answer = value");
-    fixture.write("lib/Shared.arem", "let value = 1");
+    fixture.write("lib/Shared.arem", "pub let value = 1");
     assert!(
         !fixture
             .command(&["--check", "Example.arem"])
@@ -267,7 +268,7 @@ fn emit_rust_stdout_contains_only_generated_code() {
 
 #[test]
 fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
-    let mut fixture = Fixture::new("let increment x = x + 1");
+    let mut fixture = Fixture::new("pub let increment x = x + 1");
     let path = fixture.root.join("generated.rs");
     fixture.extra_files.push(path.clone());
     let arguments = ["--emit-rust", "Example.arem", "-o", "generated.rs"];
@@ -288,7 +289,7 @@ fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
 
 #[test]
 fn frontend_and_backend_errors_do_not_create_output_or_print_partial_rust() {
-    for source in ["let bad x = x + true", "let id x = x"] {
+    for source in ["let bad x = x + true", "pub let id x = x"] {
         let mut fixture = Fixture::new(source);
         fixture.extra_files.push(fixture.root.join("generated.rs"));
         let output = fixture.command(&["--emit-rust", "-o", "generated.rs", "Example.arem"]);

@@ -1,0 +1,437 @@
+use super::*;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedType {
+    pub public: bool,
+    pub parameters: Vec<u32>,
+    pub constructor: Option<String>,
+    pub payload: Option<Type>,
+    pub rust: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraitDefinition {
+    pub public: bool,
+    pub associated: String,
+    pub methods: BTreeMap<String, Type>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MethodRef {
+    pub module: PathBuf,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonadInstance {
+    pub trait_name: String,
+    pub target: String,
+    pub bind: MethodRef,
+    pub bind_type: Type,
+    pub variables: BTreeSet<u32>,
+}
+
+impl Inferencer {
+    fn qualified(&self, name: &str) -> String {
+        format!(
+            "{}.{}",
+            if self.module_name.is_empty() {
+                "Standalone"
+            } else {
+                &self.module_name
+            },
+            name
+        )
+    }
+
+    pub(super) fn declare_type(
+        &mut self,
+        declaration: &syntax::TypeDeclaration,
+        environment: &mut Environment,
+        exports: &mut Environment,
+        type_exports: &mut BTreeMap<String, String>,
+    ) -> Result<(), Diagnostic> {
+        let name = self.qualified(&declaration.name);
+        if self.types.contains_key(&name) {
+            return Err(self.error(declaration.span, "duplicate type declaration"));
+        }
+        let mut variables = AnnotationVariables::new();
+        let mut parameters = Vec::new();
+        for parameter in &declaration.parameters {
+            let ty = self.fresh();
+            let Type::Variable(id) = ty else {
+                unreachable!()
+            };
+            parameters.push(id);
+            variables.insert(parameter.clone(), ty);
+        }
+        if let Some(rust) = &declaration.rust {
+            validate_rust_path(rust).map_err(|message| self.error(declaration.span, message))?;
+        }
+        self.type_scope
+            .insert(declaration.name.clone(), name.clone());
+        self.types.insert(
+            name.clone(),
+            DefinedType {
+                public: declaration.public,
+                parameters: parameters.clone(),
+                constructor: declaration.constructor.clone(),
+                payload: None,
+                rust: declaration.rust.clone(),
+            },
+        );
+        let payload = declaration
+            .payload
+            .as_ref()
+            .map(|ty| self.annotation(ty, &mut variables))
+            .transpose()?;
+        if variables.len() != parameters.len() {
+            return Err(self.error(
+                declaration.span,
+                "undeclared type variable in type definition",
+            ));
+        }
+        if let Some(payload) = &payload {
+            // Recursive wrapper layouts require indirection/positivity rules.
+            if contains_named(payload, &name) {
+                return Err(self.error(
+                    declaration.span,
+                    "recursive type declarations are not implemented yet",
+                ));
+            }
+        }
+        self.types.get_mut(&name).unwrap().payload = payload.clone();
+        self.type_names.insert(declaration.span, name.clone());
+        if declaration.public { type_exports.insert(declaration.name.clone(), name.clone()); }
+        if let Some(constructor) = &declaration.constructor {
+            let result = Type::Named {
+                name: name.clone(),
+                arguments: parameters.iter().map(|id| Type::Variable(*id)).collect(),
+            };
+            let ty = payload.map_or(result.clone(), |payload| Type::function(payload, result));
+            let scheme = Scheme {
+                variables: parameters.into_iter().collect(),
+                ty,
+                constructor: Some(name),
+            };
+            environment.insert(constructor.clone(), scheme.clone());
+            if declaration.public && !declaration.opaque {
+                exports.insert(constructor.clone(), scheme);
+            } else {
+                exports.remove(constructor);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn declare_foreign(
+        &mut self,
+        declaration: &syntax::ForeignDeclaration,
+    ) -> Result<Type, Diagnostic> {
+        validate_rust_path(&declaration.rust)
+            .map_err(|message| self.error(declaration.span, message))?;
+        let mut variables = AnnotationVariables::new();
+        let ty = self.annotation(&declaration.signature, &mut variables)?;
+        let mut result = &ty;
+        while let Type::Function(_, following) = result {
+            result = following;
+        }
+        if !matches!(result, Type::Named { name, arguments } if name == "Core.IO.IO" && arguments.len() == 1)
+        {
+            return Err(self.error(
+                declaration.signature.span,
+                "foreign calls must return the ordinary Core.IO.IO action type",
+            ));
+        }
+        if !matches!(ty, Type::Function(..)) {
+            return Err(self.error(declaration.span, "foreign declarations currently require at least one argument (use Unit for nullary Rust calls)"));
+        }
+        if let Some(throws) = &declaration.throws {
+            let error = self.annotation(throws, &mut variables)?;
+            if !matches!(&error, Type::Named { name, arguments } if arguments.is_empty() && self.types.get(name).is_some_and(|definition| definition.rust.is_some()))
+            {
+                return Err(self.error(throws.span, "throws requires an opaque foreign error type"));
+            }
+            self.foreign_errors.insert(declaration.span, error);
+        }
+        Ok(ty)
+    }
+
+    pub(super) fn declare_trait(
+        &mut self,
+        declaration: &syntax::TraitDeclaration,
+    ) -> Result<String, Diagnostic> {
+        let name = self.qualified(&declaration.name);
+        if self.traits.contains_key(&name) {
+            return Err(self.error(declaration.span, "duplicate trait declaration"));
+        }
+        let associated = format!("{name}.{}", declaration.associated);
+        let Type::Variable(parameter) = self.fresh() else {
+            unreachable!()
+        };
+        self.types.insert(
+            associated.clone(),
+            DefinedType {
+                public: declaration.public,
+                parameters: vec![parameter],
+                constructor: None,
+                payload: None,
+                rust: None,
+            },
+        );
+        let old = self
+            .type_scope
+            .insert(declaration.associated.clone(), associated.clone());
+        let mut methods = BTreeMap::new();
+        for (method, signature) in &declaration.methods {
+            let ty = self.annotation(signature, &mut AnnotationVariables::new())?;
+            if methods.insert(method.clone(), ty).is_some() {
+                return Err(self.error(signature.span, "duplicate trait method"));
+            }
+        }
+        if let Some(old) = old {
+            self.type_scope.insert(declaration.associated.clone(), old);
+        } else {
+            self.type_scope.remove(&declaration.associated);
+        }
+        self.trait_scope
+            .insert(declaration.name.clone(), name.clone());
+        self.traits.insert(
+            name.clone(),
+            TraitDefinition {
+                public: declaration.public,
+                associated,
+                methods,
+            },
+        );
+        Ok(name)
+    }
+
+    pub(super) fn declare_implementation(
+        &mut self,
+        implementation: &syntax::Implementation,
+        environment: &Environment,
+    ) -> Result<(), Diagnostic> {
+        let spelling = implementation.trait_path.join(".");
+        let trait_name = self.trait_scope.get(&spelling).cloned().ok_or_else(|| {
+            self.error(implementation.span, format!("unknown trait `{spelling}`"))
+        })?;
+        let definition = self.traits[&trait_name].clone();
+        if !definition
+            .associated
+            .ends_with(&format!(".{}", implementation.associated))
+        {
+            return Err(self.error(
+                implementation.span,
+                "implementation associated type does not match its trait",
+            ));
+        }
+        let spelling = implementation.target.join(".");
+        let target = self.type_scope.get(&spelling).cloned().ok_or_else(|| self.error(implementation.span, format!("unknown implementation target `{spelling}`")))?;
+        let parameter = self.fresh();
+        let mut variables = BTreeMap::from([(implementation.parameter.clone(), parameter.clone())]);
+        let action = self.annotation(&implementation.action, &mut variables)?;
+        let Type::Named {
+            name: constructor,
+            arguments,
+        } = &action
+        else {
+            return Err(self.error(
+                implementation.action.span,
+                "associated action must be a unary named type",
+            ));
+        };
+        if arguments != &[parameter] {
+            return Err(self.error(
+                implementation.action.span,
+                "associated Action must forward its single type parameter unchanged",
+            ));
+        }
+        if trait_name == "Core.Monad.Monad" && &target != constructor {
+            return Err(self.error(implementation.span, "Monad must be implemented directly for its Action type, not a separate marker"));
+        }
+        if self.instances.iter().any(|instance| {
+            instance.trait_name == trait_name
+                && instance.target == target
+        }) {
+            return Err(self.error(
+                implementation.span,
+                "overlapping implementation for this trait and type",
+            ));
+        }
+        let mut methods = BTreeMap::new();
+        let mut bind_scheme = None;
+        for method in &implementation.methods {
+            if method.parameters.is_empty() && !is_function(&method.value) {
+                return Err(self.error(method.span, "implementation methods currently require function parameters or a function literal"));
+            }
+            let expected = definition
+                .methods
+                .get(&method.name)
+                .ok_or_else(|| self.error(method.span, "method is not declared by the trait"))?;
+            if methods.contains_key(&method.name) {
+                return Err(self.error(method.span, "duplicate implementation method"));
+            }
+            let actual = self.binding(environment, method)?;
+            if method.name == "bind" {
+                bind_scheme = Some(self.generalize(environment, &actual));
+            }
+            let expected = replace_family(expected, &definition.associated, constructor);
+            // Check universality with rigid skolems, without contaminating the
+            // inferred body types used by native specialization.
+            let mut free = BTreeSet::new();
+            expected.free_variables(&mut free);
+            let replacements = free
+                .into_iter()
+                .map(|id| {
+                    (
+                        id,
+                        Type::named(&format!("@rigid_{}_{}", method.span.start, id)),
+                    )
+                })
+                .collect();
+            let saved = self.substitutions.clone();
+            let validation = self.unify(&actual, &expected.replace(&replacements), method.span);
+            let captures_are_valid = environment.values().all(|scheme| {
+                let mut free = BTreeSet::new();
+                scheme.ty.free_variables(&mut free);
+                free.difference(&scheme.variables)
+                    .all(|id| !has_rigid(&self.resolve(&Type::Variable(*id))))
+            });
+            self.substitutions = saved;
+            validation?;
+            if !captures_are_valid {
+                return Err(self.error(
+                    method.span,
+                    "generic implementation cannot constrain captured monomorphic values",
+                ));
+            }
+            methods.insert(
+                method.name.clone(),
+                MethodRef {
+                    module: self.module_path.clone(),
+                    span: method.span,
+                },
+            );
+        }
+        if methods.len() != definition.methods.len() {
+            return Err(self.error(implementation.span, "missing trait implementation methods"));
+        }
+        if trait_name == "Core.Monad.Monad" {
+            let bind = methods
+                .get("bind")
+                .ok_or_else(|| self.error(implementation.span, "Monad must declare bind"))?
+                .clone();
+            let scheme = bind_scheme.expect("checked bind implementation");
+            self.instances.push(MonadInstance {
+                trait_name,
+                target,
+                bind,
+                bind_type: scheme.ty,
+                variables: scheme.variables,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn select_monad(
+        &self,
+        action: &Type,
+        result: &Type,
+        span: Span,
+    ) -> Result<MonadInstance, Diagnostic> {
+        let action = self.resolve(action);
+        let result = self.resolve(result);
+        let known = match (&action, &result) {
+            (Type::Named { name, .. }, _) => Some(name),
+            (_, Type::Named { name, .. }) => Some(name),
+            _ => None,
+        };
+        let candidates = self
+            .instances
+            .iter()
+            .filter(|instance| known.is_none_or(|name| name == &instance.target))
+            .filter(|instance| self.types[&instance.target].public || self.type_scope.values().any(|name| name == &instance.target))
+            .filter(|instance| self.traits[&instance.trait_name].public || self.trait_scope.values().any(|name| name == &instance.trait_name))
+            .collect::<Vec<_>>();
+        if candidates.len() != 1 {
+            return Err(self.error(
+                span,
+                "let* requires one unambiguous Core.Monad.Monad implementation for its action type",
+            ));
+        }
+        Ok(candidates[0].clone())
+    }
+
+    pub(super) fn ensure_public_type(&self, ty: &Type, span: Span) -> Result<(), Diagnostic> {
+        match ty {
+            Type::Named { name, arguments } => {
+                if self.types.get(name).is_some_and(|definition| !definition.public) {
+                    return Err(self.error(span, format!("public interface exposes private type `{name}`; declare the type pub or keep the interface private")));
+                }
+                for argument in arguments { self.ensure_public_type(argument, span)?; }
+            }
+            Type::Function(argument, result) => { self.ensure_public_type(argument, span)?; self.ensure_public_type(result, span)?; }
+            Type::Variable(_) => {}
+        }
+        Ok(())
+    }
+}
+
+fn contains_named(ty: &Type, target: &str) -> bool {
+    match ty {
+        Type::Named { name, arguments } => {
+            name == target || arguments.iter().any(|ty| contains_named(ty, target))
+        }
+        Type::Function(a, b) => contains_named(a, target) || contains_named(b, target),
+        _ => false,
+    }
+}
+
+fn has_rigid(ty: &Type) -> bool {
+    match ty {
+        Type::Named { name, arguments } => {
+            name.starts_with("@rigid_") || arguments.iter().any(has_rigid)
+        }
+        Type::Function(a, b) => has_rigid(a) || has_rigid(b),
+        _ => false,
+    }
+}
+
+fn replace_family(ty: &Type, associated: &str, constructor: &str) -> Type {
+    match ty {
+        Type::Named { name, arguments } => Type::Named {
+            name: if name == associated {
+                constructor.into()
+            } else {
+                name.clone()
+            },
+            arguments: arguments
+                .iter()
+                .map(|ty| replace_family(ty, associated, constructor))
+                .collect(),
+        },
+        Type::Function(a, b) => Type::function(
+            replace_family(a, associated, constructor),
+            replace_family(b, associated, constructor),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn validate_rust_path(path: &str) -> Result<(), &'static str> {
+    if path.is_empty()
+        || path.split("::").any(|part| {
+            part.is_empty()
+                || !part.chars().enumerate().all(|(i, ch)| {
+                    ch == '_' || ch.is_ascii_alphabetic() || (i > 0 && ch.is_ascii_digit())
+                })
+        })
+    {
+        Err(
+            "Rust paths must contain only ::-separated identifiers; expressions, macros, and generic arguments are not supported here",
+        )
+    } else {
+        Ok(())
+    }
+}

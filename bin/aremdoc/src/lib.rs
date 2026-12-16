@@ -46,7 +46,10 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
     let mut previous_end = 0;
     for (index, item) in module.items.iter().enumerate() {
         match item {
-            Item::Open { span, .. } => previous_end = span.end,
+            Item::Open { span, .. } | Item::UnopenPrelude { span } => previous_end = span.end,
+            Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_) => {
+                previous_end = item.span().end
+            }
             Item::Let(binding) => {
                 writeln!(
                     html,
@@ -92,11 +95,8 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
 }
 
 fn signature(binding: &Binding, source: &str) -> String {
-    let mut result = if binding.recursive {
-        "let rec ".to_owned()
-    } else {
-        "let ".to_owned()
-    };
+    let mut result = if binding.public { "pub let ".to_owned() } else { "let ".to_owned() };
+    if binding.recursive { result.push_str("rec "); }
     result.push_str(&binding.name);
     for parameter in &binding.parameters {
         result.push(' ');
@@ -162,6 +162,23 @@ mod tests {
         for text in ["private line", "private block", "internal doc"] {
             assert!(!html.contains(text));
         }
+    }
+
+    #[test]
+    fn new_declarations_do_not_attach_their_docs_to_later_bindings() {
+        let source = "(** Type docs, not function docs. *)\nopaque type Box<'a> = Box of 'a\n(** Foreign docs, not function docs. *)\nforeign read : String -> IO<String> = rust \"std::fs::read_to_string\"\n(** Actual function docs. *)\nlet helper value = value";
+        let html = render_module("Example", source).unwrap();
+        assert!(html.contains("Actual function docs."));
+        assert!(!html.contains("Type docs, not function docs."));
+        assert!(!html.contains("Foreign docs, not function docs."));
+    }
+
+    #[test]
+    fn renders_public_signatures_and_does_not_attach_docs_across_unopen() {
+        let html = render_module("Example", "(** Unattached. *)\nunopen Core.Prelude\n(** Public API. *)\npub let rec identity value = value").unwrap();
+        assert!(html.contains("pub let rec identity value"));
+        assert!(html.contains("Public API."));
+        assert!(!html.contains("Unattached."));
     }
 
     #[test]

@@ -1,9 +1,11 @@
+unopen Core.Prelude
+
 (** Returns the smaller of two integers.
     This initial implementation is Int-specific; generic Ord bounds are planned. *)
-let min (left : Int) (right : Int) : Int =
+pub let min (left : Int) (right : Int) : Int =
   if left <= right then left else right
 
 (** Returns the larger of two integers.
     This initial implementation is Int-specific; generic Ord bounds are planned. *)
-let max (left : Int) (right : Int) : Int =
+pub let max (left : Int) (right : Int) : Int =
   if left >= right then left else right

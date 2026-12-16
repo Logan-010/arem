@@ -89,11 +89,11 @@ fn imports_values_and_full_qualified_names() {
             "Main.arem",
             "open Math\nlet answer = square 3 + Math.add 1 2",
         ),
-        ("Math.arem", "let add x y = x + y\nlet square x = x * x"),
+        ("Math.arem", "pub let add x y = x + y\npub let square x = x * x"),
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Int"]);
-    assert_eq!(checked.project.modules.len(), 2);
+    assert_eq!(checked.project.modules.len(), 6);
     assert_eq!(checked.project.order.last(), Some(&checked.project.entry));
 }
 
@@ -104,12 +104,12 @@ fn child_imports_use_directory_paths_without_loading_parent_files() {
             "Main.arem",
             "open Module.Sub\nlet x = value\nlet y = Module.Sub.value",
         ),
-        ("Module/Sub.arem", "let value = true"),
+        ("Module/Sub.arem", "pub let value = true"),
         ("Module.arem", "This parent should never be parsed"),
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Bool", "Bool"]);
-    assert_eq!(checked.project.modules.len(), 2);
+    assert_eq!(checked.project.modules.len(), 6);
     assert!(
         !checked
             .project
@@ -122,14 +122,14 @@ fn child_imports_use_directory_paths_without_loading_parent_files() {
 fn nested_imports_resolve_from_the_fixed_source_root() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open Module.Sub\nlet result = value"),
-        ("Module/Sub.arem", "open Shared\nlet value = Shared.value"),
-        ("Shared.arem", "let value = 1"),
+        ("Module/Sub.arem", "open Shared\npub let value = Shared.value"),
+        ("Shared.arem", "pub let value = 1"),
         ("Module/Shared.arem", "let value = true"),
         ("Unused.arem", "this is not valid syntax"),
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Int"]);
-    assert_eq!(checked.project.modules.len(), 3);
+    assert_eq!(checked.project.modules.len(), 7);
 }
 
 #[test]
@@ -139,8 +139,8 @@ fn imported_polymorphism_and_module_type_variables_stay_independent() {
             "Main.arem",
             "open Identity\nopen Keep\nlet n = id 1\nlet b = Identity.id true\nlet value = keep \"text\" false",
         ),
-        ("Identity.arem", "let id x = x"),
-        ("Keep.arem", "let keep x y = x"),
+        ("Identity.arem", "pub let id x = x"),
+        ("Keep.arem", "pub let keep x y = x"),
     ]);
     assert_eq!(types(&fixture.check().unwrap()), ["Int", "Bool", "String"]);
 }
@@ -152,9 +152,9 @@ fn diamond_imports_are_loaded_once_in_deterministic_dependency_order() {
             "Main.arem",
             "open Left\nopen Right\nlet n = number\nlet b = boolean",
         ),
-        ("Left.arem", "open Shared\nlet number = id 1"),
-        ("Right.arem", "open Shared\nlet boolean = id true"),
-        ("Shared.arem", "let id x = x"),
+        ("Left.arem", "open Shared\npub let number = id 1"),
+        ("Right.arem", "open Shared\npub let boolean = id true"),
+        ("Shared.arem", "pub let id x = x"),
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Int", "Bool"]);
@@ -166,7 +166,7 @@ fn diamond_imports_are_loaded_once_in_deterministic_dependency_order() {
         .collect();
     assert_eq!(
         names,
-        ["Shared.arem", "Left.arem", "Right.arem", "Main.arem"]
+        ["Bool.arem", "Cmp.arem", "Num.arem", "Prelude.arem", "Shared.arem", "Left.arem", "Right.arem", "Main.arem"]
     );
     assert_eq!(
         checked.project.order,
@@ -181,8 +181,8 @@ fn imports_and_local_bindings_shadow_in_source_order() {
             "Main.arem",
             "open First\nlet before = value\nopen Second\nlet flag = value\nlet original = First.value\nlet value = \"local\"\nlet text = value\nopen First\nlet restored = value",
         ),
-        ("First.arem", "let value = 1"),
-        ("Second.arem", "let value = true"),
+        ("First.arem", "pub let value = 1"),
+        ("Second.arem", "pub let value = true"),
     ]);
     assert_eq!(
         types(&fixture.check().unwrap()),
@@ -194,7 +194,7 @@ fn imports_and_local_bindings_shadow_in_source_order() {
 fn imports_are_not_in_scope_before_their_open_declaration() {
     let fixture = Fixture::new(&[
         ("Main.arem", "let bad = value\nopen Other"),
-        ("Other.arem", "let value = 1"),
+        ("Other.arem", "pub let value = 1"),
     ]);
     assert!(
         fixture
@@ -210,8 +210,8 @@ fn imports_are_not_in_scope_before_their_open_declaration() {
 fn imports_do_not_implicitly_reexport_other_modules() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open Outer\nlet bad = Outer.hidden"),
-        ("Outer.arem", "open Inner\nlet own = hidden"),
-        ("Inner.arem", "let hidden = 1"),
+        ("Outer.arem", "open Inner\npub let own = hidden"),
+        ("Inner.arem", "pub let hidden = 1"),
     ]);
     assert!(
         fixture
@@ -248,9 +248,9 @@ fn final_own_bindings_are_exported_even_if_a_later_open_shadows_them() {
         ),
         (
             "Outer.arem",
-            "let value = false\nlet value = 1\nopen Inner\nlet from_inner = value",
+            "pub let value = false\npub let value = 1\nopen Inner\npub let from_inner = value",
         ),
-        ("Inner.arem", "let value = true"),
+        ("Inner.arem", "pub let value = true"),
     ]);
     assert_eq!(types(&fixture.check().unwrap()), ["Int", "Bool"]);
 }
@@ -310,7 +310,7 @@ fn imported_syntax_and_type_errors_keep_their_own_file_and_source() {
 fn imported_function_argument_errors_point_to_the_call_site() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open Math\nlet bad = increment true"),
-        ("Math.arem", "let increment x = x + 1"),
+        ("Math.arem", "pub let increment x = x + 1"),
     ]);
     let error = fixture.check().unwrap_err();
     assert!(error.path.ends_with("Main.arem"));
@@ -321,7 +321,7 @@ fn imported_function_argument_errors_point_to_the_call_site() {
 fn source_root_can_be_overridden_independently_of_the_entry_directory() {
     let fixture = Fixture::new(&[
         ("app/Main.arem", "open Shared\nlet value = Shared.value"),
-        ("lib/Shared.arem", "let value = 1"),
+        ("lib/Shared.arem", "pub let value = 1"),
     ]);
     let checked = check_file(&fixture.path("app/Main.arem"), Some(&fixture.path("lib"))).unwrap();
     assert_eq!(types(&checked), ["Int"]);
@@ -336,7 +336,7 @@ fn source_root_can_be_overridden_independently_of_the_entry_directory() {
 fn only_the_entry_modules_own_main_is_an_entry_point() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open Helpers\nlet result = Helpers.main 1"),
-        ("Helpers.arem", "let main x = x + 1"),
+        ("Helpers.arem", "pub let main x = x + 1"),
     ]);
     assert_eq!(types(&fixture.check().unwrap()), ["Int"]);
 }
@@ -390,7 +390,7 @@ fn rust_imports_do_not_load_arem_files_or_acquire_guessed_types() {
             .unwrap()
             .modules
             .len(),
-        1
+        5
     );
     assert!(
         fixture
@@ -410,12 +410,12 @@ fn aliases_to_the_same_file_are_loaded_once() {
             "Main.arem",
             "open Original\nopen Alias\nlet n = Original.id 1\nlet b = Alias.id true",
         ),
-        ("Original.arem", "let id x = x"),
+        ("Original.arem", "pub let id x = x"),
     ]);
     fixture.symlink("Original.arem", "Alias.arem");
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Int", "Bool"]);
-    assert_eq!(checked.project.modules.len(), 2);
+    assert_eq!(checked.project.modules.len(), 6);
 }
 
 #[cfg(unix)]
@@ -439,7 +439,7 @@ fn bundled_core_modules_load_without_a_local_standard_library() {
     )]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Int", "Bool", "Int"]);
-    assert_eq!(checked.project.modules.len(), 4);
+    assert_eq!(checked.project.modules.len(), 5);
     assert!(!fixture.path("Core").exists());
     assert!(
         checked
@@ -462,10 +462,10 @@ fn explicit_core_prelude_exports_its_forwarding_bindings() {
 }
 
 #[test]
-fn core_root_and_unopened_prelude_do_not_inject_values() {
+fn core_root_is_empty_and_leading_unopen_disables_default_prelude() {
     let root = Fixture::new(&[("Main.arem", "open Core")]);
     assert!(root.check().unwrap().entry().bindings.is_empty());
-    for source in ["let x = min 1 2", "open Core\nlet x = min 1 2"] {
+    for source in ["unopen Core.Prelude\nlet x = min 1 2", "unopen Core.Prelude\nopen Core\nlet x = min 1 2"] {
         let fixture = Fixture::new(&[("Main.arem", source)]);
         assert!(
             fixture
@@ -487,7 +487,7 @@ fn project_files_cannot_shadow_the_reserved_core_namespace() {
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Int"]);
-    assert_eq!(checked.project.modules.len(), 2);
+    assert_eq!(checked.project.modules.len(), 5);
     assert!(
         !checked
             .project
@@ -566,7 +566,7 @@ fn every_registered_core_module_is_unique_and_checks_through_the_normal_pipeline
 fn only_exact_pascal_case_core_is_reserved() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open core\nlet x = value"),
-        ("core.arem", "let value = 1"),
+        ("core.arem", "pub let value = 1"),
     ]);
     assert_eq!(types(&fixture.check().unwrap()), ["Int"]);
     let fixture = Fixture::new(&[("Main.arem", "open Core.cmp")]);
@@ -588,7 +588,7 @@ fn renaming_arem_core_does_not_rewrite_rusts_core_crate_name() {
             .unwrap()
             .modules
             .len(),
-        1
+        5
     );
     assert!(
         fixture
@@ -598,4 +598,116 @@ fn renaming_arem_core_does_not_rewrite_rusts_core_crate_name() {
             .message
             .contains("Rust imports")
     );
+}
+
+#[test]
+fn default_prelude_is_opened_once_and_is_not_reexported() {
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Helper\nlet answer = bound (abs (-20))\nlet qualified = Core.Prelude.min 1 2"),
+        ("Helper.arem", "pub let bound value = min value 10"),
+    ]);
+    let checked = fixture.check().unwrap();
+    assert_eq!(types(&checked), ["Int", "Int"]);
+    assert_eq!(checked.project.order.iter().filter(|path| path.as_path() == Path::new("Core/Prelude.arem")).count(), 1);
+    let fixture = Fixture::new(&[
+        ("Main.arem", "unopen Core.Prelude\nopen Helper\nlet answer = Helper.min 1 2"),
+        ("Helper.arem", "pub let bound value = min value 10"),
+    ]);
+    assert!(fixture.check().unwrap_err().diagnostic.message.contains("unbound value `Helper.min`"));
+}
+
+#[test]
+fn prelude_opt_out_is_per_module_and_explicit_open_can_restore_it() {
+    let fixture = Fixture::new(&[
+        ("Main.arem", "unopen Core.Prelude\nopen Helper\nlet answer = bound 20"),
+        ("Helper.arem", "pub let bound value = min value 10"),
+    ]);
+    let checked = fixture.check().unwrap();
+    assert_eq!(types(&checked), ["Int"]);
+    assert!(!checked.project.modules[&checked.project.entry].dependencies.contains_key(&vec!["Core".into(), "Prelude".into()]));
+    let fixture = Fixture::new(&[
+        ("Main.arem", "unopen Core.Prelude\nopen Helper\nlet answer = min 1 2"),
+        ("Helper.arem", "pub let bound value = min value 10"),
+    ]);
+    assert!(fixture.check().unwrap_err().diagnostic.message.contains("unbound value `min`"));
+    let fixture = Fixture::new(&[("Main.arem", "unopen Core.Prelude\nopen Core.Prelude\nlet answer = min 1 2")]);
+    assert_eq!(types(&fixture.check().unwrap()), ["Int"]);
+    let fixture = Fixture::new(&[("Main.arem", "let before = min 1 2\nlet min flag = flag && true\nlet after = min true\nlet original = Core.Prelude.min 1 2")]);
+    assert_eq!(types(&fixture.check().unwrap()), ["Int", "Bool -> Bool", "Bool", "Int"]);
+}
+
+#[test]
+fn private_bindings_cannot_be_imported_and_private_shadowing_revokes_exports() {
+    for name in ["hidden", "Library.hidden"] {
+        let source = format!("open Library\nlet answer = {name} 1");
+        let fixture = Fixture::new(&[("Main.arem", &source), ("Library.arem", "let hidden x = x + 1\npub let visible x = hidden x")]);
+        assert!(fixture.check().unwrap_err().diagnostic.message.contains("unbound value"));
+    }
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Library\nlet answer = visible 1"),
+        ("Library.arem", "let hidden x = x + 1\npub let visible x = hidden x"),
+    ]);
+    assert_eq!(types(&fixture.check().unwrap()), ["Int"]);
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Library\nlet answer = value 1"),
+        ("Library.arem", "pub let value x = x + 1\nlet value x = x + 2"),
+    ]);
+    assert!(fixture.check().unwrap_err().diagnostic.message.contains("unbound value `value`"));
+}
+
+#[test]
+fn public_types_export_constructors_unless_opaque() {
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Library\nlet value : Box<Int> = Box 42\nlet answer = match value with | Box number -> number"),
+        ("Library.arem", "pub type Box<'a> = Box of 'a"),
+    ]);
+    assert_eq!(types(&fixture.check().unwrap()), ["Library.Box<Int>", "Int"]);
+    for declaration in ["type Box<'a> = Box of 'a", "pub opaque type Box<'a> = Box of 'a"] {
+        let fixture = Fixture::new(&[("Main.arem", "open Library\nlet value = Box 42"), ("Library.arem", declaration)]);
+        assert!(fixture.check().unwrap_err().diagnostic.message.contains("unbound value `Box`"));
+    }
+}
+
+#[test]
+fn public_interfaces_reject_private_types_including_inferred_signatures() {
+    for source in [
+        "type Hidden = Hidden of Int\npub let leak x = Hidden x",
+        "type Hidden = Hidden of Int\npub let consume (value : Hidden) = 1",
+        "type Hidden = Hidden of Int\npub type Leaky = Leaky of Hidden",
+        "type Hidden = Hidden of Int\npub trait Leaky { type Action<'a>; let consume : Hidden -> Int }",
+        "open Core.IO\nforeign type Hidden = rust \"std::io::Error\"\npub foreign leak : String -> IO<Unit> = rust \"__arem::write_line\" throws Hidden",
+        "open Core.IO\nforeign type Hidden = rust \"std::io::Error\"\npub foreign leak : String -> IO<Hidden> = rust \"external::leak\"",
+    ] {
+        let fixture = Fixture::new(&[("Main.arem", source)]);
+        let error = fixture.check().unwrap_err();
+        assert!(error.diagnostic.message.contains("public interface exposes private type"), "{source}\n{error}");
+    }
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Library\nlet answer = reveal (create 42)"),
+        ("Library.arem", "type Hidden = Hidden of Int\npub opaque type Public = Public of Hidden\npub let create x = Public (Hidden x)\npub let reveal value = match value with | Public hidden -> match hidden with | Hidden number -> number"),
+    ]);
+    assert_eq!(types(&fixture.check().unwrap()), ["Int"]);
+}
+
+#[test]
+fn foreign_and_trait_declarations_also_require_pub() {
+    for declaration in ["foreign copy : String -> IO<String> = rust \"std::convert::identity\"", "pub foreign copy : String -> IO<String> = rust \"std::convert::identity\""] {
+        let dependency = format!("open Core.IO\n{declaration}");
+        let fixture = Fixture::new(&[("Main.arem", "open Library\nlet action = copy \"text\""), ("Library.arem", &dependency)]);
+        assert_eq!(fixture.check().is_ok(), declaration.starts_with("pub"));
+    }
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Library\ntype Local<'a> = Local of 'a\nimpl Hidden for Local { type Action<'a> = Local<'a>; let pure value = Local value }"),
+        ("Library.arem", "trait Hidden { type Action<'a>; let pure : 'a -> Action<'a> }"),
+    ]);
+    assert!(fixture.check().unwrap_err().diagnostic.message.contains("unknown trait `Hidden`"));
+}
+
+#[test]
+fn private_monad_instances_do_not_pollute_unrelated_instance_selection() {
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Core.IO\nopen Library\nlet sequence action next = let* value = action in next value"),
+        ("Library.arem", "open Core.Monad\ntype Box<'a> = Box of 'a\nimpl Monad for Box { type Action<'a> = Box<'a>; let pure value = Box value; let bind action next = match action with | Box value -> next value }"),
+    ]);
+    assert_eq!(types(&fixture.check().unwrap()), ["IO<'a> -> ('a -> IO<'b>) -> IO<'b>"]);
 }

@@ -5,14 +5,16 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const HELP: &str = "aremc — Arem compiler (initial native Rust library subset)
+const HELP: &str = "aremc — Arem compiler (initial native Rust subsets)
 
 Usage: aremc --check [--source-root DIR] SOURCE.arem
        aremc --emit-rust [--source-root DIR] [-o FILE] SOURCE.arem
+       aremc --emit-rust-bin [--source-root DIR] [-o FILE] SOURCE.arem
 
 Options:
       --check            Check reachable modules and print entry binding types
       --emit-rust        Check and emit a native Rust library to stdout
+      --emit-rust-bin    Check and emit a native typed IO executable as Rust
   -o, --output FILE      Write emitted Rust to a new file (never overwrite)
       --source-root DIR  Import root (default: entry file's directory)
   -h, --help             Print help
@@ -20,9 +22,13 @@ Options:
 
 The initial Rust backend supports monomorphic first-order function bindings,
 primitive values, and source imports. The checker supports a broader subset.
-The Core standard library is bundled; open Core.Cmp or Core.Prelude explicitly.
-No code is executed. Traits, Rust imports, foreign calls, and the IO runtime
-are not implemented yet. Library modules do not need a main binding.";
+The Core standard library is bundled. Core.Prelude is opened by default;
+a leading unopen Core.Prelude opts out. Module APIs require pub declarations.
+No code is executed by the compiler. Executable emission supports deferred,
+reusable source-defined IO, Monad.bind let* sugar, explicit Rust foreign
+declarations, and typed catch. Borrowing, blanket Rust imports, inferred trait
+constraints and concurrency are not implemented yet.
+Library modules do not need a main binding; executables require IO<Unit> main.";
 
 fn main() -> ExitCode {
     match run(env::args_os().skip(1)) {
@@ -38,6 +44,7 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut path = None;
     let mut check = false;
     let mut emit = false;
+    let mut emit_bin = false;
     let mut output = None;
     let mut positional_only = false;
     let mut source_root = None;
@@ -62,6 +69,10 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             }
             if argument == "--emit-rust" {
                 emit = true;
+                continue;
+            }
+            if argument == "--emit-rust-bin" {
+                emit_bin = true;
                 continue;
             }
             if argument == "-o" || argument == "--output" {
@@ -96,11 +107,11 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             return Err("expected exactly one source file".into());
         }
     }
-    if check == emit {
-        return Err("select exactly one mode: --check or --emit-rust".into());
+    if usize::from(check) + usize::from(emit) + usize::from(emit_bin) != 1 {
+        return Err("select exactly one mode: --check, --emit-rust or --emit-rust-bin".into());
     }
     if check && output.is_some() {
-        return Err("--output requires --emit-rust".into());
+        return Err("--output requires --emit-rust or --emit-rust-bin".into());
     }
     let path = path.ok_or("missing source file; use --help for usage")?;
     if path.extension().is_none_or(|extension| extension != "arem") {
@@ -113,7 +124,12 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             println!("{} : {}", binding.name, binding.ty);
         }
     } else {
-        let rust = aremc::codegen::emit_rust(&checked).map_err(|error| error.to_string())?;
+        let rust = if emit_bin {
+            aremc::executable::emit_rust_bin(&checked)
+        } else {
+            aremc::codegen::emit_rust(&checked)
+        }
+        .map_err(|error| error.to_string())?;
         if let Some(output) = output {
             // Finish checking and lowering before creating output. create_new
             // also protects source files, symlinks, and earlier generated work.

@@ -1,0 +1,9 @@
+open Core.IO
+
+foreign write_file : String -> String -> IO<Unit> =
+  rust "std::fs::write" throws IoError
+
+-- A directory cannot be overwritten as a file. The typed handler recovers.
+let main : IO<Unit> =
+  catch (write_file "." "not directory contents")
+    (fun (error : IoError) -> print_line "Recovered from a file-write error")

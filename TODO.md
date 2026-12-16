@@ -18,7 +18,7 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Define the initial expression, binding, function, and type subset.
 - [x] Choose inferred types by default with optional annotations.
 - [ ] Define evaluation order, recursion, and runtime representation.
-- [x] Choose strict evaluation (exact argument order remains open).
+- [x] Choose strict, left-to-right evaluation and source-order top-level initialization.
 - [x] Set the entry point to `let main : IO<Unit> = ...`.
 - [x] Adopt snake_case value/function naming and `unsafe_perform_io`.
 - [x] Choose an IO monad, evaluated only through main in safe code.
@@ -53,7 +53,7 @@ user before treating a proposed syntax or semantic rule as settled.
 - [x] Cache dependencies and diagnose missing sources, cycles, and dependency errors.
 - [ ] Finalize visibility/re-export syntax and module-to-Rust name mapping.
 - [ ] Extend resolution and checking to imports, user-defined types, effects, and traits.
-- [ ] Emit Rust for one small end-to-end program.
+- [x] Emit Rust for one small end-to-end program.
 - [x] Emit native Rust libraries for monomorphic first-order functions across source modules.
 - [x] Add CLI input/output handling and nonzero failure exit codes for the implemented subset.
 - [x] Test tokens, precedence, types, diagnostics, and generated Rust for the initial subset.
@@ -64,15 +64,66 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Design and implement switch/match/case-style expressions with exhaustiveness checks.
 - [ ] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
 - [ ] Extend native lowering to polymorphism, higher-order functions, and partial applications.
-- [ ] Implement strict top-level value initialization and the IO executable entry point.
+- [x] Add native typed executable specialization for nonrecursive functions, higher-order values, and concrete partial applications.
+- [x] Implement strict top-level value initialization and the IO executable entry point.
 - [ ] Settle integer semantics, persistent-value sharing, and the public Rust module/ownership mapping.
+
+### IO and executable programs: initial slice
+
+Selected by the user. The initial IO instance is implemented; the revision below
+replaces the original private primitives and general let-operator proposal.
+
+- [x] Choose initial output-only actions: Core.IO.pure, bind, and print_line.
+- [x] Choose reusable actions, left-to-right evaluation, and fail-fast output errors.
+- [x] Choose --emit-rust-bin separately from existing Rust library emission.
+- [x] Choose dedicated let* sugar for Monad.bind, not lexical bind lookup or general operators.
+- [x] Choose Rust-style generic associated action types and initially support only the standard IO instance.
+- [x] Add source-defined Monad traits/instances with a unary generic associated Action type.
+- [ ] Infer and generalize generic Monad constraints.
+- [x] Add a first runnable example using the selected let* syntax.
+- [x] Specify captured-value sharing and cross-module initializer ordering.
+- [x] Implement deferred action construction and a runtime that evaluates `main`.
+- [x] Test effect ordering, action reuse, strict initialization, diagnostics, and compiled executables.
+- [x] Document approved semantics, examples, and remaining runtime limitations.
+- [ ] Add recursive executable specialization and polymorphic non-function values without erasing native types.
+
+### IO architecture revision (user-requested)
+
+The private-primitive bootstrap has been replaced. Do not give `Core.IO`
+exclusive compiler privileges or treat general let operators as a goal.
+
+- [x] Keep `unsafe_perform_io : IO<'a> -> 'a` as the explicitly unsafe runner.
+- [x] Require IO to be defined in ordinary Arem source, not a privileged builtin wrapper.
+- [x] Require general foreign declarations rather than an output-only special bridge.
+- [x] Treat `let*` as dedicated sugar for a monad's generic bind, not a user-defined operator.
+- [x] Specify ordinary wrapper type declarations, constructor access, and IO representation.
+- [x] Specify foreign declaration syntax, Rust paths/types, and deferred call semantics.
+- [x] Specify catchable IO exceptions and the mapping from Rust Result failures.
+- [x] Specify how source-defined Monad implementations supply generic bind.
+- [x] Replace private IO primitive injection with ordinary type/foreign/library facilities.
+- [x] Move pure/bind/output composition into Arem source using the unsafe runner internally.
+- [x] Test equivalent facilities in non-Core libraries, exception recovery, and deferred effects.
+- [x] Document the source-defined replacement and explicit interoperability limits in docs/ffi.md.
+- [ ] Extend single-constructor wrappers to algebraic variants and richer exhaustive matching.
+- [ ] Extend foreign declarations to borrowing, methods, generic layouts, and automatic dependency tooling.
+
+### Direct implementations, implicit Prelude, and explicit exports
+
+- [x] Replace the IO marker with `impl Monad for IO`, targeting the declared wrapper directly.
+- [x] Choose a file-wide, leading `unopen Core.Prelude` opt-out.
+- [x] Require explicit pub for let, type, trait, and foreign declarations.
+- [x] Export constructors with pub types unless opaque; reject public interfaces exposing private types.
+- [x] Open the existing Core.Prelude implicitly, with ordinary explicit Core opt-outs to avoid cycles.
+- [x] Enforce private-by-default imports and public Rust-library export roots.
+- [x] Migrate Core, examples, documentation, and tests to explicit public APIs.
+- [x] Test direct Monad targets, Prelude defaults/opt-outs, privacy, and compiled outputs.
 
 ## 3. Standard library (`Core`)
 
 - [x] Bundle registered Arem sources under the reserved `Core` import namespace.
 - [x] Use PascalCase source paths and child modules: Core.Bool, Core.Cmp, Core.Num, Core.Prelude.
 - [x] Add pure boolean, integer comparison, and numeric helper modules.
-- [x] Add an explicit bootstrap prelude without implicitly injecting value names.
+- [x] Add a default Prelude with a leading, file-wide unopen Core.Prelude opt-out.
 - [x] Share builtin type arities/native mappings between checking and lowering.
 - [x] Check and emit Core through the normal compiler pipeline.
 - [x] Test relocated compiler binaries, namespace isolation, boundary values, and strict calls.
@@ -81,11 +132,13 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Add Option/Result with algebraic types and pattern matching.
 - [ ] Add generic iterators, strings/collections, and formatting.
 - [ ] Add IO/IOVar/MVar APIs after safe effect/concurrency runtime support.
+- [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
 - [ ] Settle automatic prelude contents and long-term module/API compatibility.
 
 ## 4. Native trait system
 
 - [ ] Agree on trait/implementation syntax and the initial supported subset.
+- [x] Implement the approved unary associated-type/static-method subset and source-defined Monad dispatch.
 - [ ] Represent native and imported traits in name resolution and type checking.
 - [ ] Implement bounds, method resolution, and coherence checks.
 - [ ] Lower native trait declarations/implementations to Rust traits.

@@ -10,7 +10,7 @@ module. Ultimately track reachable functions, types, trait implementations,
 generic specializations, macro-generated items, and runtime support.
 
 - Library roots include the public exports required by the host. The current
-  backend conservatively roots every final own export of the entry file.
+  backend conservatively roots every final own `pub let` export of the entry file.
 - Executable roots will include `main` and the IO runtime it actually needs.
   Strict top-level initialization must retain its required execution and ordering.
 - Resolve definition identities before reachability so shadowed names, imports,
@@ -26,8 +26,13 @@ generic specializations, macro-generated items, and runtime support.
 
 **Implemented foundation:** native first-order function reachability, dead
 implementation-module omission, stable output, and recursive/shared-callee
-deduplication. Conditional edges remain conservative. Generic specialization,
-type/trait pruning, executable initialization, and macro references are future work.
+deduplication. Conditional edges remain conservative. A unified specialization
+graph, type/trait pruning, and macro references remain future work.
+
+The separate typed executable backend now specializes nonrecursive function
+definitions at use sites and preserves strict dependency/source-order
+initialization before running IO main. It does not yet provide a shared,
+deduplicated specialization graph, recursive specialization, or type/trait pruning.
 
 ## Switch / match / case expressions
 

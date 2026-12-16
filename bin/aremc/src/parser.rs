@@ -3,7 +3,10 @@
 use std::fmt;
 
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
-use crate::syntax::{Binding, Expr, ExprKind, Item, Module, Parameter, Type, TypeKind};
+use crate::syntax::{
+    Binding, Expr, ExprKind, ForeignDeclaration, Implementation, Item, Module, Parameter,
+    TraitDeclaration, Type, TypeDeclaration, TypeKind,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
@@ -124,8 +127,122 @@ impl Parser {
             if self.eat(&TokenKind::DoubleSemicolon) {
                 continue;
             }
+            let item_start = self.position().start;
+            let public = self.eat(&TokenKind::Pub);
+            if public && !matches!(self.peek(), Some(TokenKind::Let | TokenKind::Type | TokenKind::Opaque | TokenKind::Foreign | TokenKind::Trait)) {
+                return Err(self.error("pub applies only to module-level let, type, trait, or foreign declarations"));
+            }
             if self.peek() == Some(&TokenKind::Let) {
-                items.push(Item::Let(self.binding()?));
+                let mut binding = self.binding()?;
+                binding.public = public;
+                binding.span.start = item_start;
+                items.push(Item::Let(binding));
+            } else if matches!(self.peek(), Some(TokenKind::Type | TokenKind::Opaque)) {
+                let mut declaration = self.type_declaration(false)?;
+                declaration.public = public;
+                declaration.span.start = item_start;
+                items.push(Item::Type(declaration));
+            } else if self.peek() == Some(&TokenKind::Foreign) {
+                self.bump()?;
+                let start = item_start;
+                if self.peek() == Some(&TokenKind::Type) {
+                    let mut declaration = self.type_declaration(true)?;
+                    declaration.public = public;
+                    declaration.span.start = start;
+                    items.push(Item::Type(declaration));
+                } else {
+                    let name = self.identifier()?;
+                    self.expect(&TokenKind::Colon, ": after foreign name")?;
+                    let signature = self.type_expression()?;
+                    self.expect(&TokenKind::Equal, "= before Rust path")?;
+                    self.expect(&TokenKind::Rust, "rust")?;
+                    let rust = self.string_literal()?;
+                    let throws = if self.eat(&TokenKind::Throws) {
+                        Some(self.type_expression()?)
+                    } else {
+                        None
+                    };
+                    items.push(Item::Foreign(ForeignDeclaration {
+                        public,
+                        name,
+                        signature,
+                        rust,
+                        throws,
+                        span: Span {
+                            start,
+                            end: self.previous_end(),
+                        },
+                    }));
+                }
+            } else if self.peek() == Some(&TokenKind::Trait) {
+                self.bump()?;
+                let start = item_start;
+                let name = self.identifier()?;
+                self.expect(&TokenKind::LeftBrace, "{ after trait name")?;
+                self.expect(&TokenKind::Type, "associated type")?;
+                let associated = self.identifier()?;
+                let parameters = self.type_parameters()?;
+                if parameters.len() != 1 {
+                    return Err(self.error("initial traits require one unary associated type"));
+                }
+                self.eat(&TokenKind::Semicolon);
+                let mut methods = Vec::new();
+                while !self.eat(&TokenKind::RightBrace) {
+                    self.expect(&TokenKind::Let, "let method signature")?;
+                    let name = self.identifier()?;
+                    self.expect(&TokenKind::Colon, ": after method name")?;
+                    methods.push((name, self.type_expression()?));
+                    self.eat(&TokenKind::Semicolon);
+                }
+                items.push(Item::Trait(TraitDeclaration {
+                    public,
+                    name,
+                    associated,
+                    methods,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                }));
+            } else if self.peek() == Some(&TokenKind::Impl) {
+                let start = self.bump()?.span.start;
+                let trait_path = self.path()?;
+                self.expect(&TokenKind::For, "for")?;
+                let target = self.path()?;
+                self.expect(&TokenKind::LeftBrace, "{ after implementation target (generic impl parameters are not supported)")?;
+                self.expect(&TokenKind::Type, "associated type")?;
+                let associated = self.identifier()?;
+                let parameters = self.type_parameters()?;
+                if parameters.len() != 1 {
+                    return Err(
+                        self.error("initial implementations require one unary associated type")
+                    );
+                }
+                self.expect(&TokenKind::Equal, "= after associated type")?;
+                let action = self.type_expression()?;
+                self.eat(&TokenKind::Semicolon);
+                let mut methods = Vec::new();
+                while !self.eat(&TokenKind::RightBrace) {
+                    methods.push(self.binding()?);
+                    self.eat(&TokenKind::Semicolon);
+                }
+                items.push(Item::Impl(Implementation {
+                    trait_path,
+                    target,
+                    associated,
+                    parameter: parameters[0].clone(),
+                    action,
+                    methods,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                }));
+            } else if self.eat(&TokenKind::Unopen) {
+                if !items.is_empty() { return Err(self.error("unopen Core.Prelude must precede all other declarations")); }
+                let path = self.path()?;
+                if path != ["Core", "Prelude"] { return Err(self.error("only unopen Core.Prelude is supported")); }
+                items.push(Item::UnopenPrelude { span: Span { start: item_start, end: self.previous_end() } });
             } else if self.peek() == Some(&TokenKind::Open) {
                 let start = self.bump()?.span.start;
                 let rust = self.eat(&TokenKind::Rust);
@@ -143,6 +260,76 @@ impl Parser {
             }
         }
         Ok(Module { items })
+    }
+
+    fn string_literal(&mut self) -> Result<String, ParseError> {
+        let token = self.bump()?;
+        if let TokenKind::String(value) = token.kind {
+            Ok(value)
+        } else {
+            Err(ParseError {
+                span: token.span,
+                message: "expected a quoted Rust path".into(),
+            })
+        }
+    }
+
+    fn type_parameters(&mut self) -> Result<Vec<String>, ParseError> {
+        let mut parameters = Vec::new();
+        if self.eat(&TokenKind::Operator("<".into())) {
+            loop {
+                let token = self.bump()?;
+                let TokenKind::TypeVariable(name) = token.kind else {
+                    return Err(self.error("expected a type variable"));
+                };
+                if parameters.contains(&name) {
+                    return Err(self.error("duplicate type parameter"));
+                }
+                parameters.push(name);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.close_type_arguments()?;
+        }
+        Ok(parameters)
+    }
+
+    fn type_declaration(&mut self, foreign: bool) -> Result<TypeDeclaration, ParseError> {
+        let start = self.position().start;
+        let opaque = self.eat(&TokenKind::Opaque) || foreign;
+        self.expect(&TokenKind::Type, "type")?;
+        let name = self.identifier()?;
+        let parameters = self.type_parameters()?;
+        self.expect(&TokenKind::Equal, "= after type name")?;
+        let (constructor, payload, rust) = if foreign {
+            if !parameters.is_empty() {
+                return Err(self.error("generic foreign types are not supported yet"));
+            }
+            self.expect(&TokenKind::Rust, "rust")?;
+            (None, None, Some(self.string_literal()?))
+        } else {
+            let constructor = Some(self.identifier()?);
+            let payload = if self.eat(&TokenKind::Of) {
+                Some(self.type_expression()?)
+            } else {
+                None
+            };
+            (constructor, payload, None)
+        };
+        Ok(TypeDeclaration {
+            public: false,
+            name,
+            parameters,
+            opaque,
+            constructor,
+            payload,
+            rust,
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+        })
     }
 
     fn binding(&mut self) -> Result<Binding, ParseError> {
@@ -166,6 +353,7 @@ impl Parser {
         let value = Box::new(self.expression(0)?);
         let end = value.span.end;
         Ok(Binding {
+            public: false,
             name,
             recursive,
             parameters,
@@ -377,7 +565,32 @@ impl Parser {
 
     fn prefix(&mut self) -> Result<Expr, ParseError> {
         let start = self.position().start;
-        let kind = if self.peek() == Some(&TokenKind::Let) {
+        let kind = if self.eat(&TokenKind::LetBind) {
+            let parameter = self.parameter()?;
+            self.expect(&TokenKind::Equal, "= after let* parameter")?;
+            let action = Box::new(self.expression(0)?);
+            self.expect(&TokenKind::In, "in after let* action")?;
+            let body = Box::new(self.expression(0)?);
+            ExprKind::LetBind {
+                parameter,
+                action,
+                body,
+            }
+        } else if self.eat(&TokenKind::Match) {
+            let value = Box::new(self.expression(0)?);
+            self.expect(&TokenKind::With, "with")?;
+            self.eat(&TokenKind::Pipe);
+            let constructor = self.path()?;
+            let parameter = self.parameter()?;
+            self.expect(&TokenKind::Arrow, "-> after constructor pattern")?;
+            let body = Box::new(self.expression(0)?);
+            ExprKind::MatchWrapper {
+                value,
+                constructor,
+                parameter,
+                body,
+            }
+        } else if self.peek() == Some(&TokenKind::Let) {
             let binding = self.binding()?;
             self.expect(&TokenKind::In, "in after local binding")?;
             let body = Box::new(self.expression(0)?);
@@ -512,6 +725,85 @@ mod tests {
             function.kind,
             ExprKind::Name(vec!["unsafe_perform_io".into()])
         );
+    }
+
+    #[test]
+    fn let_bind_preserves_scopes_annotations_and_spans() {
+        let source =
+            "let program = let* (value : String) = action in let* _ = next value in finish";
+        let program = binding(source);
+        let ExprKind::LetBind {
+            parameter,
+            action,
+            body,
+        } = &program.value.kind
+        else {
+            panic!()
+        };
+        assert_eq!(parameter.name, "value");
+        assert!(parameter.annotation.is_some());
+        assert_eq!(&source[action.span.start..action.span.end], "action");
+        assert!(matches!(&body.kind, ExprKind::LetBind { .. }));
+        assert_eq!(
+            &source[program.value.span.start..program.value.span.end],
+            "let* (value : String) = action in let* _ = next value in finish"
+        );
+        for source in [
+            "let program = let* x action in x",
+            "let program = let* x = action",
+            "let program = let* = action in x",
+            "let program = let+ x = action in x",
+            "let (let*) action continuation = action",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn let_bind_tokens_require_adjacency_and_preserve_comment_priority() {
+        let tokens = lex("let* x = action -- comment\n in x").unwrap();
+        assert_eq!(tokens[0].kind, TokenKind::LetBind);
+        assert_eq!(tokens[0].span, Span { start: 0, end: 4 });
+        assert_eq!(lex("let *").unwrap()[0].kind, TokenKind::Let);
+        assert_eq!(lex("let-- comment").unwrap()[0].kind, TokenKind::Let);
+        let tokens = lex("let*-- comment\nx").unwrap();
+        assert_eq!(tokens[0].kind, TokenKind::LetBind);
+        assert_eq!(tokens.len(), 2);
+    }
+
+    #[test]
+    fn module_visibility_is_explicit_and_spans_include_pub() {
+        let source = "pub let rec public x = x\nlet private x = x\npub opaque type Box<'a> = Box of 'a\npub foreign type Error = rust \"std::io::Error\"\npub foreign output : String -> IO<Unit> = rust \"__arem::write_line\" throws Error\npub trait Monad { type Action<'a>; let pure : 'a -> Action<'a> }";
+        let module = parse(source).unwrap();
+        let Item::Let(public) = &module.items[0] else { panic!() };
+        let Item::Let(private) = &module.items[1] else { panic!() };
+        assert!(public.public && public.recursive);
+        assert!(!private.public);
+        assert!(source[public.span.start..public.span.end].starts_with("pub let rec"));
+        assert!(matches!(&module.items[2], Item::Type(value) if value.public && value.opaque));
+        assert!(matches!(&module.items[3], Item::Type(value) if value.public && value.rust.is_some()));
+        assert!(matches!(&module.items[4], Item::Foreign(value) if value.public));
+        assert!(matches!(&module.items[5], Item::Trait(value) if value.public));
+        for source in ["pub open Core.Num", "pub impl Monad for IO {}", "let x = pub let y = 1 in y", "pub type Box = pub Box"] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn prelude_opt_out_must_be_a_leading_file_directive() {
+        assert!(matches!(parse("-- comment\nunopen Core.Prelude\nlet x = 1").unwrap().items[0], Item::UnopenPrelude { .. }));
+        for source in ["let x = 1\nunopen Core.Prelude", "open Core.Num\nunopen Core.Prelude", "unopen Core.Prelude\nunopen Core.Prelude", "unopen Other"] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn implementations_target_type_declarations_without_generic_headers() {
+        let module = parse("impl Monad for IO { type Action<'a> = IO<'a>; let pure value = pure value; let bind action next = bind action next }").unwrap();
+        assert!(matches!(&module.items[0], Item::Impl(value) if value.target == ["IO"]));
+        for source in ["impl<'a> Monad for IO<'a> {}", "impl Monad for IO<Int> {}"] {
+            assert!(parse(source).is_err(), "{source}");
+        }
     }
 
     #[test]
@@ -690,7 +982,7 @@ mod tests {
             "let x = 1 @ 2",
             "let f ~x = x",
             "let f ?x = x",
-            "type t = T",
+            "type t = A | B",
         ] {
             assert!(parse(source).is_err(), "accepted {source:?}");
         }

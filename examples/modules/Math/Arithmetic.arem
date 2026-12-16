@@ -1,5 +1,5 @@
 (** Adds two numbers. *)
-let add x y = x + y
+pub let add x y = x + y
 
 (** Squares a number. *)
-let square x = x * x
+pub let square x = x * x

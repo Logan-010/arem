@@ -1,4 +1,6 @@
+unopen Core.Prelude
+
 (** Arem's standard library.
 
-    Open a child module such as Core.Cmp, or explicitly open Core.Prelude.
+    Open a child module such as Core.Cmp. Core.Prelude is opened by default.
     The root introduces no values by itself. *)

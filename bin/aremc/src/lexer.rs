@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
@@ -40,6 +40,15 @@ pub struct LexedSource {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TokenKind {
     Let,
+    LetBind,
+    Pub,
+    Unopen,
+    Opaque,
+    Foreign,
+    Trait,
+    Impl,
+    For,
+    Throws,
     Rec,
     In,
     Fun,
@@ -284,7 +293,19 @@ impl Lexer<'_> {
             self.bump();
         }
         match &self.source[start..self.offset] {
+            "let" if self.peek() == Some('*') => {
+                self.bump();
+                TokenKind::LetBind
+            }
             "let" => TokenKind::Let,
+            "pub" => TokenKind::Pub,
+            "unopen" => TokenKind::Unopen,
+            "opaque" => TokenKind::Opaque,
+            "foreign" => TokenKind::Foreign,
+            "trait" => TokenKind::Trait,
+            "impl" => TokenKind::Impl,
+            "for" => TokenKind::For,
+            "throws" => TokenKind::Throws,
             "rec" => TokenKind::Rec,
             "in" => TokenKind::In,
             "fun" => TokenKind::Fun,

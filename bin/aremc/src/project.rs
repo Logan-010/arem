@@ -125,6 +125,7 @@ pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, Project
         modules: BTreeMap::new(),
         order: Vec::new(),
         stack: Vec::new(),
+        in_memory: false,
     };
     loader.load_module(&entry_path)?;
     Ok(Project {
@@ -140,6 +141,18 @@ struct Loader {
     modules: BTreeMap<PathBuf, SourceModule>,
     order: Vec<PathBuf>,
     stack: Vec<PathBuf>,
+    in_memory: bool,
+}
+
+/// Check an AST with the same bundled Prelude and module rules as file inputs,
+/// but never resolve project imports against the process working directory.
+pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> {
+    let entry = PathBuf::from("Standalone.arem");
+    let mut loader = Loader { root: PathBuf::new(), modules: BTreeMap::new(), order: Vec::new(), stack: Vec::new(), in_memory: true };
+    loader.load_parsed(&entry, String::new(), syntax).map_err(|error| error.diagnostic)?;
+    let project = Project { source_root: loader.root, entry: entry.clone(), modules: loader.modules, order: loader.order };
+    let mut checked = crate::infer::check_project(&project).map_err(|error| error.diagnostic)?;
+    Ok(checked.remove(&entry).expect("checked standalone module"))
 }
 
 impl Loader {
@@ -159,6 +172,14 @@ impl Loader {
             source: Some(source.clone()),
             diagnostic: error.into(),
         })?;
+        self.load_parsed(path, source, syntax)
+    }
+
+    fn load_parsed(&mut self, path: &Path, source: String, mut syntax: Module) -> Result<(), ProjectError> {
+        let bundled = crate::stdlib::by_path(path);
+        if !matches!(syntax.items.first(), Some(Item::UnopenPrelude { .. })) {
+            syntax.items.insert(0, Item::Open { rust: false, path: vec!["Core".into(), "Prelude".into()], span: Span { start: 0, end: 0 } });
+        }
         let mut module = SourceModule {
             path: path.into(),
             source,
@@ -184,6 +205,9 @@ impl Loader {
                 })?;
                 PathBuf::from(core.path)
             } else {
+                if self.in_memory {
+                    return Err(module.error(Diagnostic { span: *span, message: "module loading requires the file-based checker (project::check_file or aremc --check)".into() }));
+                }
                 if bundled.is_some() {
                     return Err(module.error(Diagnostic {
                         span: *span,

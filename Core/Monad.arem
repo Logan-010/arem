@@ -1,0 +1,9 @@
+unopen Core.Prelude
+
+(** A monad supplies a generic action family and pure/bind operations.
+    let* is syntax sugar for this trait's bind method. *)
+pub trait Monad {
+  type Action<'a>;
+  let pure : 'a -> Action<'a>;
+  let bind : Action<'a> -> ('a -> Action<'b>) -> Action<'b>
+}

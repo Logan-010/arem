@@ -153,7 +153,7 @@ fn documented_rust_consumer_compiles_and_prints_the_expected_answer() {
 fn recursion_conditionals_arithmetic_and_local_scopes_execute_correctly() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
-        "let rec factorial n = if n = 0 then 1 else n * factorial (n - 1)\nlet adjust x = let x = x + 1 in let x = x * 2 in +x\nlet quotient x y = x / y\nlet neq x y = x <> y",
+        "pub let rec factorial n = if n = 0 then 1 else n * factorial (n - 1)\npub let adjust x = let x = x + 1 in let x = x * 2 in +x\npub let quotient x y = x / y\npub let neq x y = x <> y",
     )]);
     succeeds(fixture.run("assert_eq!(generated::factorial(6), 720); assert_eq!(generated::adjust(4), 10); assert_eq!(generated::quotient(9, 2), 4); assert!(generated::neq(1, 2));", false));
 }
@@ -163,11 +163,11 @@ fn strings_characters_unit_and_repeated_values_use_native_rust_types() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
         r#"
-let choose flag (a : String) (b : String) = if flag then a else b
-let reuse (text : String) = let a = choose true text text in choose false a text
-let text (_ : Unit) = "quote: \"\nslash: \\ λ"
-let character (_ : Unit) = 'λ'
-let unit (_ : Unit) = ()
+pub let choose flag (a : String) (b : String) = if flag then a else b
+pub let reuse (text : String) = let a = choose true text text in choose false a text
+pub let text (_ : Unit) = "quote: \"\nslash: \\ λ"
+pub let character (_ : Unit) = 'λ'
+pub let unit (_ : Unit) = ()
 "#,
     )]);
     succeeds(fixture.run(r#"assert_eq!(generated::reuse(String::from("hello")), "hello"); assert_eq!(generated::text(()), "quote: \"\nslash: \\ λ"); assert_eq!(generated::character(()), 'λ'); let _: () = generated::unit(());"#, false));
@@ -178,11 +178,11 @@ fn source_imports_lower_to_rust_modules_and_fully_applied_native_calls() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Math.Arithmetic\nlet calculate x = Math.Arithmetic.square (add x 1)",
+            "open Math.Arithmetic\npub let calculate x = Math.Arithmetic.square (add x 1)",
         ),
         (
             "Math/Arithmetic.arem",
-            "let add x y = x + y\nlet square x = x * x",
+            "pub let add x y = x + y\npub let square x = x * x",
         ),
     ]);
     succeeds(fixture.run("assert_eq!(generated::calculate(6), 49);", false));
@@ -193,10 +193,10 @@ fn opened_names_shadow_without_changing_earlier_calls_or_qualified_names() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open First\nlet before x = step x\nopen Second\nlet after x = step x\nlet qualified x = First.step x",
+            "open First\npub let before x = step x\nopen Second\npub let after x = step x\npub let qualified x = First.step x",
         ),
-        ("First.arem", "let step x = x + 1"),
-        ("Second.arem", "let step x = x + 2"),
+        ("First.arem", "pub let step x = x + 1"),
+        ("Second.arem", "pub let step x = x + 2"),
     ]);
     succeeds(fixture.run("assert_eq!(generated::before(0), 1); assert_eq!(generated::after(0), 2); assert_eq!(generated::qualified(0), 1);", false));
 }
@@ -205,14 +205,14 @@ fn opened_names_shadow_without_changing_earlier_calls_or_qualified_names() {
 fn function_and_parameter_shadowing_preserves_lexical_resolution() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
-        "let value x = x + 1\nlet prior x = value x\nlet value x = x + 2\nlet current x = value x\nlet local (value : Int) = value + 3\nlet apostrophe (x' : Int) = let y' = x' + 1 in y'",
+        "pub let value x = x + 1\npub let prior x = value x\npub let value x = x + 2\npub let current x = value x\npub let local (value : Int) = value + 3\npub let apostrophe (x' : Int) = let y' = x' + 1 in y'",
     )]);
     succeeds(fixture.run("assert_eq!(generated::prior(0), 1); assert_eq!(generated::value(0), 2); assert_eq!(generated::current(0), 2); assert_eq!(generated::local(0), 3); assert_eq!(generated::apostrophe(0), 1);", false));
 }
 
 #[test]
 fn rust_keywords_in_exported_names_are_raw_identifiers() {
-    let mut fixture = Fixture::new(&[("Main.arem", "let loop x = x + 1")]);
+    let mut fixture = Fixture::new(&[("Main.arem", "pub let loop x = x + 1")]);
     succeeds(fixture.run("assert_eq!(generated::r#loop(1), 2);", false));
 }
 
@@ -220,7 +220,7 @@ fn rust_keywords_in_exported_names_are_raw_identifiers() {
 fn boolean_operators_short_circuit_and_conditionals_do_not_evaluate_other_branches() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
-        "let and_safe x = false && (1 / x = 0)\nlet or_safe x = true || (1 / x = 0)\nlet branch x = if true then x else 1 / 0",
+        "pub let and_safe x = false && (1 / x = 0)\npub let or_safe x = true || (1 / x = 0)\npub let branch x = if true then x else 1 / 0",
     )]);
     succeeds(fixture.run("assert!(!generated::and_safe(0)); assert!(generated::or_safe(0)); assert_eq!(generated::branch(5), 5);", false));
 }
@@ -229,7 +229,7 @@ fn boolean_operators_short_circuit_and_conditionals_do_not_evaluate_other_branch
 fn integer_failures_are_checked_even_with_rust_overflow_checks_disabled() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
-        "let increment x = x + 1\nlet divide x y = x / y\nlet negate x = -x\nlet subtract x y = x - y\nlet multiply x y = x * y\nlet strict x = let unused = 1 / x in 42",
+        "pub let increment x = x + 1\npub let divide x y = x / y\npub let negate x = -x\npub let subtract x y = x - y\npub let multiply x y = x * y\npub let strict x = let unused = 1 / x in 42",
     )]);
     succeeds(fixture.run("assert!(std::panic::catch_unwind(|| generated::increment(i64::MAX)).is_err()); assert!(std::panic::catch_unwind(|| generated::divide(1, 0)).is_err()); assert!(std::panic::catch_unwind(|| generated::divide(i64::MIN, -1)).is_err()); assert!(std::panic::catch_unwind(|| generated::negate(i64::MIN)).is_err()); assert!(std::panic::catch_unwind(|| generated::subtract(i64::MIN, 1)).is_err()); assert!(std::panic::catch_unwind(|| generated::multiply(i64::MAX, 2)).is_err()); assert!(std::panic::catch_unwind(|| generated::strict(0)).is_err());", false));
 }
@@ -237,38 +237,38 @@ fn integer_failures_are_checked_even_with_rust_overflow_checks_disabled() {
 #[test]
 fn unsupported_checked_features_get_backend_diagnostics() {
     for (source, message) in [
-        ("let id x = x", "polymorphic functions"),
+        ("pub let id x = x", "polymorphic functions"),
         (
-            "let apply (f : Int -> Int) x = f x",
+            "pub let apply (f : Int -> Int) x = f x",
             "higher-order function types",
         ),
-        ("let answer = 42", "top-level values"),
+        ("pub let answer = 42", "top-level values"),
         (
-            "let add x y = x + y\nlet partial x = let f = add x in f 1",
+            "pub let add x y = x + y\npub let partial x = let f = add x in f 1",
             "partial",
         ),
         (
-            "let f x = let local y = y + 1 in local x",
+            "pub let f x = let local y = y + 1 in local x",
             "local function bindings",
         ),
         (
-            "let f x = let local = fun y -> y + 1 in local x",
+            "pub let f x = let local = fun y -> y + 1 in local x",
             "anonymous functions",
         ),
         (
-            "let add x y = x + y\nlet f x = let alias = add in alias x 1",
+            "pub let add x y = x + y\npub let f x = let alias = add in alias x 1",
             "first-class function values",
         ),
         (
-            "let a x = x + 1\nlet f x = (if true then a else a) x",
+            "pub let a x = x + 1\npub let f x = (if true then a else a) x",
             "only named",
         ),
         (
-            "let rec action (x : Unit) : IO<Unit> = action x",
-            "type `IO<Unit>`",
+            "pub type IO<'a> = IO of (Unit -> 'a)\npub let rec action (x : Unit) : IO<Unit> = action x",
+            "requires --emit-rust-bin",
         ),
         (
-            "let main : IO<Unit> = let rec loop x = loop x in loop ()",
+            "pub let main = let rec loop x = loop x in loop ()",
             "IO entry points",
         ),
     ] {
@@ -285,7 +285,7 @@ fn unsupported_checked_features_get_backend_diagnostics() {
 #[test]
 fn invalid_rust_export_names_are_diagnosed_not_silently_renamed() {
     for name in ["self", "crate", "super", "foo'"] {
-        let fixture = Fixture::new(&[("Main.arem", &format!("let {name} (x : Int) = x"))]);
+        let fixture = Fixture::new(&[("Main.arem", &format!("pub let {name} (x : Int) = x"))]);
         assert!(
             fixture
                 .emit()
@@ -300,8 +300,8 @@ fn invalid_rust_export_names_are_diagnosed_not_silently_renamed() {
 #[test]
 fn dependency_backend_errors_keep_the_original_source_location() {
     let fixture = Fixture::new(&[
-        ("Main.arem", "open Shared\nlet use x = Shared.id (x + 1)"),
-        ("Shared.arem", "let id x = x"),
+        ("Main.arem", "open Shared\npub let use x = Shared.id (x + 1)"),
+        ("Shared.arem", "pub let id x = x"),
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Shared.arem"));
@@ -311,8 +311,8 @@ fn dependency_backend_errors_keep_the_original_source_location() {
 #[test]
 fn output_is_deterministic_and_independent_of_absolute_source_paths() {
     let files = [
-        ("Main.arem", "open Shared\nlet use x = add x 1"),
-        ("Shared.arem", "let add x y = x + y"),
+        ("Main.arem", "open Shared\npub let use x = add x 1"),
+        ("Shared.arem", "pub let add x y = x + y"),
     ];
     let first = Fixture::new(&files);
     let second = Fixture::new(&files);
@@ -324,7 +324,7 @@ fn output_is_deterministic_and_independent_of_absolute_source_paths() {
 fn core_functions_compile_and_run_as_native_rust_without_external_dependencies() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
-        "open Core.Bool\nopen Core.Cmp\nopen Core.Num\nlet not_value value = Core.Bool.not value\nlet both a b = and_ a b\nlet either a b = or_ a b\nlet smaller a b = min a b\nlet larger a b = max a b\nlet magnitude value = abs value\nlet sign value = signum value",
+        "open Core.Bool\nopen Core.Cmp\nopen Core.Num\npub let not_value value = Core.Bool.not value\npub let both a b = and_ a b\npub let either a b = or_ a b\npub let smaller a b = min a b\npub let larger a b = max a b\npub let magnitude value = abs value\npub let sign value = signum value",
     )]);
     succeeds(fixture.run("assert!(!generated::not_value(true)); assert!(generated::not_value(false)); assert!(!generated::both(true, false)); assert!(generated::both(true, true)); assert!(generated::either(false, true)); assert!(!generated::either(false, false)); assert_eq!(generated::smaller(i64::MIN, i64::MAX), i64::MIN); assert_eq!(generated::larger(i64::MIN, i64::MAX), i64::MAX); assert_eq!(generated::magnitude(-42), 42); assert_eq!(generated::magnitude(0), 0); assert_eq!(generated::sign(i64::MIN), -1); assert_eq!(generated::sign(0), 0); assert_eq!(generated::sign(i64::MAX), 1); assert!(std::panic::catch_unwind(|| generated::magnitude(i64::MIN)).is_err());", true));
 }
@@ -339,7 +339,7 @@ fn core_prelude_example_emits_and_executes() {
 fn standard_boolean_functions_keep_strict_argument_evaluation() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
-        "open Core.Bool\nlet strict_and value = and_ false (1 / value = 0)\nlet strict_or value = or_ true (1 / value = 0)\nlet short_and value = false && (1 / value = 0)",
+        "open Core.Bool\npub let strict_and value = and_ false (1 / value = 0)\npub let strict_or value = or_ true (1 / value = 0)\npub let short_and value = false && (1 / value = 0)",
     )]);
     succeeds(fixture.run("assert!(std::panic::catch_unwind(|| generated::strict_and(0)).is_err()); assert!(std::panic::catch_unwind(|| generated::strict_or(0)).is_err()); assert!(!generated::short_and(0));", false));
 }
@@ -349,10 +349,10 @@ fn tree_shaking_omits_dead_imported_functions_and_entire_dead_modules() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Used\nopen Unused\nlet run x = Used.increment x",
+            "open Used\nopen Unused\npub let run x = Used.increment x",
         ),
-        ("Used.arem", "let increment x = x + 1\nlet dead x = x / 0"),
-        ("Unused.arem", "let polymorphic x = x"),
+        ("Used.arem", "pub let increment x = x + 1\npub let dead x = x / 0"),
+        ("Unused.arem", "pub let polymorphic x = x"),
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 2);
@@ -363,7 +363,7 @@ fn tree_shaking_omits_dead_imported_functions_and_entire_dead_modules() {
 
 #[test]
 fn core_prelude_emits_only_the_used_wrapper_and_its_implementation() {
-    let mut fixture = Fixture::new(&[("Main.arem", "open Core.Prelude\nlet bounded x = min x 10")]);
+    let mut fixture = Fixture::new(&[("Main.arem", "open Core.Prelude\npub let bounded x = min x 10")]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 3); // entry -> prelude min -> comparison min
     assert_eq!(rust.matches("mod __arem_module_").count(), 3);
@@ -376,7 +376,7 @@ fn core_prelude_emits_only_the_used_wrapper_and_its_implementation() {
 
 #[test]
 fn every_public_entry_export_is_a_tree_shaking_root() {
-    let fixture = Fixture::new(&[("Main.arem", "let first x = x + 1\nlet second x = x - 1")]);
+    let fixture = Fixture::new(&[("Main.arem", "pub let first x = x + 1\npub let second x = x - 1")]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 2);
     assert!(rust.contains("as r#first;"));
@@ -385,7 +385,7 @@ fn every_public_entry_export_is_a_tree_shaking_root() {
 
 #[test]
 fn shadowed_unreferenced_definitions_are_not_export_roots() {
-    let mut fixture = Fixture::new(&[("Main.arem", "let value x = x\nlet value x = x + 2")]);
+    let mut fixture = Fixture::new(&[("Main.arem", "pub let value x = x\npub let value x = x + 2")]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 1);
     assert!(!rust.contains("__arem_binding_0"));
@@ -395,10 +395,10 @@ fn shadowed_unreferenced_definitions_are_not_export_roots() {
 #[test]
 fn reachable_recursion_is_emitted_once_and_dead_recursion_is_omitted() {
     let mut fixture = Fixture::new(&[
-        ("Main.arem", "open Helpers\nlet run x = count x"),
+        ("Main.arem", "open Helpers\npub let run x = count x"),
         (
             "Helpers.arem",
-            "let rec count x = if x = 0 then 0 else count (x - 1)\nlet rec dead x = dead x",
+            "pub let rec count x = if x = 0 then 0 else count (x - 1)\npub let rec dead x = dead x",
         ),
     ]);
     assert_eq!(fixture.emit().unwrap().matches("pub fn ").count(), 2);
@@ -410,11 +410,11 @@ fn calls_in_unused_local_initializers_are_still_live_and_strict() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Helpers\nlet run x = let ignored = explode x in 42",
+            "open Helpers\npub let run x = let ignored = explode x in 42",
         ),
         (
             "Helpers.arem",
-            "let explode x = 1 / x\nlet unrelated x = x + 1",
+            "pub let explode x = 1 / x\npub let unrelated x = x + 1",
         ),
     ]);
     let rust = fixture.emit().unwrap();
@@ -426,8 +426,8 @@ fn calls_in_unused_local_initializers_are_still_live_and_strict() {
 #[test]
 fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
     let fixture = Fixture::new(&[
-        ("Main.arem", "open Broken\nlet run x = x + 1"),
-        ("Broken.arem", "let unused x = x + true"),
+        ("Main.arem", "open Broken\npub let run x = x + 1"),
+        ("Broken.arem", "pub let unused x = x + true"),
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Broken.arem"));
@@ -437,8 +437,8 @@ fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
 #[test]
 fn unsupported_top_level_initializers_are_not_silently_discarded() {
     let fixture = Fixture::new(&[
-        ("Main.arem", "open Helpers\nlet run x = x + 1"),
-        ("Helpers.arem", "let unused = 1 / 0"),
+        ("Main.arem", "open Helpers\npub let run x = x + 1"),
+        ("Helpers.arem", "pub let unused = 1 / 0"),
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Helpers.arem"));
@@ -450,9 +450,9 @@ fn conditional_call_edges_are_conservative_not_constant_folded() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Helpers\nlet run x = if true then live x else other x",
+            "open Helpers\npub let run x = if true then live x else other x",
         ),
-        ("Helpers.arem", "let live x = x + 1\nlet other x = x * 2"),
+        ("Helpers.arem", "pub let live x = x + 1\npub let other x = x * 2"),
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 3);
@@ -465,9 +465,9 @@ fn shared_callees_are_emitted_once_across_multiple_export_roots() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Shared\nlet first x = increment x\nlet second x = increment x",
+            "open Shared\npub let first x = increment x\npub let second x = increment x",
         ),
-        ("Shared.arem", "let increment x = x + 1"),
+        ("Shared.arem", "pub let increment x = x + 1"),
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 3);
@@ -483,10 +483,23 @@ fn parameter_shadowing_does_not_keep_an_unrelated_imported_function() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Shared\nlet run (increment : Int) = increment + 1",
+            "open Shared\npub let run (increment : Int) = increment + 1",
         ),
-        ("Shared.arem", "let increment x = x + 10"),
+        ("Shared.arem", "pub let increment x = x + 10"),
     ]);
     assert_eq!(fixture.emit().unwrap().matches("pub fn ").count(), 1);
     succeeds(fixture.run("assert_eq!(generated::run(41), 42);", false));
+}
+
+#[test]
+fn only_pub_entry_bindings_are_rust_exports_but_private_helpers_remain_callable() {
+    let mut fixture = Fixture::new(&[("Main.arem", "let hidden x = x + 1\nlet dead x = x * 100\npub let visible x = hidden x")]);
+    let rust = fixture.emit().unwrap();
+    assert!(rust.contains("as r#visible;"));
+    assert!(!rust.contains("as r#hidden;"));
+    assert!(!rust.contains("as r#dead;"));
+    assert_eq!(rust.matches("pub fn ").count(), 2);
+    succeeds(fixture.run("assert_eq!(generated::visible(41), 42);", true));
+    let fixture = Fixture::new(&[("Main.arem", "let hidden x = x + 1")]);
+    assert!(!fixture.emit().unwrap().contains("pub fn "));
 }

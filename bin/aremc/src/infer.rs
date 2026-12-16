@@ -1,6 +1,7 @@
-//! Let-polymorphic inference for the pure subset, including source imports.
+//! Let-polymorphic inference with source imports, nominal wrappers, explicit
+//! foreign signatures, and source-defined associated action families.
 //!
-//! Effects, foreign calls, user-defined types and traits are not implemented.
+//! General trait constraints and automatic Rust import discovery are deferred.
 //! In particular, an unknown name never acquires a guessed type.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,6 +12,9 @@ use crate::diagnostic::Diagnostic;
 use crate::lexer::Span;
 use crate::project::{Project, ProjectError};
 use crate::syntax::{self, Binding, Expr, ExprKind, Item, Module, TypeKind};
+
+mod declarations;
+pub use declarations::{DefinedType, MethodRef, MonadInstance, TraitDefinition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
@@ -85,7 +89,7 @@ impl Type {
                 }
             }
             Self::Named { name, arguments } => {
-                write!(f, "{name}")?;
+                write!(f, "{}", if name == "Core.IO.IO" { "IO" } else { name })?;
                 if !arguments.is_empty() {
                     write!(f, "<")?;
                     for (index, argument) in arguments.iter().enumerate() {
@@ -122,6 +126,7 @@ impl fmt::Display for Type {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedBinding {
+    pub public: bool,
     pub name: String,
     pub ty: Type,
     pub span: Span,
@@ -130,12 +135,22 @@ pub struct CheckedBinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedModule {
     pub bindings: Vec<CheckedBinding>,
+    /// Resolved expression and binding types, keyed by source byte spans.
+    pub expression_types: BTreeMap<Span, Type>,
+    pub binding_types: BTreeMap<Span, Type>,
+    pub types: BTreeMap<String, DefinedType>,
+    pub type_exports: BTreeMap<String, String>,
+    pub type_names: BTreeMap<Span, String>,
+    pub trait_exports: BTreeMap<String, String>,
+    pub bind_methods: BTreeMap<Span, MethodRef>,
+    pub foreign_errors: BTreeMap<Span, Type>,
 }
 
 #[derive(Clone)]
 struct Scheme {
     variables: BTreeSet<u32>,
     ty: Type,
+    constructor: Option<String>,
 }
 
 impl Scheme {
@@ -143,6 +158,7 @@ impl Scheme {
         Self {
             variables: BTreeSet::new(),
             ty,
+            constructor: None,
         }
     }
 }
@@ -152,9 +168,7 @@ type AnnotationVariables = BTreeMap<String, Type>;
 type Imports = BTreeMap<Vec<String>, Environment>;
 
 pub fn check(module: &Module) -> Result<CheckedModule, Diagnostic> {
-    Inferencer::default()
-        .module(module, &Imports::new(), true)
-        .map(|(checked, _)| checked)
+    crate::project::check_module(module.clone())
 }
 
 pub(crate) fn check_project(
@@ -163,16 +177,38 @@ pub(crate) fn check_project(
     // A shared allocator prevents type-variable ID collisions between files.
     let mut inferencer = Inferencer::default();
     let mut exports: BTreeMap<PathBuf, Environment> = BTreeMap::new();
-    let mut checked = BTreeMap::new();
+    let mut checked: BTreeMap<PathBuf, CheckedModule> = BTreeMap::new();
     for path in &project.order {
         let module = &project.modules[path];
+        inferencer.module_path = path.clone();
+        let relative = path.strip_prefix(&project.source_root).unwrap_or(path);
+        inferencer.module_name = relative
+            .with_extension("")
+            .to_string_lossy()
+            .replace('/', ".");
         let imports = module
             .dependencies
             .iter()
             .map(|(name, dependency)| (name.clone(), exports[dependency].clone()))
             .collect();
+        let type_imports = module
+            .dependencies
+            .iter()
+            .map(|(name, dependency)| (name.clone(), checked[dependency].type_exports.clone()))
+            .collect();
+        let trait_imports = module
+            .dependencies
+            .iter()
+            .map(|(name, dependency)| (name.clone(), checked[dependency].trait_exports.clone()))
+            .collect();
         let (result, module_exports) = inferencer
-            .module(&module.syntax, &imports, path == &project.entry)
+            .module(
+                &module.syntax,
+                &imports,
+                &type_imports,
+                &trait_imports,
+                path == &project.entry,
+            )
             .map_err(|diagnostic| module.error(diagnostic))?;
         exports.insert(path.clone(), module_exports);
         checked.insert(path.clone(), result);
@@ -184,6 +220,18 @@ pub(crate) fn check_project(
 struct Inferencer {
     next_variable: u32,
     substitutions: BTreeMap<u32, Type>,
+    expression_types: BTreeMap<Span, Type>,
+    binding_types: BTreeMap<Span, Type>,
+    module_path: PathBuf,
+    module_name: String,
+    types: BTreeMap<String, DefinedType>,
+    type_scope: BTreeMap<String, String>,
+    trait_scope: BTreeMap<String, String>,
+    traits: BTreeMap<String, TraitDefinition>,
+    instances: Vec<MonadInstance>,
+    bind_methods: BTreeMap<Span, MethodRef>,
+    foreign_errors: BTreeMap<Span, Type>,
+    type_names: BTreeMap<Span, String>,
 }
 
 impl Inferencer {
@@ -272,7 +320,11 @@ impl Inferencer {
                 variables.remove(variable);
             }
         }
-        Scheme { variables, ty }
+        Scheme {
+            variables,
+            ty,
+            constructor: None,
+        }
     }
 
     fn instantiate(&mut self, scheme: &Scheme) -> Type {
@@ -288,13 +340,20 @@ impl Inferencer {
         &mut self,
         module: &Module,
         imports: &Imports,
+        type_imports: &BTreeMap<Vec<String>, BTreeMap<String, String>>,
+        trait_imports: &BTreeMap<Vec<String>, BTreeMap<String, String>>,
         entry: bool,
     ) -> Result<(CheckedModule, Environment), Diagnostic> {
         let mut environment = Environment::new();
+        self.type_scope.clear();
+        self.trait_scope.clear();
         let mut exports = Environment::new();
+        let mut type_exports = BTreeMap::new();
+        let mut trait_exports = BTreeMap::new();
         let mut bindings = Vec::new();
         for item in &module.items {
             match item {
+                Item::UnopenPrelude { .. } => {}
                 Item::Open { rust, path, span } => {
                     if *rust {
                         return Err(self.error(
@@ -305,6 +364,16 @@ impl Inferencer {
                     let imported = imports.get(path).ok_or_else(|| self.error(*span,
                         "module loading requires the file-based checker (project::check_file or aremc --check)"))?;
                     let prefix = path.join(".");
+                    for (name, target) in &type_imports[path] {
+                        self.type_scope.insert(name.clone(), target.clone());
+                        self.type_scope
+                            .insert(format!("{prefix}.{name}"), target.clone());
+                    }
+                    for (name, target) in &trait_imports[path] {
+                        self.trait_scope.insert(name.clone(), target.clone());
+                        self.trait_scope
+                            .insert(format!("{prefix}.{name}"), target.clone());
+                    }
                     for (name, scheme) in imported {
                         environment.insert(name.clone(), scheme.clone());
                         environment.insert(format!("{prefix}.{name}"), scheme.clone());
@@ -322,7 +391,7 @@ impl Inferencer {
                         self.unify(
                             &ty,
                             &Type::Named {
-                                name: "IO".into(),
+                                name: "Core.IO.IO".into(),
                                 arguments: vec![Type::named("Unit")],
                             },
                             binding.span,
@@ -330,19 +399,85 @@ impl Inferencer {
                     }
                     let scheme = self.generalize(&environment, &ty);
                     bindings.push(CheckedBinding {
+                        public: binding.public,
                         name: binding.name.clone(),
                         ty: scheme.ty.clone(),
                         span: binding.span,
                     });
-                    exports.insert(binding.name.clone(), scheme.clone());
+                    if binding.public { exports.insert(binding.name.clone(), scheme.clone()); }
+                    else { exports.remove(&binding.name); }
                     environment.insert(binding.name.clone(), scheme);
+                }
+                Item::Type(declaration) => self.declare_type(
+                    declaration,
+                    &mut environment,
+                    &mut exports,
+                    &mut type_exports,
+                )?,
+                Item::Foreign(declaration) => {
+                    let ty = self.declare_foreign(declaration)?;
+                    self.binding_types.insert(declaration.span, ty.clone());
+                    let scheme = self.generalize(&environment, &ty);
+                    bindings.push(CheckedBinding {
+                        public: declaration.public,
+                        name: declaration.name.clone(),
+                        ty,
+                        span: declaration.span,
+                    });
+                    environment.insert(declaration.name.clone(), scheme.clone());
+                    if declaration.public { exports.insert(declaration.name.clone(), scheme); }
+                    else { exports.remove(&declaration.name); }
+                }
+                Item::Trait(declaration) => {
+                    let name = self.declare_trait(declaration)?;
+                    if declaration.public { trait_exports.insert(declaration.name.clone(), name); }
+                }
+                Item::Impl(implementation) => {
+                    self.declare_implementation(implementation, &environment)?
                 }
             }
         }
         for binding in &mut bindings {
             binding.ty = self.resolve(&binding.ty);
+            if binding.public { self.ensure_public_type(&binding.ty, binding.span)?; }
         }
-        Ok((CheckedModule { bindings }, exports))
+        for item in &module.items {
+            match item {
+                Item::Type(declaration) if declaration.public && !declaration.opaque => {
+                    let definition = &self.types[&self.type_names[&declaration.span]];
+                    if let Some(payload) = &definition.payload { self.ensure_public_type(payload, declaration.span)?; }
+                }
+                Item::Foreign(declaration) if declaration.public => {
+                    if let Some(error) = self.foreign_errors.get(&declaration.span) { self.ensure_public_type(error, declaration.span)?; }
+                }
+                Item::Trait(declaration) if declaration.public => {
+                    for ty in self.traits[&trait_exports[&declaration.name]].methods.values() { self.ensure_public_type(ty, declaration.span)?; }
+                }
+                _ => {}
+            }
+        }
+        let expression_types = std::mem::take(&mut self.expression_types)
+            .into_iter()
+            .map(|(span, ty)| (span, self.resolve(&ty)))
+            .collect();
+        let binding_types = std::mem::take(&mut self.binding_types)
+            .into_iter()
+            .map(|(span, ty)| (span, self.resolve(&ty)))
+            .collect();
+        Ok((
+            CheckedModule {
+                bindings,
+                expression_types,
+                binding_types,
+                types: self.types.clone(),
+                type_exports,
+                type_names: std::mem::take(&mut self.type_names),
+                trait_exports,
+                bind_methods: std::mem::take(&mut self.bind_methods),
+                foreign_errors: std::mem::take(&mut self.foreign_errors),
+            },
+            exports,
+        ))
     }
 
     fn binding(
@@ -377,7 +512,9 @@ impl Inferencer {
         if let Some(recursive_type) = recursive_type {
             self.unify(&recursive_type, &ty, binding.span)?;
         }
-        Ok(self.resolve(&ty))
+        let ty = self.resolve(&ty);
+        self.binding_types.insert(binding.span, ty.clone());
+        Ok(ty)
     }
 
     fn parameters(
@@ -427,16 +564,21 @@ impl Inferencer {
                 self.annotation(result, variables)?,
             )),
             TypeKind::Named { path, arguments } => {
-                if path.len() != 1 {
-                    return Err(self.error(
-                        annotation.span,
-                        "qualified type resolution is not implemented yet",
-                    ));
-                }
-                let name = &path[0];
-                let arity = crate::stdlib::builtin_type(name)
-                    .ok_or_else(|| self.error(annotation.span, format!("unknown type `{name}`")))?
-                    .arity;
+                let spelling = path.join(".");
+                let name = self
+                    .type_scope
+                    .get(&spelling)
+                    .cloned()
+                    .or_else(|| crate::stdlib::builtin_type(&spelling).map(|_| spelling.clone()))
+                    .ok_or_else(|| {
+                        self.error(annotation.span, format!("unknown type `{spelling}`"))
+                    })?;
+                let arity = self
+                    .types
+                    .get(&name)
+                    .map(|definition| definition.parameters.len())
+                    .or_else(|| crate::stdlib::builtin_type(&name).map(|ty| ty.arity))
+                    .ok_or_else(|| self.error(annotation.span, format!("unknown type `{name}`")))?;
                 if arguments.len() != arity {
                     return Err(self.error(
                         annotation.span,
@@ -447,7 +589,7 @@ impl Inferencer {
                     ));
                 }
                 Ok(Type::Named {
-                    name: name.clone(),
+                    name,
                     arguments: arguments
                         .iter()
                         .map(|ty| self.annotation(ty, variables))
@@ -464,7 +606,7 @@ impl Inferencer {
         annotations: &mut AnnotationVariables,
     ) -> Result<Type, Diagnostic> {
         let span = expression.span;
-        match &expression.kind {
+        let ty = match &expression.kind {
             ExprKind::Integer(_) => Ok(Type::named("Int")),
             ExprKind::String(_) => Ok(Type::named("String")),
             ExprKind::Character(_) => Ok(Type::named("Char")),
@@ -502,6 +644,75 @@ impl Inferencer {
                 let scheme = self.generalize(environment, &ty);
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), scheme);
+                self.expression(&local, body, annotations)
+            }
+            ExprKind::LetBind {
+                parameter,
+                action,
+                body,
+            } => {
+                let action_ty = self.expression(environment, action, annotations)?;
+                let value = self.fresh();
+                let mut local = environment.clone();
+                let parameter_ty =
+                    self.parameters(&mut local, std::slice::from_ref(parameter), annotations)?;
+                self.unify(&value, &parameter_ty[0], parameter.span)?;
+                let result = self.expression(&local, body, annotations)?;
+                let output = self.fresh();
+                let instance = self.select_monad(&action_ty, &result, span)?;
+                let action_type = Type::Named {
+                    name: instance.target.clone(),
+                    arguments: vec![value.clone()],
+                };
+                let result_type = Type::Named {
+                    name: instance.target.clone(),
+                    arguments: vec![output],
+                };
+                self.unify(&action_ty, &action_type, action.span)?;
+                self.unify(&result, &result_type, body.span)?;
+                let method = self.instantiate(&Scheme {
+                    variables: instance.variables,
+                    ty: instance.bind_type,
+                    constructor: None,
+                });
+                let expected = Type::function(
+                    action_type,
+                    Type::function(Type::function(value, result_type.clone()), result_type),
+                );
+                self.unify(&method, &expected, span)?;
+                self.bind_methods.insert(span, instance.bind);
+                Ok(self.resolve(&result))
+            }
+            ExprKind::MatchWrapper {
+                value,
+                constructor,
+                parameter,
+                body,
+            } => {
+                let name = constructor.join(".");
+                let scheme = environment.get(&name).ok_or_else(|| {
+                    self.error(span, format!("unknown or private constructor `{name}`"))
+                })?;
+                let nominal_constructor = scheme
+                    .constructor
+                    .clone()
+                    .ok_or_else(|| self.error(span, "pattern name is not a constructor"))?;
+                let constructor_type = self.instantiate(scheme);
+                let Type::Function(payload, result) = constructor_type else {
+                    return Err(self.error(span, "wrapper matching requires a unary constructor"));
+                };
+                let Type::Named { name: nominal, .. } = result.as_ref() else {
+                    return Err(self.error(span, "expected a constructor pattern"));
+                };
+                if nominal != &nominal_constructor {
+                    return Err(self.error(span, "pattern name is not a constructor"));
+                }
+                let value_ty = self.expression(environment, value, annotations)?;
+                self.unify(&value_ty, &result, value.span)?;
+                let mut local = environment.clone();
+                let parameter_types =
+                    self.parameters(&mut local, std::slice::from_ref(parameter), annotations)?;
+                self.unify(&payload, &parameter_types[0], parameter.span)?;
                 self.expression(&local, body, annotations)
             }
             ExprKind::If {
@@ -556,7 +767,9 @@ impl Inferencer {
                 self.unify(&ty, &expected, annotation.span)?;
                 Ok(self.resolve(&ty))
             }
-        }
+        }?;
+        self.expression_types.insert(span, ty.clone());
+        Ok(ty)
     }
 }
 
@@ -676,11 +889,14 @@ mod tests {
     #[test]
     fn constructors_and_arity_are_checked() {
         rejects("let f (x : Missing) = x", "unknown type");
-        rejects("let f (x : IO) = x", "expects 1 type argument");
+        rejects(
+            "type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO) = x",
+            "expects 1 type argument",
+        );
         rejects("let f (x : Int<Bool>) = x", "expects 0 type argument");
         assert_eq!(
-            types("let f (x : IO<IO<Unit>>) = x"),
-            ["IO<IO<Unit>> -> IO<IO<Unit>>"]
+            types("type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO<IO<Unit>>) = x"),
+            ["Standalone.IO<Standalone.IO<Unit>> -> Standalone.IO<Standalone.IO<Unit>>"]
         );
         assert_eq!(
             types("let f (x : IOVar<Int>) (y : MVar<Bool>) = y"),
@@ -734,14 +950,17 @@ mod tests {
         // Divergence can inhabit any result type; this checks only its type,
         // not termination or the existence of a runtime.
         assert_eq!(
-            types("let rec loop x = loop x\nlet main : IO<Unit> = loop ()"),
+            types("let rec loop x = loop x\nlet main = loop ()"),
             ["'a -> 'b", "IO<Unit>"]
         );
     }
 
     #[test]
     fn io_handles_cannot_be_unwrapped_by_pure_identity() {
-        rejects("let run (action : IO<Int>) : Int = action", "type mismatch");
+        rejects(
+            "type IO<'a> = IO of (Unit -> 'a)\nlet run (action : IO<Int>) : Int = action",
+            "type mismatch",
+        );
         rejects("let read (cell : IOVar<Int>) : Int = cell", "type mismatch");
         rejects("let x = unsafe_perform_io action", "unbound value");
     }
@@ -751,7 +970,7 @@ mod tests {
         rejects("open Module", "module loading");
         rejects("open rust Rayon.Prelude", "Rust imports");
         rejects("let x = Module.value", "unbound value `Module.value`");
-        rejects("let f (x : Module.Value) = x", "qualified type resolution");
+        rejects("let f (x : Module.Value) = x", "unknown type");
     }
 
     #[test]
@@ -777,6 +996,13 @@ mod tests {
             Type::function(Type::Variable(3), Type::Variable(99)),
         );
         assert_eq!(ty.to_string(), "'a -> 'b -> 'a");
+    }
+
+    #[test]
+    fn in_memory_check_uses_the_same_implicit_prelude_and_opt_out() {
+        assert_eq!(types("let answer = min (abs (-42)) 100"), ["Int"]);
+        rejects("unopen Core.Prelude\nlet answer = min 1 2", "unbound value `min`");
+        assert_eq!(types("unopen Core.Prelude\nopen Core.Cmp\nlet answer = min 1 2"), ["Int"]);
     }
 
     #[test]

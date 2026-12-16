@@ -1,0 +1,5 @@
+open Core.IO
+
+let main : IO<Unit> =
+  let* _ = print_line "Hello" in
+  print_line "Arem"
