@@ -1,11 +1,11 @@
 unopen Core.Prelude
 
 (** Returns the smaller of two integers.
-    This initial implementation is Int-specific; generic Ord bounds are planned. *)
-pub let min (left : Int) (right : Int) : Int =
+    This initial implementation is I32-specific; generic Ord bounds are planned. *)
+pub let min (left : I32) (right : I32) : I32 =
   if left <= right then left else right
 
 (** Returns the larger of two integers.
-    This initial implementation is Int-specific; generic Ord bounds are planned. *)
-pub let max (left : Int) (right : Int) : Int =
+    This initial implementation is I32-specific; generic Ord bounds are planned. *)
+pub let max (left : I32) (right : I32) : I32 =
   if left >= right then left else right

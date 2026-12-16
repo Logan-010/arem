@@ -1,0 +1,14 @@
+open Core.IO (print_line, pure)
+
+let rec factorial number =
+  if number = 0 then 1
+  else number * factorial (number - 1)
+
+let rec repeat count action =
+  if count = 0 then pure ()
+  else let* _ = action in repeat (count - 1) action
+
+let main =
+  if factorial 6 = 720 then
+    repeat 3 (print_line "Recursion works")
+  else pure ()

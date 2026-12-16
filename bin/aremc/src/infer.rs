@@ -15,9 +15,12 @@ use crate::syntax::{self, Binding, Expr, ExprKind, Item, Module, TypeKind};
 
 mod declarations;
 mod imports;
+mod numbers;
+mod patterns;
 pub use declarations::{DefinedType, MethodRef, MonadInstance, TraitDefinition};
+pub use patterns::CheckedPattern;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
     Variable(u32),
     Named { name: String, arguments: Vec<Type> },
@@ -141,6 +144,7 @@ pub struct CheckedModule {
     /// Resolved expression and binding types, keyed by source byte spans.
     pub expression_types: BTreeMap<Span, Type>,
     pub binding_types: BTreeMap<Span, Type>,
+    pub checked_patterns: BTreeMap<Span, CheckedPattern>,
     pub types: BTreeMap<String, DefinedType>,
     pub type_exports: BTreeMap<String, String>,
     pub type_names: BTreeMap<Span, String>,
@@ -225,6 +229,10 @@ struct Inferencer {
     substitutions: BTreeMap<u32, Type>,
     expression_types: BTreeMap<Span, Type>,
     binding_types: BTreeMap<Span, Type>,
+    checked_patterns: BTreeMap<Span, CheckedPattern>,
+    numeric_constraints: BTreeMap<u32, u16>,
+    numeric_literals: Vec<numbers::LiteralUse>,
+    pending_matches: Vec<patterns::PendingMatch>,
     module_path: PathBuf,
     module_name: String,
     types: BTreeMap<String, DefinedType>,
@@ -283,6 +291,7 @@ impl Inferencer {
                         format!("infinite type: a type variable occurs within {ty}"),
                     ));
                 }
+                self.numeric_binding(*id, ty, span)?;
                 self.substitutions.insert(*id, ty.clone());
                 Ok(())
             }
@@ -323,6 +332,10 @@ impl Inferencer {
                 variables.remove(variable);
             }
         }
+        // Numeric constraints are monomorphic until native trait bounds exist.
+        // Keep them weak, allowing later context in this module to determine
+        // their concrete type before final I32/F64 defaulting.
+        variables.retain(|variable| !self.numeric_constraints.contains_key(variable));
         Scheme {
             variables,
             ty,
@@ -361,16 +374,25 @@ impl Inferencer {
             match item {
                 Item::Open { .. } | Item::Unopen { .. } => {
                     let (path, selectors, span, hide) = match item {
-                        Item::Open { rust: true, span, .. } => {
+                        Item::Open {
+                            rust: true, span, ..
+                        } => {
                             return Err(self.error(
                                 *span,
                                 "Rust imports and foreign-call checking are not implemented yet",
                             ));
                         }
-                        Item::Open { path, selectors, span, .. } => {
-                            (path, selectors, span, false)
-                        }
-                        Item::Unopen { path, selectors, span } => (path, selectors, span, true),
+                        Item::Open {
+                            path,
+                            selectors,
+                            span,
+                            ..
+                        } => (path, selectors, span, false),
+                        Item::Unopen {
+                            path,
+                            selectors,
+                            span,
+                        } => (path, selectors, span, true),
                         _ => unreachable!(),
                     };
                     if hide && index == 0 && path == &["Core", "Prelude"] && selectors.is_none() {
@@ -387,7 +409,10 @@ impl Inferencer {
                         opened.insert(path.clone());
                     }
                     let imported = imports.get(path).ok_or_else(|| {
-                        self.error(*span, format!("module `{}` has not been opened", path.join(".")))
+                        self.error(
+                            *span,
+                            format!("module `{}` has not been opened", path.join(".")),
+                        )
                     })?;
                     let selected = self.select_imports(
                         path,
@@ -400,21 +425,35 @@ impl Inferencer {
                     let prefix = path.join(".");
                     for (name, target) in &type_imports[path] {
                         if !hide {
-                            self.type_scope.insert(format!("{prefix}.{name}"), target.clone());
+                            self.type_scope
+                                .insert(format!("{prefix}.{name}"), target.clone());
                         }
                         if selected.types.contains(name) {
                             imports::update_scope(
-                                &mut self.type_scope, &mut owners, 1, path, name, target, hide,
+                                &mut self.type_scope,
+                                &mut owners,
+                                1,
+                                path,
+                                name,
+                                target,
+                                hide,
                             );
                         }
                     }
                     for (name, target) in &trait_imports[path] {
                         if !hide {
-                            self.trait_scope.insert(format!("{prefix}.{name}"), target.clone());
+                            self.trait_scope
+                                .insert(format!("{prefix}.{name}"), target.clone());
                         }
                         if selected.traits.contains(name) {
                             imports::update_scope(
-                                &mut self.trait_scope, &mut owners, 2, path, name, target, hide,
+                                &mut self.trait_scope,
+                                &mut owners,
+                                2,
+                                path,
+                                name,
+                                target,
+                                hide,
                             );
                         }
                     }
@@ -425,7 +464,13 @@ impl Inferencer {
                         }
                         if selected.values.contains(name)
                             && imports::update_scope(
-                                &mut environment, &mut owners, 0, path, name, scheme, hide,
+                                &mut environment,
+                                &mut owners,
+                                0,
+                                path,
+                                name,
+                                scheme,
+                                hide,
                             )
                         {
                             changed.insert(name.clone());
@@ -458,8 +503,11 @@ impl Inferencer {
                         ty: scheme.ty.clone(),
                         span: binding.span,
                     });
-                    if binding.public { exports.insert(binding.name.clone(), scheme.clone()); }
-                    else { exports.remove(&binding.name); }
+                    if binding.public {
+                        exports.insert(binding.name.clone(), scheme.clone());
+                    } else {
+                        exports.remove(&binding.name);
+                    }
                     environment.insert(binding.name.clone(), scheme);
                     owners.remove(&(0, binding.name.clone()));
                 }
@@ -471,8 +519,8 @@ impl Inferencer {
                         &mut type_exports,
                     )?;
                     owners.remove(&(1, declaration.name.clone()));
-                    if let Some(name) = &declaration.constructor {
-                        owners.remove(&(0, name.clone()));
+                    for constructor in &declaration.constructors {
+                        owners.remove(&(0, constructor.name.clone()));
                     }
                 }
                 Item::Foreign(declaration) => {
@@ -487,34 +535,54 @@ impl Inferencer {
                     });
                     environment.insert(declaration.name.clone(), scheme.clone());
                     owners.remove(&(0, declaration.name.clone()));
-                    if declaration.public { exports.insert(declaration.name.clone(), scheme); }
-                    else { exports.remove(&declaration.name); }
+                    if declaration.public {
+                        exports.insert(declaration.name.clone(), scheme);
+                    } else {
+                        exports.remove(&declaration.name);
+                    }
                 }
                 Item::Trait(declaration) => {
                     let name = self.declare_trait(declaration)?;
                     owners.remove(&(2, declaration.name.clone()));
-                    if declaration.public { trait_exports.insert(declaration.name.clone(), name); }
+                    if declaration.public {
+                        trait_exports.insert(declaration.name.clone(), name);
+                    }
                 }
                 Item::Impl(implementation) => {
                     self.declare_implementation(implementation, &environment)?
                 }
             }
         }
+        self.finish_numbers()?;
+        self.finish_matches()?;
         for binding in &mut bindings {
             binding.ty = self.resolve(&binding.ty);
-            if binding.public { self.ensure_public_type(&binding.ty, binding.span)?; }
+            if binding.public {
+                self.ensure_public_type(&binding.ty, binding.span)?;
+            }
         }
         for item in &module.items {
             match item {
                 Item::Type(declaration) if declaration.public && !declaration.opaque => {
                     let definition = &self.types[&self.type_names[&declaration.span]];
-                    if let Some(payload) = &definition.payload { self.ensure_public_type(payload, declaration.span)?; }
+                    for constructor in &definition.constructors {
+                        if let Some(payload) = &constructor.payload {
+                            self.ensure_public_type(payload, declaration.span)?;
+                        }
+                    }
                 }
                 Item::Foreign(declaration) if declaration.public => {
-                    if let Some(error) = self.foreign_errors.get(&declaration.span) { self.ensure_public_type(error, declaration.span)?; }
+                    if let Some(error) = self.foreign_errors.get(&declaration.span) {
+                        self.ensure_public_type(error, declaration.span)?;
+                    }
                 }
                 Item::Trait(declaration) if declaration.public => {
-                    for ty in self.traits[&trait_exports[&declaration.name]].methods.values() { self.ensure_public_type(ty, declaration.span)?; }
+                    for ty in self.traits[&trait_exports[&declaration.name]]
+                        .methods
+                        .values()
+                    {
+                        self.ensure_public_type(ty, declaration.span)?;
+                    }
                 }
                 _ => {}
             }
@@ -527,12 +595,17 @@ impl Inferencer {
             .into_iter()
             .map(|(span, ty)| (span, self.resolve(&ty)))
             .collect();
+        let checked_patterns = std::mem::take(&mut self.checked_patterns)
+            .into_iter()
+            .map(|(span, pattern)| (span, pattern.resolve(self)))
+            .collect();
         Ok((
             CheckedModule {
                 import_values,
                 bindings,
                 expression_types,
                 binding_types,
+                checked_patterns,
                 types: self.types.clone(),
                 type_exports,
                 type_names: std::mem::take(&mut self.type_names),
@@ -671,7 +744,7 @@ impl Inferencer {
     ) -> Result<Type, Diagnostic> {
         let span = expression.span;
         let ty = match &expression.kind {
-            ExprKind::Integer(_) => Ok(Type::named("Int")),
+            ExprKind::Number(literal) => self.numeric_literal(literal, span),
             ExprKind::String(_) => Ok(Type::named("String")),
             ExprKind::Character(_) => Ok(Type::named("Char")),
             ExprKind::Boolean(_) => Ok(Type::named("Bool")),
@@ -747,37 +820,8 @@ impl Inferencer {
                 self.bind_methods.insert(span, instance.bind);
                 Ok(self.resolve(&result))
             }
-            ExprKind::MatchWrapper {
-                value,
-                constructor,
-                parameter,
-                body,
-            } => {
-                let name = constructor.join(".");
-                let scheme = environment.get(&name).ok_or_else(|| {
-                    self.error(span, format!("unknown or private constructor `{name}`"))
-                })?;
-                let nominal_constructor = scheme
-                    .constructor
-                    .clone()
-                    .ok_or_else(|| self.error(span, "pattern name is not a constructor"))?;
-                let constructor_type = self.instantiate(scheme);
-                let Type::Function(payload, result) = constructor_type else {
-                    return Err(self.error(span, "wrapper matching requires a unary constructor"));
-                };
-                let Type::Named { name: nominal, .. } = result.as_ref() else {
-                    return Err(self.error(span, "expected a constructor pattern"));
-                };
-                if nominal != &nominal_constructor {
-                    return Err(self.error(span, "pattern name is not a constructor"));
-                }
-                let value_ty = self.expression(environment, value, annotations)?;
-                self.unify(&value_ty, &result, value.span)?;
-                let mut local = environment.clone();
-                let parameter_types =
-                    self.parameters(&mut local, std::slice::from_ref(parameter), annotations)?;
-                self.unify(&payload, &parameter_types[0], parameter.span)?;
-                self.expression(&local, body, annotations)
+            ExprKind::Match { value, arms } => {
+                self.match_expression(environment, value, arms, annotations, span)
             }
             ExprKind::If {
                 condition,
@@ -798,18 +842,25 @@ impl Inferencer {
                     );
                 }
                 let ty = self.expression(environment, operand, annotations)?;
-                self.unify(&ty, &Type::named("Int"), operand.span)?;
-                Ok(Type::named("Int"))
+                self.restrict_numeric(
+                    &ty,
+                    if operator == "-" {
+                        crate::numeric::NEGATABLE
+                    } else {
+                        crate::numeric::NUMBERS
+                    },
+                    operand.span,
+                )?;
+                Ok(self.resolve(&ty))
             }
             ExprKind::Binary {
                 operator,
                 left,
                 right,
             } => {
-                let (operand, result) = match operator.as_str() {
-                    "+" | "-" | "*" | "/" => ("Int", "Int"),
-                    "=" | "<>" | "<" | ">" | "<=" | ">=" => ("Int", "Bool"),
-                    "&&" | "||" => ("Bool", "Bool"),
+                let boolean = match operator.as_str() {
+                    "+" | "-" | "*" | "/" | "=" | "<>" | "<" | ">" | "<=" | ">=" => false,
+                    "&&" | "||" => true,
                     _ => {
                         return Err(
                             self.error(span, format!("unsupported binary operator `{operator}`"))
@@ -817,10 +868,20 @@ impl Inferencer {
                     }
                 };
                 let left_type = self.expression(environment, left, annotations)?;
-                self.unify(&left_type, &Type::named(operand), left.span)?;
                 let right_type = self.expression(environment, right, annotations)?;
-                self.unify(&right_type, &Type::named(operand), right.span)?;
-                Ok(Type::named(result))
+                if boolean {
+                    self.unify(&left_type, &Type::named("Bool"), left.span)?;
+                    self.unify(&right_type, &Type::named("Bool"), right.span)?;
+                } else {
+                    self.restrict_numeric(&left_type, crate::numeric::NUMBERS, left.span)?;
+                    self.restrict_numeric(&right_type, crate::numeric::NUMBERS, right.span)?;
+                    self.unify(&left_type, &right_type, right.span)?;
+                }
+                Ok(if matches!(operator.as_str(), "+" | "-" | "*" | "/") {
+                    self.resolve(&left_type)
+                } else {
+                    Type::named("Bool")
+                })
             }
             ExprKind::Annotated {
                 expression,
@@ -868,11 +929,11 @@ mod tests {
     fn literal_and_arithmetic_types() {
         assert_eq!(
             types("let a = 1 + 2 * 3\nlet b = true\nlet c = \"λ\"\nlet d = 'x'\nlet e = ()"),
-            ["Int", "Bool", "String", "Char", "Unit"]
+            ["I32", "Bool", "String", "Char", "Unit"]
         );
         assert_eq!(
             types("let compare x y = x <= y\nlet negative x = -x\nlet both a b = a && b"),
-            ["Int -> Int -> Bool", "Int -> Int", "Bool -> Bool -> Bool"]
+            ["I32 -> I32 -> Bool", "I32 -> I32", "Bool -> Bool -> Bool"]
         );
     }
 
@@ -880,7 +941,7 @@ mod tests {
     fn polymorphic_identity_has_independent_instantiations() {
         assert_eq!(
             types("let id x = x\nlet a = id 1\nlet b = id true\nlet c = id \"text\""),
-            ["'a -> 'a", "Int", "Bool", "String"]
+            ["'a -> 'a", "I32", "Bool", "String"]
         );
     }
 
@@ -888,7 +949,7 @@ mod tests {
     fn local_let_polymorphism_and_higher_order_functions() {
         assert_eq!(
             types("let x = let id x = x in let ignored = id true in id 1"),
-            ["Int"]
+            ["I32"]
         );
         assert_eq!(
             types("let compose f g x = f (g x)"),
@@ -916,7 +977,7 @@ mod tests {
     fn recursion_is_monomorphic_within_its_definition() {
         assert_eq!(
             types("let rec factorial n = if n = 0 then 1 else n * factorial (n - 1)"),
-            ["Int -> Int"]
+            ["I32 -> I32"]
         );
         assert_eq!(types("let rec loop = fun x -> loop x"), ["'a -> 'b"]);
         rejects(
@@ -930,12 +991,12 @@ mod tests {
     fn annotations_constrain_parameters_results_and_expressions() {
         assert_eq!(
             types(
-                "let id (x : 'a) : 'a = x\nlet add (x : Int) : Int = x + 1\nlet a = (true : Bool)"
+                "let id (x : 'a) : 'a = x\nlet add (x : I32) : I32 = x + 1\nlet a = (true : Bool)"
             ),
-            ["'a -> 'a", "Int -> Int", "Bool"]
+            ["'a -> 'a", "I32 -> I32", "Bool"]
         );
-        rejects("let f (x : Int) : Bool = x", "type mismatch");
-        rejects("let x = (true : Int)", "type mismatch");
+        rejects("let f (x : I32) : Bool = x", "type mismatch");
+        rejects("let x = (true : I32)", "type mismatch");
         rejects(
             "let f (x : 'a) (y : 'a) = if x then y + 1 else 0",
             "type mismatch",
@@ -946,7 +1007,7 @@ mod tests {
     fn annotation_variables_are_local_to_each_binding() {
         assert_eq!(
             types("let a (x : 'a) = x + 1\nlet b (x : 'a) = if x then 1 else 0"),
-            ["Int -> Int", "Bool -> Int"]
+            ["I32 -> I32", "Bool -> I32"]
         );
     }
 
@@ -957,31 +1018,31 @@ mod tests {
             "type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO) = x",
             "expects 1 type argument",
         );
-        rejects("let f (x : Int<Bool>) = x", "expects 0 type argument");
+        rejects("let f (x : I32<Bool>) = x", "expects 0 type argument");
         assert_eq!(
             types("type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO<IO<Unit>>) = x"),
             ["Standalone.IO<Standalone.IO<Unit>> -> Standalone.IO<Standalone.IO<Unit>>"]
         );
         assert_eq!(
-            types("let f (x : IOVar<Int>) (y : MVar<Bool>) = y"),
-            ["IOVar<Int> -> MVar<Bool> -> MVar<Bool>"]
+            types("let f (x : IOVar<I32>) (y : MVar<Bool>) = y"),
+            ["IOVar<I32> -> MVar<Bool> -> MVar<Bool>"]
         );
     }
 
     #[test]
     fn function_type_annotations() {
         assert_eq!(
-            types("let apply (f : Int -> Bool) x = f x"),
-            ["(Int -> Bool) -> Int -> Bool"]
+            types("let apply (f : I32 -> Bool) x = f x"),
+            ["(I32 -> Bool) -> I32 -> Bool"]
         );
-        rejects("let x : Int -> Bool = fun x -> x + 1", "type mismatch");
+        rejects("let x : I32 -> Bool = fun x -> x + 1", "type mismatch");
     }
 
     #[test]
     fn lexical_scopes_shadow_without_leaking() {
         assert_eq!(
             types("let x = 1\nlet y = let x = true in x\nlet z = x + 1\nlet x = x + 2"),
-            ["Int", "Bool", "Int", "Int"]
+            ["I32", "Bool", "I32", "I32"]
         );
         rejects(
             "let x = let hidden = 1 in hidden\nlet y = hidden",
@@ -994,7 +1055,7 @@ mod tests {
     #[test]
     fn duplicate_parameters_are_diagnosed_but_wildcards_can_repeat() {
         rejects("let f x x = x", "duplicate parameter");
-        assert_eq!(types("let f _ _ = 1"), ["'a -> 'b -> Int"]);
+        assert_eq!(types("let f _ _ = 1"), ["'a -> 'b -> I32"]);
     }
 
     #[test]
@@ -1022,10 +1083,10 @@ mod tests {
     #[test]
     fn io_handles_cannot_be_unwrapped_by_pure_identity() {
         rejects(
-            "type IO<'a> = IO of (Unit -> 'a)\nlet run (action : IO<Int>) : Int = action",
+            "type IO<'a> = IO of (Unit -> 'a)\nlet run (action : IO<I32>) : I32 = action",
             "type mismatch",
         );
-        rejects("let read (cell : IOVar<Int>) : Int = cell", "type mismatch");
+        rejects("let read (cell : IOVar<I32>) : I32 = cell", "type mismatch");
         rejects("let x = unsafe_perform_io action", "unbound value");
     }
 
@@ -1048,7 +1109,7 @@ mod tests {
     fn example_and_empty_library_modules_check_without_main() {
         assert_eq!(
             types(include_str!("../../../examples/Math.arem")),
-            ["Int -> Int -> Int", "Int -> Int"]
+            ["I32 -> I32 -> I32", "I32 -> I32"]
         );
         assert!(crate::check("").unwrap().bindings.is_empty());
     }
@@ -1064,9 +1125,15 @@ mod tests {
 
     #[test]
     fn in_memory_check_uses_the_same_implicit_prelude_and_opt_out() {
-        assert_eq!(types("let answer = min (abs (-42)) 100"), ["Int"]);
-        rejects("unopen Core.Prelude\nlet answer = min 1 2", "unbound value `min`");
-        assert_eq!(types("unopen Core.Prelude\nopen Core.Cmp\nlet answer = min 1 2"), ["Int"]);
+        assert_eq!(types("let answer = min (abs (-42)) 100"), ["I32"]);
+        rejects(
+            "unopen Core.Prelude\nlet answer = min 1 2",
+            "unbound value `min`",
+        );
+        assert_eq!(
+            types("unopen Core.Prelude\nopen Core.Cmp\nlet answer = min 1 2"),
+            ["I32"]
+        );
     }
 
     #[test]

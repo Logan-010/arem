@@ -18,6 +18,237 @@ fn selective_imports_and_unopen_compile_with_definition_site_scopes() {
 }
 
 #[test]
+fn recursive_arithmetic_and_curried_partial_applications_execute() {
+    Fixture::new(r#"
+open Core.IO
+let rec factorial n = if n = 0 then 1 else n * factorial (n - 1)
+let rec sum count total = if count = 0 then total else sum (count - 1) (total + count)
+let partial : I32 -> I32 = sum 10
+let main = if factorial 6 = 720 && partial 0 = 55 then print_line "recursive arithmetic" else pure ()
+"#).stdout("recursive arithmetic\n");
+}
+
+#[test]
+fn recursive_function_literals_and_parameter_shadowing_work() {
+    Fixture::new(
+        r#"
+open Core.IO
+let rec count = fun n -> if n = 0 then "literal" else count (n - 1)
+let rec annotated = (fun n -> if n = 0 then "annotated" else annotated (n - 1) : I32 -> String)
+let rec shadow shadow = shadow + 1
+let main = let* _ = print_line (count 4) in
+  let* _ = print_line (annotated 4) in
+  if shadow 2 = 3 then print_line "parameter" else pure ()
+"#,
+    )
+    .stdout("literal\nannotated\nparameter\n");
+}
+
+#[test]
+fn local_recursive_functions_capture_definition_site_values() {
+    Fixture::new(
+        r#"
+open Core.IO
+let make text =
+  let rec repeat count = if count = 0 then text else repeat (count - 1) in
+  repeat
+let first : I32 -> String = make "first"
+let second : I32 -> String = make "second"
+let text = "wrong"
+let main = let* _ = print_line (first 3) in print_line (second 3)
+"#,
+    )
+    .stdout("first\nsecond\n");
+}
+
+#[test]
+fn recursive_names_keep_their_original_binding_after_shadowing() {
+    Fixture::new(
+        r#"
+open Core.IO
+let rec render n = if n = 0 then "original" else render (n - 1)
+let saved : I32 -> String = render
+let render _ = "replacement"
+let main = let* _ = print_line (saved 5) in print_line (render ())
+"#,
+    )
+    .stdout("original\nreplacement\n");
+}
+
+#[test]
+fn recursive_functions_specialize_at_multiple_concrete_types() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+let rec repeat count value = if count = 0 then value else repeat (count - 1) value
+let main = if repeat 3 42 = 42 && repeat 2 true then print_line (repeat 4 "polymorphic") else pure ()
+"#,
+    );
+    let code = fixture.emit().unwrap();
+    assert_eq!(code.matches("fn __arem_recursive_").count(), 3);
+    fixture.stdout("polymorphic\n");
+}
+
+#[test]
+fn recursive_specializations_are_deduplicated_but_unused_definitions_are_not_lowered() {
+    let source = r#"
+open Core.IO
+let rec unused value = unused value
+let rec repeat count = if count = 0 then "deduplicated" else repeat (count - 1)
+let main = let* _ = print_line (repeat 2) in print_line (repeat 3)
+"#;
+    let mut fixture = Fixture::new(source);
+    let code = fixture.emit().unwrap();
+    assert_eq!(code.matches("fn __arem_recursive_").count(), 1);
+    assert_eq!(code, Fixture::new(source).emit().unwrap());
+    assert!(!code.contains("RefCell"));
+    assert!(!code.contains("Rc::new_cyclic"));
+    fixture.stdout("deduplicated\ndeduplicated\n");
+}
+
+#[test]
+fn imported_recursive_functions_preserve_private_helpers_and_captured_values() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+open Library (repeat)
+let text = "wrong"
+let main = let* _ = print_line (repeat 4) in print_line (Library.repeat 2)
+"#,
+    );
+    fixture.write("Library.arem", "let text = \"dependency\"\nlet helper value = text\npub let rec repeat count = if count = 0 then helper () else repeat (count - 1)");
+    assert_eq!(
+        fixture
+            .emit()
+            .unwrap()
+            .matches("fn __arem_recursive_")
+            .count(),
+        1
+    );
+    fixture.stdout("dependency\ndependency\n");
+}
+
+#[test]
+fn higher_order_recursive_calls_and_captured_helpers_work() {
+    Fixture::new(
+        r#"
+open Core.IO
+let invoke f x = f x
+let make text =
+  let helper _ = text in
+  let rec repeat count = if count = 0 then helper () else invoke repeat (count - 1) in
+  repeat
+let main = print_line (make "higher order" 6)
+"#,
+    )
+    .stdout("higher order\n");
+}
+
+#[test]
+fn recursion_captures_match_payloads_and_whole_value_bindings() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Option
+let make option = match option with
+| Some text -> (let rec repeat count = if count = 0 then text else repeat (count - 1) in repeat)
+| None -> fun (_ : I32) -> "none"
+let whole option = match option with
+| original -> (let rec repeat count = if count = 0 then original else repeat (count - 1) in repeat)
+let main = let* _ = print_line (make (Some "payload") 4) in
+  print_line (Core.Option.unwrap_or (whole (Some "whole") 4) "wrong")
+"#,
+    )
+    .stdout("payload\nwhole\n");
+}
+
+#[test]
+fn nested_recursion_can_reference_an_enclosing_recursive_function() {
+    Fixture::new(
+        r#"
+open Core.IO
+let rec outer n =
+  let rec inner count = if count = 0 then 1 else outer (n - 1) + inner (count - 1) in
+  if n = 0 then 1 else inner 2
+let main = if outer 3 = 15 then print_line "nested recursion" else pure ()
+"#,
+    )
+    .stdout("nested recursion\n");
+}
+
+#[test]
+fn recursive_actions_defer_effects_and_are_reusable() {
+    Fixture::new(
+        r#"
+open Core.IO
+let rec repeat count = if count = 0 then pure () else
+  let* _ = print_line "step" in repeat (count - 1)
+let action = repeat 2
+let unused = repeat 5
+let initialized = unsafe_perform_io (print_line "initialized")
+let main = let* _ = action in action
+"#,
+    )
+    .stdout("initialized\nstep\nstep\nstep\nstep\n");
+}
+
+#[test]
+fn runtime_recursion_is_not_the_compile_time_specialization_limit() {
+    Fixture::new(
+        r#"
+open Core.IO
+let rec descend count = if count = 0 then "finished" else descend (count - 1)
+let main = print_line (descend 512)
+"#,
+    )
+    .stdout("finished\n");
+}
+
+#[test]
+fn recursive_nontermination_is_emitted_without_running_the_program() {
+    let mut fixture =
+        Fixture::new("open Core.IO\nlet rec loop value = loop value\nlet main = loop ()");
+    // Compile only: running this program would intentionally diverge.
+    fixture.compile();
+}
+
+#[test]
+fn recursive_errors_keep_typed_catch_and_fail_fast_semantics() {
+    Fixture::new(
+        r#"
+open Core.IO
+foreign type MissingEnv = rust "std::env::VarError"
+foreign read_var : String -> IO<String> = rust "std::env::var" throws MissingEnv
+let rec descend count = if count = 0 then
+  let* _ = read_var "=" in print_line "never"
+  else descend (count - 1)
+let main = catch (descend 5) (fun (_ : MissingEnv) -> print_line "caught recursive error")
+"#,
+    )
+    .stdout("caught recursive error\n");
+}
+
+#[test]
+fn recursive_initialization_is_strict_and_happens_before_main() {
+    Fixture::new(r#"
+open Core.IO
+let rec descend count = if count = 0 then unsafe_perform_io (print_line "initializer") else descend (count - 1)
+let main = print_line "main"
+let strict = descend 3
+"#).stdout("initializer\nmain\n");
+    let output = Fixture::new("open Core.IO\nlet rec fail count = if count = 0 then 1 / 0 else fail (count - 1)\nlet strict = fail 3\nlet main = print_line \"never\"").run();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("division by zero"));
+}
+
+#[test]
+fn recursive_example_compiles_and_runs() {
+    Fixture::new(include_str!("../../../examples/Recursive.arem"))
+        .stdout("Recursion works\nRecursion works\nRecursion works\n");
+}
+
+#[test]
 fn implementation_headers_check_arity_declarations_and_specialization() {
     let body = "{ type Action<'b> = Box<'b>; let pure value = Box value; let bind action next = match action with | Box value -> next value }";
     for (header, message) in [
@@ -29,7 +260,7 @@ fn implementation_headers_check_arity_declarations_and_specialization() {
             Some("undeclared type variable"),
         ),
         (
-            "impl Monad for Box<Int>",
+            "impl Monad for Box<I32>",
             Some("specialized implementations are not supported"),
         ),
         (
@@ -154,7 +385,7 @@ fn continuation_is_not_called_until_execution_and_bind_is_not_lexical() {
 
 #[test]
 fn polymorphic_higher_order_helpers_and_partial_applications_are_typed() {
-    Fixture::new("open Core.IO\nlet id x = x\nlet apply f x = f x\nlet choose a b = a\nlet first : Int -> String = choose \"hello\"\nlet main = let number = id 42 in let truth = id true in print_line (apply first number)")
+    Fixture::new("open Core.IO\nlet id x = x\nlet apply f x = f x\nlet choose a b = a\nlet first : I32 -> String = choose \"hello\"\nlet main = let number = id 42 in let truth = id true in print_line (apply first number)")
         .stdout("hello\n");
     Fixture::new("open Core.IO\nlet keep message = let inner n = if n > 0 then message else \"empty\" in inner\nlet saved = keep \"λ\"\nlet main = let* f = pure saved in print_line (f 2)")
         .stdout("λ\n");
@@ -186,7 +417,7 @@ fn typed_let_bind_parameters_do_not_leak_into_action_scope() {
         .emit()
         .unwrap_err();
     assert!(error.contains("unbound value `x`"), "{error}");
-    let error = Fixture::new("open Core.IO\nlet main = let* (x : Int) = pure true in pure ()")
+    let error = Fixture::new("open Core.IO\nlet main = let* (x : I32) = pure true in pure ()")
         .emit()
         .unwrap_err();
     assert!(error.contains("type mismatch"), "{error}");
@@ -211,7 +442,7 @@ fn shared_dependency_initializers_are_emitted_once() {
         "Shared.arem",
         "open Core.IO\nlet marker = 81234567\npub let action = print_line \"shared\"",
     );
-    assert_eq!(fixture.emit().unwrap().matches("81234567_i64").count(), 1);
+    assert_eq!(fixture.emit().unwrap().matches("81234567_i32").count(), 1);
     fixture.stdout("shared\nshared\n");
 }
 
@@ -222,7 +453,7 @@ fn emission_is_deterministic_and_failed_lowering_creates_no_output() {
         Fixture::new(source).emit().unwrap(),
         Fixture::new(source).emit().unwrap()
     );
-    let fixture = Fixture::new("open Core.IO\nlet rec loop x = loop x\nlet main = loop ()");
+    let fixture = Fixture::new("open Core.IO\nlet value = pure (fun x -> x)\nlet main = pure ()");
     let output_path = fixture.root.join("must-not-exist.rs");
     let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
         .arg("--emit-rust-bin")
@@ -274,7 +505,7 @@ fn unused_strict_initializers_are_not_discarded() {
 fn dependencies_initialize_before_importers_in_source_import_order() {
     let mut fixture = Fixture::new("open Z\nopen A\nopen Core.IO\nlet main = pure ()");
     fixture.write("Z.arem", "let fails_first = 1 / 0");
-    fixture.write("A.arem", "let fails_second = 9223372036854775807 + 1");
+    fixture.write("A.arem", "let fails_second = 2147483647 + 1");
     let output = fixture.run();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("division by zero"));
@@ -286,7 +517,7 @@ fn invalid_actions_entrypoints_and_unimplemented_operators_are_diagnosed() {
         ("let helper x = x", "requires a main action"),
         (
             "open Core.IO\nlet main = let* x = 1 in pure ()",
-            "Monad implementation",
+            "type mismatch",
         ),
         (
             "open Core.IO\nlet main = let* x = pure () in 1",
@@ -303,10 +534,6 @@ fn invalid_actions_entrypoints_and_unimplemented_operators_are_diagnosed() {
             "unbound value",
         ),
         ("open Core.IO\nlet main = pure 1", "type mismatch"),
-        (
-            "open Core.IO\nlet rec loop x = loop x\nlet main = loop ()",
-            "recursive function specialization",
-        ),
         (
             "open Core.IO\nlet value = pure (fun x -> x)\nlet main = pure ()",
             "concrete type",
@@ -463,15 +690,15 @@ fn stdout_errors_can_be_recovered_by_typed_catch() {
 fn declaration_errors_are_diagnosed_before_output() {
     for (source, message) in [
         (
-            "open Core.IO\nforeign bad : Int -> Int = rust \"std::convert::identity\"\nlet main = pure ()",
+            "open Core.IO\nforeign bad : I32 -> I32 = rust \"std::convert::identity\"\nlet main = pure ()",
             "must return",
         ),
         (
-            "open Core.IO\nforeign bad : Int -> IO<Int> = rust \"anything(); injected()\"\nlet main = pure ()",
+            "open Core.IO\nforeign bad : I32 -> IO<I32> = rust \"anything(); injected()\"\nlet main = pure ()",
             "Rust paths",
         ),
         (
-            "open Core.IO\nforeign bad : Int -> IO<Int> = rust \"anything\" throws Int\nlet main = pure ()",
+            "open Core.IO\nforeign bad : I32 -> IO<I32> = rust \"anything\" throws I32\nlet main = pure ()",
             "foreign error type",
         ),
         (
@@ -498,11 +725,10 @@ fn declaration_errors_are_diagnosed_before_output() {
 
 #[test]
 fn monad_methods_must_preserve_generic_signatures_and_family_coherence() {
-    let prefix =
-        "open Core.IO\nopen Core.Monad\ntype Box<'a> = Box of 'a\n";
+    let prefix = "open Core.IO\nopen Core.Monad\ntype Box<'a> = Box of 'a\n";
     for (implementation, message) in [
         (
-            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure (value : Int) = Box value; let bind action next = match action with | Box value -> next value }",
+            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<'a>; let pure (value : I32) = Box value; let bind action next = match action with | Box value -> next value }",
             "type mismatch",
         ),
         (
@@ -514,7 +740,7 @@ fn monad_methods_must_preserve_generic_signatures_and_family_coherence() {
             "overlapping",
         ),
         (
-            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<Int>; let pure value = Box value; let bind action next = match action with | Box value -> next value }",
+            "impl<'a> Monad for Box<'a> { type Action<'a> = Box<I32>; let pure value = Box value; let bind action next = match action with | Box value -> next value }",
             "unchanged",
         ),
     ] {
@@ -526,7 +752,9 @@ fn monad_methods_must_preserve_generic_signatures_and_family_coherence() {
 
 #[test]
 fn direct_monad_targets_have_no_marker_and_the_default_prelude_runs() {
-    let source = aremc::stdlib::find(&["Core".into(), "IO".into()]).unwrap().source;
+    let source = aremc::stdlib::find(&["Core".into(), "IO".into()])
+        .unwrap()
+        .source;
     assert!(source.contains("impl<'a> Monad for IO<'a> {"));
     assert!(!source.contains("IOMonad"));
     Fixture::new("open Core.IO\nlet main = if min (abs (-42)) 100 = 42 then print_line \"default prelude\" else pure ()")
@@ -537,7 +765,9 @@ fn direct_monad_targets_have_no_marker_and_the_default_prelude_runs() {
 
 #[test]
 fn public_constructors_and_opaque_private_representations_compile() {
-    let mut fixture = Fixture::new("open Core.IO\nopen Library\nlet text = match Box \"public constructor\" with | Box value -> value\nlet main = let* _ = print_line text in print_line (reveal (create \"hidden representation\"))");
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Library\nlet text = match Box \"public constructor\" with | Box value -> value\nlet main = let* _ = print_line text in print_line (reveal (create \"hidden representation\"))",
+    );
     fixture.write("Library.arem", "pub type Box<'a> = Box of 'a\ntype Hidden = Hidden of String\npub opaque type Public = Public of Hidden\npub let create text = Public (Hidden text)\npub let reveal value = match value with | Public hidden -> match hidden with | Hidden text -> text");
     fixture.stdout("public constructor\nhidden representation\n");
 }

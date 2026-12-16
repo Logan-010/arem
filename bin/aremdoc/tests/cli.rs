@@ -183,7 +183,7 @@ fn documents_bundled_core_without_any_input_file() {
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("Module Core.Cmp"));
     assert!(html.contains("Returns the smaller of two integers."));
-    assert!(html.contains("let min (left : Int) (right : Int) : Int"));
+    assert!(html.contains("let min (left : I32) (right : I32) : I32"));
     assert!(!fixture.root.join("Core").exists());
 }
 

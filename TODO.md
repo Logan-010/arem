@@ -17,6 +17,7 @@ user before treating a proposed syntax or semantic rule as settled.
 - [ ] Agree on the first runnable program and OCaml-inspired syntax.
 - [ ] Define the initial expression, binding, function, and type subset.
 - [x] Choose inferred types by default with optional annotations.
+- [x] Record fixed-width numeric types, Rust-style literal suffixes, and Rust-trait-generic math as the target numeric model.
 - [ ] Define evaluation order, recursion, and runtime representation.
 - [x] Choose strict, left-to-right evaluation and source-order top-level initialization.
 - [x] Set the entry point to `let main : IO<Unit> = ...`.
@@ -61,7 +62,7 @@ user before treating a proposed syntax or semantic rule as settled.
 - [x] Preserve lexical shadowing and diagnose unsupported lowering before creating output files.
 - [x] Add first-order function reachability rooted at public entry exports, pruning dead helpers/modules.
 - [ ] Extend tree shaking to generic specializations, types/traits, executable initialization, and macro references.
-- [ ] Design and implement switch/match/case-style expressions with exhaustiveness checks.
+- [x] Implement match expressions over algebraic variants with exhaustiveness checks.
 - [ ] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
 - [ ] Extend native lowering to polymorphism, higher-order functions, and partial applications.
 - [x] Add native typed executable specialization for nonrecursive functions, higher-order values, and concrete partial applications.
@@ -85,7 +86,8 @@ replaces the original private primitives and general let-operator proposal.
 - [x] Implement deferred action construction and a runtime that evaluates `main`.
 - [x] Test effect ordering, action reuse, strict initialization, diagnostics, and compiled executables.
 - [x] Document approved semantics, examples, and remaining runtime limitations.
-- [ ] Add recursive executable specialization and polymorphic non-function values without erasing native types.
+- [x] Add recursive executable specialization without erasing native types.
+- [ ] Add polymorphic non-function values without erasing native types.
 
 ### IO architecture revision (user-requested)
 
@@ -104,7 +106,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Move pure/bind/output composition into Arem source using the unsafe runner internally.
 - [x] Test equivalent facilities in non-Core libraries, exception recovery, and deferred effects.
 - [x] Document the source-defined replacement and explicit interoperability limits in docs/ffi.md.
-- [ ] Extend single-constructor wrappers to algebraic variants and richer exhaustive matching.
+- [x] Extend single-constructor wrappers to algebraic variants and exhaustive matching.
 - [ ] Extend foreign declarations to borrowing, methods, generic layouts, and automatic dependency tooling.
 
 ### Direct implementations, implicit Prelude, and explicit exports
@@ -133,13 +135,20 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Bundle registered Arem sources under the reserved `Core` import namespace.
 - [x] Use PascalCase source paths and child modules: Core.Bool, Core.Cmp, Core.Num, Core.Prelude.
 - [x] Add pure boolean, integer comparison, and numeric helper modules.
+- [x] Replace the provisional single Int model with U64/U32/U16/U8, I64/I32/I16/I8, and F64/F32.
+- [x] Parse/check Rust-style numeric suffixes (for example, 1u64, 1i32, 1.0f64, and 1.0f32), including range diagnostics.
+- [x] Choose contextual literals with module-boundary I32/F64 defaults, checked integers, native IEEE floats, no implicit promotions, and removal of Int.
+- [ ] Design explicit numeric conversions and native numeric trait APIs.
+- [ ] Make standard-library math/comparison functions generic using interoperable Rust traits and appropriate bounds.
+- [x] Test numeric widths, signedness, suffixes, float literals, and generated Rust interoperability.
+- [ ] Test generic numeric trait constraints after trait-generic math is implemented.
 - [x] Add a default Prelude with a leading, file-wide unopen Core.Prelude opt-out.
 - [x] Share builtin type arities/native mappings between checking and lowering.
 - [x] Check and emit Core through the normal compiler pipeline.
 - [x] Test relocated compiler binaries, namespace isolation, boundary values, and strict calls.
 - [x] Generate bundled-module documentation with `aremdoc --core MODULE`.
 - [ ] Add trait-based Clone/Copy/Eq/Ord, operators, and conversions.
-- [ ] Add Option/Result with algebraic types and pattern matching.
+- [x] Add Option/Result with algebraic types and pattern matching.
 - [ ] Add generic iterators, strings/collections, and formatting.
 - [ ] Add IO/IOVar/MVar APIs after safe effect/concurrency runtime support.
 - [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
@@ -155,6 +164,16 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [ ] Test generic trait-constrained functions and Rust trait interoperability.
 
 ## 5. Project tooling (`aremgo`)
+
+### Deferred proposal: executable project workflow
+
+- [ ] Confirm the initial manifest, project layout, and command scope with the user.
+- [ ] Implement safe `aremgo new` scaffolding without overwriting existing paths.
+- [ ] Discover and validate project manifests independently of the process directory.
+- [ ] Add `check`, Cargo-backed `build`, and `run` with propagated failure status.
+- [ ] Keep generated Rust/Cargo artifacts isolated from user-owned sources.
+- [ ] Test scaffolding, malformed manifests, subprocess failures, and real build/run workflows.
+- [ ] Document the workflow and verify workspace tests and linting.
 
 - [ ] Specify a project manifest and dependency model.
 - [ ] Scaffold projects without overwriting existing files.
@@ -190,6 +209,52 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [ ] Implement documentation tests and integrate with `aremgo`.
 
 ## 9. Expand and harden
+
+### Concrete numeric types and literals
+
+- [x] Confirm unsuffixed literal inference/defaults, Int migration, and initial arithmetic semantics.
+- [x] Add fixed-width integer/float primitives and Rust-style suffixes with range diagnostics.
+- [x] Type-check numeric expressions/patterns without implicit cross-type promotion.
+- [x] Extend both Rust backends and executable specialization to native numeric types.
+- [x] Migrate Core/examples as agreed; keep trait-generic math explicitly tracked separately.
+- [x] Test boundaries, mismatches, floating-point behavior, diagnostics, and compiled Rust interoperability.
+- [x] Update documentation and run workspace validation (271 tests and strict
+  Clippy pass; remaining workspace rustfmt differences predate this milestone).
+
+### Richer match patterns
+
+- [x] Confirm nested-pattern, literal-pattern, and guard syntax/coverage rules.
+- [x] Parse nested constructor patterns, literals, and optional guards with source spans.
+- [x] Infer nested bindings and boolean guards while preserving arm-local scopes.
+- [x] Check structural exhaustiveness and unreachable arms; guarded arms do not establish coverage.
+- [x] Emit native typed Rust matches without repeated scrutinee evaluation.
+- [x] Test nested coverage, opacity/imports, recursive captures, guard effects, and compiled programs.
+- [x] Document the supported pattern subset and run workspace validation (258 tests
+  and strict Clippy pass; pre-existing workspace formatting differences remain).
+
+### Typed executable recursion
+
+- [x] Specialize recursive functions to concrete native closure factories.
+- [x] Thread immutable definition-site captures without runtime reference cycles.
+- [x] Support local/imported recursion, currying, higher-order uses, and function literals.
+- [x] Deduplicate identical recursive specializations and preserve source-order initialization.
+- [x] Add compiled regression tests for recursion, captures, IO, shadowing, and diagnostics.
+- [x] Document remaining stack/specialization limits and run workspace validation
+  (244 tests and strict Clippy pass; existing workspace formatting differences remain).
+
+### Algebraic types and exhaustive matching
+
+- [x] Confirm variant declaration syntax and the initial pattern subset with the user.
+- [x] Extend wrapper declarations to multiple nullary/single-payload constructors.
+- [x] Generalize match expressions to multiple arms, with exhaustive coverage and unreachable-arm diagnostics.
+- [x] Preserve separate type/constructor selection for open and unopen.
+- [x] Lower algebraic values and matches to native typed Rust executable code.
+- [x] Add Core.Option and Core.Result with initial pure helpers.
+- [x] Add parser, inference, privacy, selective-import, and compiled-execution tests.
+- [x] Update documentation and verify workspace tests and linting (228 tests and
+  strict Clippy pass; workspace formatting still has pre-existing differences).
+- [x] Extend patterns to nesting, guards, and literals.
+- [ ] Design recursive algebraic types and alternative/alias patterns.
 
 - [ ] Add agreed language features incrementally, with regression tests.
 - [ ] Exercise Rust interoperability and effect-safety boundaries.

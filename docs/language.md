@@ -27,9 +27,57 @@ let main : IO<Unit> = program
 ```
 
 Here `program` stands for an action defined elsewhere, not a builtin.
-Final integer representation and type-name conventions beyond the approved
-`IO<Unit>` spelling remain open. The initial checker subset is described below;
-its provisional builtin spellings do not settle the final Rust representation.
+The checker subset is described below. The former provisional `Int` builtin has
+been removed in favor of the concrete numeric types below.
+
+### Numeric types and literals
+
+- The numeric types are `U64`, `U32`, `U16`, `U8`,
+  `I64`, `I32`, `I16`, `I8`, `F64`, and `F32`. These map to Rust's corresponding
+  `u64`, `u32`, `u16`, `u8`, `i64`, `i32`, `i16`, `i8`, `f64`, and `f32` types.
+- Use lowercase Rust-style literal suffixes to select a concrete numeric type:
+  `1u64`, `1u32`, `1u16`, `1u8`, `1i64`, `1i32`, `1i16`, `1i8`, `1.0f64`,
+  and `1.0f32`. The PascalCase names are types, not literal suffixes.
+- The long-term goal is to make standard-library math functions generic using Rust traits and appropriate
+  trait bounds, interoperating with native Rust generics rather than hard-coding
+  the API to one integer type. Each operation should require the capabilities it
+  needs; this does not require every function to accept every numeric type.
+
+For example:
+
+```ocaml
+let count : U64 = 1u64
+let offset : I32 = 1i32
+let ratio : F64 = 1.0f64
+let fraction : F32 = 1.0f32
+```
+
+These types/literals work in checking and both Rust backends. Unsuffixed integer
+and float literals infer their type from context, including annotations and later
+uses within the same module; unresolved numeric types default to `I32` and `F64`
+at the end of module checking. Literal values must fit the inferred type; there
+is no automatic widening to accommodate a large value. Integer syntax does not
+implicitly become floating-point: write `1.0`, not `1`, for an unsuffixed float.
+Explicit float suffixes also allow `1f32`/`1f64`.
+
+Decimal floating literals require digits around the decimal point (`1.0`), or
+an exponent (`1e3`, `1.5e-2f32`). Underscore separators are accepted. Numeric bases
+other than decimal remain deferred. Negative signed minima, such as `-128i8` and
+`-9223372036854775808i64`, are accepted; unsigned negation is rejected.
+
+Operators require operands of the same concrete numeric type; no implicit
+cross-type promotion or conversion is performed. Integer arithmetic is checked
+and panics on overflow or division errors, independently of Rust build-profile
+overflow flags. Floating arithmetic uses native Rust IEEE behavior, including
+infinity/NaN from arithmetic and partial comparisons. Non-finite **literal**
+values are diagnosed as out of range. There is no assumed total float ordering.
+
+Numeric constraints are monomorphic within a definition, not generalized into
+trait bounds yet. Unconstrained arithmetic functions therefore default to `I32`;
+annotations can select any supported numeric type. Core math/comparison helpers
+currently use `I32`. Rust-trait-generic math, numeric trait APIs, and explicit
+conversion syntax remain future work. `Int` is not a compatibility alias.
+See [the numeric roadmap](roadmap.md#fixed-width-numbers-and-trait-generic-math).
 
 ### Effects
 
@@ -141,8 +189,8 @@ ordinary backend. IO uses ordinary opaque types, matching, foreign declarations,
 and source-defined Monad implementations, available equally to project libraries.
 Rebuild the tools after changing bundled sources.
 
-Current numeric/comparison helpers are `Int`-specific, pending native trait and
-generic backend support. `abs` inherits the backend's checked-i64 overflow
+Current numeric/comparison helpers are `I32`-specific, pending native trait and
+generic backend support. `abs` inherits checked-i32 overflow
 behavior. Boolean helper calls evaluate both arguments strictly; only the
 language's `&&` and `||` operators short-circuit argument expressions.
 
@@ -251,8 +299,7 @@ The initial file loader uses the following bootstrap policies:
   It neither removes dependencies nor suppresses strict module initialization.
 - The selector grammar also accepts `Result (Ok, Err)`, selecting constructors
   without the `Result` type; selecting both is `(Result, Result (Ok, Err))`.
-  Multi-constructor ADTs and `Core.Result` remain deferred; currently this behavior
-  is implemented and tested with single-constructor wrappers.
+  This works for both wrappers and multi-constructor ADTs, including `Core.Result`.
 - Export a module's own public declarations, using the last own definition of
   each value name. A later private definition revokes an earlier public export
   of that name. Merely opening a dependency (including the default Prelude) does
@@ -273,6 +320,78 @@ The compiler's in-memory `check(source)` helper uses the same implicit Prelude
 and bundled Core imports, but never resolves project imports on the filesystem;
 use `project::check_file` for filesystem module graphs.
 
+## Algebraic types and matching
+
+Declare generic variants using `|`, with an optional leading `|`:
+
+```ocaml
+pub type Option<'a> = None | Some of 'a
+pub type Result<'a, 'e> = Ok of 'a | Err of 'e
+
+let unwrap_or result fallback =
+  match result with
+  | Ok value -> value
+  | Err _ -> fallback
+```
+
+Each constructor is nullary or takes one payload; payloads can themselves be
+named algebraic types or functions. Constructor names must be unique within their
+module, even across type declarations. Recursive types and multiple payload fields
+are not supported yet. Public nonopaque types export all their constructors;
+opacity hides all constructors outside the defining module. Every public
+constructor payload must use public types.
+
+A match evaluates its scrutinee once and selects the first matching arm in source
+order. Only that arm's body is evaluated.
+Constructor arms may bind the payload (`Some value`), ignore it (`Some _`), or
+annotate it (`Some (value : I32)`). Nullary arms take no payload (`None`).
+A bare lowercase name binds the whole value unless it names a visible constructor;
+`_` is a whole-value wildcard. Pattern bindings are local to their arm, and all
+arm results must have the same type. Constructors may be qualified. Nested
+constructor patterns use parentheses, such as `Some (Ok value)`. Parentheses
+also support annotations on whole/nested patterns: `Some ((Ok value) : Result<I32, String>)`.
+Bindings must be unique within a pattern (`_` is not a binding).
+
+Literal patterns support `Bool`, all concrete numeric types (including floats
+and negative signed values), `String`, `Char`, and `Unit`, using the same literal
+spelling/limits as expressions. Numeric patterns infer their type from the subject.
+Float patterns use native equality: positive and negative zero are equal, while
+NaN from arithmetic falls through literal arms. String
+patterns compare contents; this does not add general polymorphic `=` expressions.
+Boolean patterns `true`/`false` and the unit pattern `()` can establish complete
+coverage. Numeric/String/Char patterns require a wildcard or binding catch-all for full
+coverage, including inside constructor payloads.
+
+Optional guards use `when` and must have type `Bool`:
+
+```ocaml
+let describe value = match value with
+  | Some (Ok number) when number > 0 -> "positive"
+  | Some (Ok _) -> "nonpositive"
+  | Some (Err message) -> message
+  | None -> "absent"
+```
+
+A guard sees that arm's pattern bindings and runs only after the entire pattern
+matches. A false guard continues to the next arm. Guard exceptions propagate
+normally; constructing an IO value still does not execute it, and performing IO
+inside a Bool guard requires the existing explicit unsafe runner.
+
+Coverage is structural: all possible nested shapes must be covered, potentially
+by several arms (for example, `Some true` and `Some false`). Guarded arms never
+establish coverage, even with `when true`. Missing shapes and unreachable arms
+subsumed by preceding unguarded patterns are errors. Guards are not constant-folded
+for these diagnostics. Alternative (`p | q`) patterns, aliases, and recursive ADTs
+remain deferred. Nested **match expressions** work; parenthesize an inner match
+to distinguish its arms from the outer match's arms. See `examples/Patterns.arem`.
+
+`Core.Option` and `Core.Result` provide ordinary source-defined types and pure
+helpers; neither is implicitly opened by Prelude. Use constructor selectors to
+control visibility independently of the type name. They currently require the
+executable backend (`--emit-rust-bin`) for Rust emission. Unconstrained polymorphic
+value initializers still need concrete annotations. Native representation is an
+Arem-specific Rust enum, not an automatic mapping to Rust's standard Option/Result.
+
 ## Implementation milestones
 
 Start with a small expression/binding subset, source spans, and diagnostics.
@@ -283,7 +402,7 @@ The first lexical subset supports OCaml-style identifiers and keywords,
 decimal integers, strings, characters, type variables, operators, delimiters,
 `--` line comments, and nested `(* ... *)` comments. Spans are half-open UTF-8
 byte offsets. Labelled and optional argument markers (`~` and `?`) are rejected. Additional lexical
-forms (such as floats, quoted strings, and numeric bases) are deferred.
+forms (such as quoted strings and nondecimal numeric bases) are deferred.
 
 The initial parser handles imports, let bindings (including positional and typed
 parameters), local bindings, functions, conditionals, calls, literals, basic
@@ -318,20 +437,21 @@ The current checker uses Hindley–Milner-style inference for the pure subset:
 - Reject infinite types with an occurs check, mismatched types, unknown values,
   unknown type constructors, and incorrect constructor arities.
 
-Initial builtin type spellings are `Int`, `Bool`, `String`, `Char`, and `Unit`,
+Builtin types include the ten concrete numeric types, `Bool`, `String`, `Char`, and `Unit`,
 plus placeholder unary type constructors `IOVar` and `MVar`, which have no mutable
 operations yet. `IO` is no longer builtin: open `Core.IO` for its ordinary opaque
 type and functions. Its unsafe runner is ordinary Arem source, not a primitive;
 there is no safe source-level runner.
 
-Arithmetic and comparisons currently operate on `Int`; boolean operators operate
+Arithmetic and comparisons operate on same-type numeric operands; boolean operators operate
 on `Bool`. In particular, `=` and `<>` do not yet implement polymorphic equality.
 Trait-based operator resolution is deferred, not replaced with this fixed set of
-rules. Integer literals retain the lexer's provisional signed-64-bit bound;
-final runtime representation and overflow semantics remain open. The initial
-backend's concrete behavior is described below.
+rules. Literal magnitudes are lexed through the U64 maximum, then checked against
+the selected numeric type (with signed minima handled through unary minus).
+Defaults and arithmetic behavior are specified above; trait-driven arithmetic
+and explicit conversion facilities remain deferred.
 
-The checker additionally supports ordinary wrapper/marker types, opacity,
+The checker additionally supports ordinary algebraic/wrapper/marker types, opacity,
 qualified imported types, explicit foreign declarations, and the initial
 source-defined Monad subset. Blanket `open rust` imports, general trait bounds,
 mutual recursion, and explicit higher-rank polymorphism are not checked yet.
@@ -364,7 +484,7 @@ The initial supported subset is deliberately narrower than the checker:
   for keywords such as `loop`. Names Rust cannot export, such as `self` or names
   containing apostrophes, are diagnosed instead of silently renamed. Internal
   parameter/local names are hygienically generated.
-- Map `Int` to `i64`, `Bool` to `bool`, `String` to owned Rust `String`, `Char` to
+- Map numeric types to their matching native Rust types, `Bool` to `bool`, `String` to owned Rust `String`, `Char` to
   `char`, and `Unit` to `()`. Native Rust callers can call these functions
   directly; this is not a C ABI or a settled foreign ownership/borrowing model.
 - Clone local values on reads to preserve pure reuse, including owned strings.
@@ -376,8 +496,8 @@ The initial supported subset is deliberately narrower than the checker:
   behavior.
 - Use checked integer addition, subtraction, multiplication, division, and
   negation. Overflow and division by zero panic even when Rust's overflow checks
-  are disabled. This makes the prototype independent of build profile, without
-  settling final language-wide numeric/error semantics.
+  are disabled. This keeps the approved integer behavior independent of build
+  profile. Floats use native arithmetic and partial comparisons instead.
 
 Reachable polymorphic functions, higher-order signatures, anonymous/local functions,
 first-class function values, partial applications, top-level value initialization,
@@ -411,13 +531,22 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 `IO<Unit>` action named `main`.
 
 - Primitive values retain their native Rust representations. Function values use
-  typed `Rc<dyn Fn(A) -> Outcome<B>>` closures. Ordinary source-defined wrapper
-  types lower to typed Rust structs, including IO and project-defined wrappers.
+  typed `Rc<dyn Fn(A) -> Outcome<B>>` closures. Ordinary source-defined algebraic
+  types lower to typed Rust enums, including single-constructor IO/project wrappers.
   `Outcome` carries typed language exceptions without Rust panic unwinding.
   There is no erased universal value type or interpreter.
-- Nonrecursive function definitions are specialized at use sites, including
-  higher-order functions, local functions, and concrete partial applications.
-  Definition-site environments preserve lexical shadowing across modules.
+- Function definitions are specialized at use sites, including higher-order
+  functions, local functions, and concrete partial applications. Definition-site
+  environments preserve lexical shadowing across modules.
+- `let rec` functions (including function-literal bindings) use concrete typed
+  Rust factory functions. Captured immutable values are passed explicitly; a
+  recursive reference constructs a function with the original captures, without
+  a reference-counting cycle, mutable placeholder, erased value, or interpreter.
+  Local/imported recursion, curried calls, higher-order recursive references,
+  and recursive IO-producing functions are supported. Identical recursive
+  specializations share a factory when their definition, concrete type,
+  substitutions, and capture environment agree. Unused recursive definitions
+  need not be lowered, but are still type-checked.
 - Function literals/definitions can be specialized because constructing them does
   not evaluate their bodies. Other strict initializers execute once in the
   specified module/source order, even if their results are unused.
@@ -438,8 +567,8 @@ emission, but uses a separate lowering pipeline. The entry module must define an
   `arem: unhandled exception` and returns nonzero status. Integer overflow/division
   failures retain checked panic behavior and are not caught as IO exceptions.
 
-Recursive specialization, polymorphic value initializers (including function
-aliases and generic partial applications), unresolved concrete closure types,
+Polymorphic value initializers (including function aliases and generic partial
+applications), unresolved concrete closure types,
 general trait constraints, borrowed foreign signatures, mutable cells, concurrency,
 and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported
@@ -447,3 +576,9 @@ lowering is diagnosed before output creation, not deferred to a Rust type error.
 Executable tests compile emitted Rust with warnings denied and overflow checks
 disabled, then verify deferred effects, sequencing, reuse, failures, and scopes.
 The initial runtime does not guarantee stack-safe execution of deeply nested binds.
+Recursive calls likewise use the Rust call stack, with no tail-call optimization
+or stack-safety guarantee. Runtime recursion depth is separate from the compiler's
+128-level template-specialization nesting limit. Recursion is monomorphic inside
+its own definition, as in the checker; separate uses may specialize a generalized
+function at different concrete types. Mutual and polymorphic recursion remain
+unsupported. See `examples/Recursive.arem` for pure and IO-producing recursion.

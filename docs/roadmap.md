@@ -1,7 +1,44 @@
 # Long-term language and code-generation goals
 
-These are user-requested goals, not claims of implemented features or settled
-surface syntax. Continue gathering design decisions as each feature is introduced.
+These are user-requested goals, not blanket claims of implemented features or
+settled syntax. Each section distinguishes approved requirements from open
+decisions. Continue gathering design decisions as each feature is introduced.
+
+## Fixed-width numbers and trait-generic math
+
+The approved long-term numeric model replaces the single provisional `Int` with
+fixed-width native Rust numeric types:
+
+| Arem types | Rust types / literal suffixes |
+| --- | --- |
+| `U64`, `U32`, `U16`, `U8` | `u64`, `u32`, `u16`, `u8` |
+| `I64`, `I32`, `I16`, `I8` | `i64`, `i32`, `i16`, `i8` |
+| `F64`, `F32` | `f64`, `f32` |
+
+Support Rust-style suffixed literals such as `1u64`, `1i32`, `1.0f64`, and
+`1.0f32`, with checking against the selected type's width and signedness.
+Standard-library math functions should be generic using Rust traits and
+operation-appropriate bounds, not a collection of helpers fixed to `Int`.
+Integrate those bounds with native Rust trait/generic interoperability and typed
+lowering; do not substitute erased runtime numeric values for native types.
+
+- Implemented: numeric suffixes, decimal/scientific float literals, contextual
+  inference, range diagnostics, numeric patterns, and corresponding native types
+  in both Rust backends.
+- Generalize numeric/comparison helpers and operators through traits. Define
+  suitable capabilities per operation rather than assuming unsigned, signed,
+  and floating-point values support identical operations.
+- Approved and implemented: contextual inference with I32/F64 defaults at module
+  boundaries, no implicit promotions, checked integer arithmetic, native float
+  arithmetic/partial comparisons, and removal of the Int builtin. Explicit
+  conversions and numeric trait APIs still need design. Do not assume Rust's
+  floats implement total `Ord` or that all numeric types have signed `abs`.
+- Test width/range boundaries, suffix errors, float literals, generic trait
+  constraints, and concrete generated Rust types.
+
+The concrete numeric foundation is implemented. Core helpers currently use `I32`;
+making them trait-generic, adding conversions, and trait-driven operator resolution
+remain long-term goals. The implementation does not erase native numeric types.
 
 ## Generate only what is needed
 
@@ -29,17 +66,19 @@ implementation-module omission, stable output, and recursive/shared-callee
 deduplication. Conditional edges remain conservative. A unified specialization
 graph, type/trait pruning, and macro references remain future work.
 
-The separate typed executable backend now specializes nonrecursive function
-definitions at use sites and preserves strict dependency/source-order
-initialization before running IO main. It does not yet provide a shared,
-deduplicated specialization graph, recursive specialization, or type/trait pruning.
+The separate typed executable backend specializes function definitions at use
+sites and preserves strict dependency/source-order initialization before running
+IO main. Recursive functions use concrete typed closure factories with explicit
+immutable captures, deduplicated per definition/type/substitutions/capture
+environment. A shared specialization graph for all functions and type/trait
+pruning remain future work; runtime recursion is not guaranteed stack-safe.
 
 ## Switch / match / case expressions
 
 Support expression-oriented branching over values and patterns, consistent with
-Arem's OCaml-inspired syntax and pure type system. The exact spelling (`match`,
-`case`, `switch`, or aliases) has not been settled. Do not introduce three separate
-constructs or C-style fallthrough without a design decision.
+Arem's OCaml-inspired syntax and pure type system. The selected spelling is
+`match value with | Constructor payload -> expression`, not separate switch/case
+constructs or C-style fallthrough.
 
 - Evaluate the scrutinee exactly once and scope arm bindings locally.
 - Unify arm result types; define guard ordering and guard typing.
@@ -52,8 +91,13 @@ constructs or C-style fallthrough without a design decision.
   ownership/sharing, and action construction rather than premature IO execution.
 - Share patterns with the formatter, documentation tooling, and language server.
 
-The lexer already recognizes `match` and `with`, but no matching expression is
-parsed, checked, or emitted yet.
+**Implemented foundation:** generic algebraic types, nullary/single-payload
+constructors, exhaustive multi-arm matching, nested constructor/literal patterns,
+Bool `when` guards, whole-value binding/wildcard catch-alls, and structural
+unreachable-arm diagnostics. Guarded arms do not establish coverage.
+`Core.Option` and `Core.Result` use these ordinary language facilities. The
+executable backend emits typed Rust enums and match expressions. Alternative
+patterns, aliases, recursive types, and stack-safe execution remain deferred.
 
 ## Calling Rust macros
 

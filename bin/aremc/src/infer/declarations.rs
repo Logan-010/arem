@@ -4,9 +4,14 @@ use super::*;
 pub struct DefinedType {
     pub public: bool,
     pub parameters: Vec<u32>,
-    pub constructor: Option<String>,
-    pub payload: Option<Type>,
+    pub constructors: Vec<DefinedConstructor>,
     pub rust: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedConstructor {
+    pub name: String,
+    pub payload: Option<Type>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,50 +80,74 @@ impl Inferencer {
             DefinedType {
                 public: declaration.public,
                 parameters: parameters.clone(),
-                constructor: declaration.constructor.clone(),
-                payload: None,
+                constructors: Vec::new(),
                 rust: declaration.rust.clone(),
             },
         );
-        let payload = declaration
-            .payload
-            .as_ref()
-            .map(|ty| self.annotation(ty, &mut variables))
-            .transpose()?;
-        if variables.len() != parameters.len() {
-            return Err(self.error(
-                declaration.span,
-                "undeclared type variable in type definition",
-            ));
-        }
-        if let Some(payload) = &payload {
-            // Recursive wrapper layouts require indirection/positivity rules.
-            if contains_named(payload, &name) {
+        let mut constructors = Vec::new();
+        let mut names = BTreeSet::new();
+        for constructor in &declaration.constructors {
+            if !names.insert(constructor.name.clone())
+                || self.types.iter().any(|(nominal, definition)| {
+                    nominal
+                        .rsplit_once('.')
+                        .is_some_and(|(module, _)| module == self.module_name)
+                        && definition
+                            .constructors
+                            .iter()
+                            .any(|defined| defined.name == constructor.name)
+                })
+            {
+                return Err(self.error(constructor.span, "duplicate constructor declaration"));
+            }
+            let payload = constructor
+                .payload
+                .as_ref()
+                .map(|ty| self.annotation(ty, &mut variables))
+                .transpose()?;
+            if variables.len() != parameters.len() {
                 return Err(self.error(
-                    declaration.span,
+                    constructor.span,
+                    "undeclared type variable in type definition",
+                ));
+            }
+            if payload
+                .as_ref()
+                .is_some_and(|payload| contains_named(payload, &name))
+            {
+                return Err(self.error(
+                    constructor.span,
                     "recursive type declarations are not implemented yet",
                 ));
             }
+            constructors.push(DefinedConstructor {
+                name: constructor.name.clone(),
+                payload,
+            });
         }
-        self.types.get_mut(&name).unwrap().payload = payload.clone();
+        self.types.get_mut(&name).unwrap().constructors = constructors.clone();
         self.type_names.insert(declaration.span, name.clone());
-        if declaration.public { type_exports.insert(declaration.name.clone(), name.clone()); }
-        if let Some(constructor) = &declaration.constructor {
+        if declaration.public {
+            type_exports.insert(declaration.name.clone(), name.clone());
+        }
+        for constructor in constructors {
             let result = Type::Named {
                 name: name.clone(),
                 arguments: parameters.iter().map(|id| Type::Variable(*id)).collect(),
             };
-            let ty = payload.map_or(result.clone(), |payload| Type::function(payload, result));
+            let ty = constructor
+                .payload
+                .map_or(result.clone(), |payload| Type::function(payload, result));
             let scheme = Scheme {
-                variables: parameters.into_iter().collect(),
+                variables: parameters.iter().copied().collect(),
                 ty,
-                constructor: Some(name),
+                constructor: Some(name.clone()),
             };
-            environment.insert(constructor.clone(), scheme.clone());
+            environment.insert(constructor.name.clone(), scheme.clone());
             if declaration.public && !declaration.opaque {
-                exports.insert(constructor.clone(), scheme);
+                exports.insert(constructor.name, scheme);
             } else {
-                exports.remove(constructor);
+                exports.remove(&constructor.name);
             }
         }
         Ok(())
@@ -174,8 +203,7 @@ impl Inferencer {
             DefinedType {
                 public: declaration.public,
                 parameters: vec![parameter],
-                constructor: None,
-                payload: None,
+                constructors: Vec::new(),
                 rust: None,
             },
         );

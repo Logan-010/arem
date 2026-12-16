@@ -1,5 +1,6 @@
 //! The initial OCaml-style lexical subset. Spans use UTF-8 byte offsets.
 
+use crate::numeric::{NumericLiteral, NumericType};
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +58,7 @@ pub enum TokenKind {
     Else,
     Match,
     With,
+    When,
     Type,
     Of,
     And,
@@ -68,7 +70,7 @@ pub enum TokenKind {
     Underscore,
     Identifier(String),
     TypeVariable(String),
-    Integer(i64),
+    Number(NumericLiteral),
     String(String),
     Character(char),
     Operator(String),
@@ -314,6 +316,7 @@ impl Lexer<'_> {
             "else" => TokenKind::Else,
             "match" => TokenKind::Match,
             "with" => TokenKind::With,
+            "when" => TokenKind::When,
             "type" => TokenKind::Type,
             "of" => TokenKind::Of,
             "and" => TokenKind::And,
@@ -335,14 +338,75 @@ impl Lexer<'_> {
         {
             self.bump();
         }
-        // This is a provisional literal bound, not a settled runtime integer type.
+        let mut float = false;
+        if self.peek() == Some('.')
+            && self.source[self.offset + 1..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_digit())
+        {
+            float = true;
+            self.bump();
+            while self
+                .peek()
+                .is_some_and(|ch| ch.is_ascii_digit() || ch == '_')
+            {
+                self.bump();
+            }
+        }
+        if matches!(self.peek(), Some('e' | 'E')) {
+            float = true;
+            self.bump();
+            if matches!(self.peek(), Some('+' | '-')) {
+                self.bump();
+            }
+            let exponent = self.offset;
+            while self
+                .peek()
+                .is_some_and(|ch| ch.is_ascii_digit() || ch == '_')
+            {
+                self.bump();
+            }
+            if !self.source[exponent..self.offset]
+                .chars()
+                .any(|ch| ch.is_ascii_digit())
+            {
+                return Err(self.error(start, "expected digits in numeric exponent"));
+            }
+        }
         let digits = self.source[start..self.offset].replace('_', "");
-        digits.parse().map(TokenKind::Integer).map_err(|_| {
-            self.error(
+        let suffix_start = self.offset;
+        while self.peek().is_some_and(is_identifier_continue) {
+            self.bump();
+        }
+        let suffix =
+            if suffix_start == self.offset {
+                None
+            } else {
+                let suffix = &self.source[suffix_start..self.offset];
+                Some(NumericType::from_suffix(suffix).ok_or_else(|| {
+                    self.error(start, format!("unknown numeric suffix `{suffix}`"))
+                })?)
+            };
+        if float && suffix.is_some_and(|ty| !ty.float()) {
+            return Err(self.error(
                 start,
-                "integer literal exceeds the initial signed 64-bit range",
-            )
-        })
+                "floating-point literals require an f32 or f64 suffix",
+            ));
+        }
+        Ok(TokenKind::Number(
+            if float || suffix.is_some_and(NumericType::float) {
+                NumericLiteral::Float { digits, suffix }
+            } else {
+                NumericLiteral::Integer {
+                    magnitude: digits.parse().map_err(|_| {
+                        self.error(start, "integer literal exceeds the U64 magnitude range")
+                    })?,
+                    negative: false,
+                    suffix,
+                }
+            },
+        ))
     }
 
     fn string(&mut self) -> Result<TokenKind, LexError> {
@@ -521,7 +585,7 @@ mod tests {
                 TokenKind::Identifier("x".into()),
                 TokenKind::Operator("-".into()),
                 TokenKind::Operator("-".into()),
-                TokenKind::Integer(1)
+                TokenKind::Number(NumericLiteral::integer(1))
             ]
         );
     }
@@ -624,21 +688,27 @@ mod tests {
     #[test]
     fn keyword_prefixes_are_identifiers() {
         assert_eq!(
-            kinds("letter true_value _ _x"),
+            kinds("letter true_value _ _x when whenever when_value"),
             vec![
                 TokenKind::Identifier("letter".into()),
                 TokenKind::Identifier("true_value".into()),
                 TokenKind::Underscore,
                 TokenKind::Identifier("_x".into()),
+                TokenKind::When,
+                TokenKind::Identifier("whenever".into()),
+                TokenKind::Identifier("when_value".into()),
             ]
         );
     }
 
     #[test]
     fn integer_separators_and_overflow() {
-        assert_eq!(kinds("1_000"), vec![TokenKind::Integer(1000)]);
+        assert_eq!(
+            kinds("1_000"),
+            vec![TokenKind::Number(NumericLiteral::integer(1000))]
+        );
         assert!(
-            lex("9223372036854775808")
+            lex("18446744073709551616")
                 .unwrap_err()
                 .message
                 .contains("range")

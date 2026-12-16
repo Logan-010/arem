@@ -1,0 +1,18 @@
+open Core.IO (print_line, pure)
+
+let maximum : U64 = 18446744073709551615u64
+let minimum : I8 = -128i8
+let fraction : F32 = 1.5
+
+let rec count_down (value : U8) =
+  if value = 0 then value else count_down (value - 1)
+
+let describe value =
+  match value with
+  | 1.5f32 -> "Native numeric types work"
+  | _ -> "Unexpected value"
+
+let main =
+  if maximum > 0u64 && minimum < 0i8 && count_down 3u8 = 0u8 then
+    print_line (describe fraction)
+  else pure ()

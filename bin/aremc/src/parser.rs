@@ -4,8 +4,9 @@ use std::fmt;
 
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
-    Binding, Expr, ExprKind, ForeignDeclaration, Implementation, ImportSelector, Item, Module,
-    Parameter, TraitDeclaration, Type, TypeDeclaration, TypeKind,
+    Binding, ConstructorDeclaration, Expr, ExprKind, ForeignDeclaration, Implementation,
+    ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind, PatternLiteral,
+    TraitDeclaration, Type, TypeDeclaration, TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,8 +130,21 @@ impl Parser {
             }
             let item_start = self.position().start;
             let public = self.eat(&TokenKind::Pub);
-            if public && !matches!(self.peek(), Some(TokenKind::Let | TokenKind::Type | TokenKind::Opaque | TokenKind::Foreign | TokenKind::Trait)) {
-                return Err(self.error("pub applies only to module-level let, type, trait, or foreign declarations"));
+            if public
+                && !matches!(
+                    self.peek(),
+                    Some(
+                        TokenKind::Let
+                            | TokenKind::Type
+                            | TokenKind::Opaque
+                            | TokenKind::Foreign
+                            | TokenKind::Trait
+                    )
+                )
+            {
+                return Err(self.error(
+                    "pub applies only to module-level let, type, trait, or foreign declarations",
+                ));
             }
             if self.peek() == Some(&TokenKind::Let) {
                 let mut binding = self.binding()?;
@@ -243,7 +257,14 @@ impl Parser {
             } else if self.eat(&TokenKind::Unopen) {
                 let path = self.path()?;
                 let selectors = self.import_selectors()?;
-                items.push(Item::Unopen { path, selectors, span: Span { start: item_start, end: self.previous_end() } });
+                items.push(Item::Unopen {
+                    path,
+                    selectors,
+                    span: Span {
+                        start: item_start,
+                        end: self.previous_end(),
+                    },
+                });
             } else if self.peek() == Some(&TokenKind::Open) {
                 let start = self.bump()?.span.start;
                 let rust = self.eat(&TokenKind::Rust);
@@ -331,28 +352,43 @@ impl Parser {
         let name = self.identifier()?;
         let parameters = self.type_parameters()?;
         self.expect(&TokenKind::Equal, "= after type name")?;
-        let (constructor, payload, rust) = if foreign {
+        let (constructors, rust) = if foreign {
             if !parameters.is_empty() {
                 return Err(self.error("generic foreign types are not supported yet"));
             }
             self.expect(&TokenKind::Rust, "rust")?;
-            (None, None, Some(self.string_literal()?))
+            (Vec::new(), Some(self.string_literal()?))
         } else {
-            let constructor = Some(self.identifier()?);
-            let payload = if self.eat(&TokenKind::Of) {
-                Some(self.type_expression()?)
-            } else {
-                None
-            };
-            (constructor, payload, None)
+            self.eat(&TokenKind::Pipe);
+            let mut constructors = Vec::new();
+            loop {
+                let start = self.position().start;
+                let name = self.identifier()?;
+                let payload = if self.eat(&TokenKind::Of) {
+                    Some(self.type_expression()?)
+                } else {
+                    None
+                };
+                constructors.push(ConstructorDeclaration {
+                    name,
+                    payload,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+                if !self.eat(&TokenKind::Pipe) {
+                    break;
+                }
+            }
+            (constructors, None)
         };
         Ok(TypeDeclaration {
             public: false,
             name,
             parameters,
             opaque,
-            constructor,
-            payload,
+            constructors,
             rust,
             span: Span {
                 start,
@@ -565,7 +601,7 @@ impl Parser {
             self.peek(),
             Some(
                 TokenKind::Identifier(_)
-                    | TokenKind::Integer(_)
+                    | TokenKind::Number(_)
                     | TokenKind::String(_)
                     | TokenKind::Character(_)
                     | TokenKind::True
@@ -609,16 +645,31 @@ impl Parser {
             let value = Box::new(self.expression(0)?);
             self.expect(&TokenKind::With, "with")?;
             self.eat(&TokenKind::Pipe);
-            let constructor = self.path()?;
-            let parameter = self.parameter()?;
-            self.expect(&TokenKind::Arrow, "-> after constructor pattern")?;
-            let body = Box::new(self.expression(0)?);
-            ExprKind::MatchWrapper {
-                value,
-                constructor,
-                parameter,
-                body,
+            let mut arms = Vec::new();
+            loop {
+                let start = self.position().start;
+                let pattern = self.pattern()?;
+                let guard = if self.eat(&TokenKind::When) {
+                    Some(self.expression(0)?)
+                } else {
+                    None
+                };
+                self.expect(&TokenKind::Arrow, "-> after pattern")?;
+                let body = self.expression(0)?;
+                arms.push(MatchArm {
+                    pattern,
+                    guard,
+                    span: Span {
+                        start,
+                        end: body.span.end,
+                    },
+                    body,
+                });
+                if !self.eat(&TokenKind::Pipe) {
+                    break;
+                }
             }
+            ExprKind::Match { value, arms }
         } else if self.peek() == Some(&TokenKind::Let) {
             let binding = self.binding()?;
             self.expect(&TokenKind::In, "in after local binding")?;
@@ -649,14 +700,149 @@ impl Parser {
             let TokenKind::Operator(operator) = self.bump()?.kind else {
                 unreachable!()
             };
-            ExprKind::Unary {
-                operator,
-                operand: Box::new(self.expression(80)?),
+            if operator == "-" && matches!(self.peek(), Some(TokenKind::Number(_))) {
+                let TokenKind::Number(value) = self.bump()?.kind else {
+                    unreachable!()
+                };
+                ExprKind::Number(value.negated())
+            } else {
+                ExprKind::Unary {
+                    operator,
+                    operand: Box::new(self.expression(80)?),
+                }
             }
         } else {
             return self.atom();
         };
         Ok(Expr {
+            kind,
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+        })
+    }
+
+    fn pattern(&mut self) -> Result<Pattern, ParseError> {
+        let mut pattern = self.pattern_atom()?;
+        if self.starts_pattern_atom() {
+            let path = match &pattern.kind {
+                PatternKind::Constructor {
+                    path,
+                    payload: None,
+                } => path.clone(),
+                PatternKind::Binding(parameter) if parameter.name != "_" => {
+                    vec![parameter.name.clone()]
+                }
+                _ => return Err(self.error("only a constructor can take a pattern payload")),
+            };
+            let payload = self.pattern_atom()?;
+            pattern.span.end = payload.span.end;
+            pattern.kind = PatternKind::Constructor {
+                path,
+                payload: Some(Box::new(payload)),
+            };
+        }
+        Ok(pattern)
+    }
+
+    fn starts_pattern_atom(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some(
+                TokenKind::Identifier(_)
+                    | TokenKind::Underscore
+                    | TokenKind::Number(_)
+                    | TokenKind::String(_)
+                    | TokenKind::Character(_)
+                    | TokenKind::True
+                    | TokenKind::False
+                    | TokenKind::LeftParen
+            )
+        ) || matches!(self.peek(), Some(TokenKind::Operator(op)) if op == "-")
+    }
+
+    fn pattern_atom(&mut self) -> Result<Pattern, ParseError> {
+        let start = self.position().start;
+        let kind = if self.eat(&TokenKind::LeftParen) {
+            if self.eat(&TokenKind::RightParen) {
+                PatternKind::Literal(PatternLiteral::Unit)
+            } else {
+                let mut pattern = self.pattern()?;
+                if self.eat(&TokenKind::Colon) {
+                    let annotation = self.type_expression()?;
+                    pattern = Pattern {
+                        span: Span {
+                            start,
+                            end: annotation.span.end,
+                        },
+                        kind: PatternKind::Annotated {
+                            pattern: Box::new(pattern),
+                            annotation,
+                        },
+                    };
+                }
+                self.expect(&TokenKind::RightParen, ") after pattern")?;
+                pattern.span = Span {
+                    start,
+                    end: self.previous_end(),
+                };
+                return Ok(pattern);
+            }
+        } else if self.eat(&TokenKind::Underscore) {
+            PatternKind::Binding(Parameter {
+                name: "_".into(),
+                annotation: None,
+                span: Span {
+                    start,
+                    end: self.previous_end(),
+                },
+            })
+        } else if matches!(self.peek(), Some(TokenKind::Identifier(_))) {
+            let path = self.path()?;
+            if path.len() == 1
+                && (path[0].starts_with(char::is_lowercase) || path[0].starts_with('_'))
+            {
+                PatternKind::Binding(Parameter {
+                    name: path[0].clone(),
+                    annotation: None,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                })
+            } else {
+                PatternKind::Constructor {
+                    path,
+                    payload: None,
+                }
+            }
+        } else if self.eat(&TokenKind::Operator("-".into())) {
+            let token = self.bump()?;
+            let TokenKind::Number(value) = token.kind else {
+                return Err(ParseError {
+                    span: token.span,
+                    message: "expected a number after - in pattern".into(),
+                });
+            };
+            PatternKind::Literal(PatternLiteral::Number(value.negated()))
+        } else {
+            let token = self.bump()?;
+            PatternKind::Literal(match token.kind {
+                TokenKind::Number(value) => PatternLiteral::Number(value),
+                TokenKind::String(value) => PatternLiteral::String(value),
+                TokenKind::Character(value) => PatternLiteral::Character(value),
+                TokenKind::True => PatternLiteral::Boolean(true),
+                TokenKind::False => PatternLiteral::Boolean(false),
+                _ => {
+                    return Err(ParseError {
+                        span: token.span,
+                        message: "expected a pattern".into(),
+                    });
+                }
+            })
+        };
+        Ok(Pattern {
             kind,
             span: Span {
                 start,
@@ -710,7 +896,7 @@ impl Parser {
             return Ok(expression);
         }
         let kind = match self.peek() {
-            Some(TokenKind::Integer(value)) => ExprKind::Integer(*value),
+            Some(TokenKind::Number(value)) => ExprKind::Number(value.clone()),
             Some(TokenKind::String(value)) => ExprKind::String(value.clone()),
             Some(TokenKind::Character(value)) => ExprKind::Character(*value),
             Some(TokenKind::True) => ExprKind::Boolean(true),
@@ -804,16 +990,27 @@ mod tests {
     fn module_visibility_is_explicit_and_spans_include_pub() {
         let source = "pub let rec public x = x\nlet private x = x\npub opaque type Box<'a> = Box of 'a\npub foreign type Error = rust \"std::io::Error\"\npub foreign output : String -> IO<Unit> = rust \"__arem::write_line\" throws Error\npub trait Monad { type Action<'a>; let pure : 'a -> Action<'a> }";
         let module = parse(source).unwrap();
-        let Item::Let(public) = &module.items[0] else { panic!() };
-        let Item::Let(private) = &module.items[1] else { panic!() };
+        let Item::Let(public) = &module.items[0] else {
+            panic!()
+        };
+        let Item::Let(private) = &module.items[1] else {
+            panic!()
+        };
         assert!(public.public && public.recursive);
         assert!(!private.public);
         assert!(source[public.span.start..public.span.end].starts_with("pub let rec"));
         assert!(matches!(&module.items[2], Item::Type(value) if value.public && value.opaque));
-        assert!(matches!(&module.items[3], Item::Type(value) if value.public && value.rust.is_some()));
+        assert!(
+            matches!(&module.items[3], Item::Type(value) if value.public && value.rust.is_some())
+        );
         assert!(matches!(&module.items[4], Item::Foreign(value) if value.public));
         assert!(matches!(&module.items[5], Item::Trait(value) if value.public));
-        for source in ["pub open Core.Num", "pub impl Monad for IO {}", "let x = pub let y = 1 in y", "pub type Box = pub Box"] {
+        for source in [
+            "pub open Core.Num",
+            "pub impl Monad for IO {}",
+            "let x = pub let y = 1 in y",
+            "pub type Box = pub Box",
+        ] {
             assert!(parse(source).is_err(), "{source}");
         }
     }
@@ -874,6 +1071,112 @@ mod tests {
                     "{list}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn algebraic_declarations_preserve_each_constructor_and_payload() {
+        let source = "pub type Result<'a, 'e> = | Ok of 'a | Err of 'e | Empty";
+        let module = parse(source).unwrap();
+        let Item::Type(declaration) = &module.items[0] else {
+            panic!()
+        };
+        assert!(declaration.public);
+        assert_eq!(declaration.parameters, ["a", "e"]);
+        assert_eq!(declaration.constructors.len(), 3);
+        assert_eq!(declaration.constructors[0].name, "Ok");
+        assert!(declaration.constructors[0].payload.is_some());
+        assert_eq!(declaration.constructors[1].name, "Err");
+        assert!(declaration.constructors[2].payload.is_none());
+        for constructor in &declaration.constructors {
+            assert!(
+                source[constructor.span.start..constructor.span.end].starts_with(&constructor.name)
+            );
+        }
+    }
+
+    #[test]
+    fn matches_parse_nullary_payload_and_catch_all_patterns() {
+        let module = parse("let f x = match x with | Some (value : I32) -> value | None -> 0\nlet g x = match x with | original -> original\nlet h x = match x with | _ -> 0").unwrap();
+        let Item::Let(binding) = &module.items[0] else {
+            panic!()
+        };
+        let ExprKind::Match { arms, .. } = &binding.value.kind else {
+            panic!()
+        };
+        assert_eq!(arms.len(), 2);
+        assert!(
+            matches!(&arms[0].pattern.kind, PatternKind::Constructor { payload: Some(payload), .. } if matches!(payload.kind, PatternKind::Annotated { .. }))
+        );
+        assert!(matches!(
+            &arms[1].pattern.kind,
+            PatternKind::Constructor { payload: None, .. }
+        ));
+        let Item::Let(binding) = &module.items[1] else {
+            panic!()
+        };
+        assert!(
+            matches!(&binding.value.kind, ExprKind::Match { arms, .. } if matches!(&arms[0].pattern.kind, PatternKind::Binding(parameter) if parameter.name == "original"))
+        );
+        for source in [
+            "type T = A |",
+            "type T = A of | B",
+            "let f x = match x with",
+            "let f x = match x with | Some (Some value -> value | None -> 0",
+            "let f x = match x with | Some value when -> value | None -> 0",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn nested_literal_patterns_and_guards_have_precise_spans() {
+        let source =
+            "let f value = match value with | Some (Ok (-42 : I32)) when true -> 1 | _ -> 0";
+        let module = parse(source).unwrap();
+        let Item::Let(binding) = &module.items[0] else {
+            panic!()
+        };
+        let ExprKind::Match { arms, .. } = &binding.value.kind else {
+            panic!()
+        };
+        let outer = &arms[0].pattern;
+        assert_eq!(
+            &source[outer.span.start..outer.span.end],
+            "Some (Ok (-42 : I32))"
+        );
+        let PatternKind::Constructor {
+            payload: Some(inner),
+            ..
+        } = &outer.kind
+        else {
+            panic!()
+        };
+        assert_eq!(
+            &source[inner.span.start..inner.span.end],
+            "(Ok (-42 : I32))"
+        );
+        let guard = arms[0].guard.as_ref().unwrap();
+        assert_eq!(&source[guard.span.start..guard.span.end], "true");
+        assert!(arms[1].guard.is_none());
+        for literal in ["-42", "42", "true", "false", "\"λ\"", "'λ'", "()"] {
+            assert!(parse(&format!("let f x = match x with | {literal} -> 0 | _ -> 1")).is_ok());
+        }
+        for malformed in [
+            "Some (Ok x",
+            "Some x y",
+            "-true",
+            "Some (x, x)",
+            "Some (Ok x) when",
+            "Some x | None",
+        ] {
+            assert!(
+                parse(&format!(
+                    "let f value = match value with | {malformed} -> 0"
+                ))
+                .is_err(),
+                "{malformed}"
+            );
         }
     }
 
@@ -973,7 +1276,10 @@ mod tests {
         let ExprKind::Apply { function, argument } = left.kind else {
             panic!()
         };
-        assert_eq!(argument.kind, ExprKind::Integer(2));
+        assert_eq!(
+            argument.kind,
+            ExprKind::Number(crate::numeric::NumericLiteral::integer(2))
+        );
         assert!(matches!(function.kind, ExprKind::Apply { .. }));
     }
 
@@ -1064,7 +1370,7 @@ mod tests {
             "let x = 1 @ 2",
             "let f ~x = x",
             "let f ?x = x",
-            "type t = A | B",
+            "type t = A |",
         ] {
             assert!(parse(source).is_err(), "accepted {source:?}");
         }

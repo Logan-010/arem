@@ -84,7 +84,8 @@ parameter type. See [ordinary IO and Rust declarations](docs/ffi.md) and
 diagnostic and nonzero status; Rust panics are not converted to IO exceptions.
 
 This backend uses concrete Rust types, typed reference-counted closures, and
-use-site specialization of nonrecursive function definitions. It does not use a
+use-site specialization of function definitions, including typed recursive closure
+factories with immutable captures. It does not use a
 boxed-value interpreter. Recursive specialization, polymorphic non-function
 values, inferred generic Monad constraints, borrowing, mutable cells, and
 concurrency are not implemented. Existing `--emit-rust` remains the separate
@@ -128,7 +129,7 @@ The compiler bundles these Arem sources, so no local standard-library directory
 or runtime source-tree lookup is needed. The PascalCase `Core` namespace is
 reserved; project files cannot replace it. Put `unopen Core.Prelude` before other
 declarations to disable the implicit prelude for that module. Dependencies have
-their own independent opt-outs. Primitive types such as `Int` and `Bool` remain known
+their own independent opt-outs. Primitive types such as `I32` and `Bool` remain known
 without opening a module. `IO` is source-defined; open `Core.IO` to use it.
 
 ```sh
@@ -137,9 +138,20 @@ cargo run -p aremc -- --emit-rust examples/Core.arem
 cargo run -p aremdoc -- --core Core.Cmp --output target/aremdoc-core-cmp
 ```
 
-Comparison/numeric helpers are currently `Int`-specific. Broader native traits,
-generic `Option`/`Result`, iterators, collections, and concurrency APIs are planned,
+Comparison/numeric helpers are currently `I32`-specific. Generic `Core.Option` and
+`Core.Result` now provide algebraic types and pure helpers. Broader native traits,
+iterators, collections, and concurrency APIs are planned,
 not implemented standard-library parity with Rust. See [Core's scope](Core/README.md).
+
+The numeric model replaces the removed `Int` builtin with
+`U64`/`U32`/`U16`/`U8`, `I64`/`I32`/`I16`/`I8`, and `F64`/`F32`.
+Rust-style suffixes such as `1u64` and `1.0f64` work in both native backends.
+Unsuffixed literals infer their type from context, defaulting to I32/F64. Integers
+use checked arithmetic; floats use native IEEE behavior; there is no implicit
+cross-type promotion. Rust-trait-generic standard-library math remains planned. See
+[the numeric roadmap](docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
+See [the runnable numeric example](examples/Numbers.arem) for suffixed literals,
+contextual inference, U8 recursion, and floating-point patterns.
 
 ### Type checking
 
@@ -150,8 +162,8 @@ cargo run -p aremc -- --check examples/Math.arem
 Output:
 
 ```text
-add : Int -> Int -> Int
-square : Int -> Int
+add : I32 -> I32 -> I32
+square : I32 -> I32
 ```
 
 The checker supports let polymorphism, higher-order and recursive functions,
@@ -169,14 +181,14 @@ cargo run -p aremc -- --check examples/modules/Main.arem
 
 `open Math.Arithmetic` loads `Math/Arithmetic.arem` from the entry directory and
 makes values accessible as either `add` or `Math.Arithmetic.add`. A parent
-`Math.arem` file is not required. The checker prints `answer : Int`.
+`Math.arem` file is not required. The checker prints `answer : I32`.
 
 Use `--source-root DIR` to choose a different import root. Missing modules,
 cyclic imports, and errors inside dependencies produce source-located diagnostics.
 See [module policies](docs/language.md#modules) for current export and lookup rules.
 
 All module declarations are private by default. Use `pub let`, `pub type`,
-`pub trait`, or `pub foreign` to expose an API. `pub type` exposes its constructor
+`pub trait`, or `pub foreign` to expose an API. `pub type` exposes its constructors
 unless declared `opaque`; public signatures cannot leak private types. `main`
 does not need `pub`. Monad implementations target their action type directly:
 `impl<'a> Monad for IO<'a>`, not a separate IOMonad marker.
@@ -185,6 +197,32 @@ Imports support selectors: `open Core.IO (IO, print_line)` imports a type and a
 function; `open Library (Box (Box))` imports only the wrapper constructor.
 `unopen` uses the same syntax to hide selected unqualified imports, for example
 `unopen Core.Prelude (abs)`. Qualified access remains available.
+
+### Algebraic types and matching
+
+```ocaml
+open Core.Result (Result, Result (Ok, Err))
+
+let describe result =
+  match result with
+  | Ok text -> text
+  | Err _ -> "failed"
+```
+
+Declare variants with `pub type Result<'a, 'e> = Ok of 'a | Err of 'e`.
+Matches must be exhaustive; subsumed/unreachable arms are errors.
+Constructors may be nullary or carry one payload. Nested patterns such as
+`Some (Ok value)`, primitive literals, binding/wildcard catch-alls, and Bool
+`when` guards are supported. Guarded arms never establish exhaustive coverage.
+See [the richer-pattern example](examples/Patterns.arem). Alternative patterns
+and recursive types remain deferred.
+See [the runnable Result example](examples/Result.arem), emitted with
+`--emit-rust-bin`, and [the language guide](docs/language.md#algebraic-types-and-matching).
+
+`let rec` also works in executables, including local captures, imported functions,
+partial applications, and IO-producing recursion. See
+[the recursive example](examples/Recursive.arem). Recursive calls use the Rust
+stack; tail-call optimization and mutual/polymorphic recursion are not implemented.
 
 ### Rust library emission
 
@@ -204,7 +242,7 @@ filename when repeating the example.
 
 The first backend supports monomorphic function bindings, fully applied calls,
 source imports, recursion, local values, conditionals, and primitive types. Arem
-`Int` maps provisionally to checked `i64` arithmetic, and strings use owned Rust
+Numeric types map to the matching native Rust types, and strings use owned Rust
 `String` values with clones on reads. The Rust API exposes only the entry module's
 own `pub let` functions under their source names; private helpers stay internal.
 
@@ -218,10 +256,10 @@ and IO entry points are not implemented. This produces a **Rust library**, not a
 Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.
 
-Long-term goals also include broader tree shaking, switch/match/case-style
-expressions, and a Rust macro bridge. These are tracked in
-[the roadmap](docs/roadmap.md). Single-constructor wrapper matching is implemented;
-broader matching and Rust macro syntax remain future work.
+Long-term goals include broader tree shaking, alternative/alias patterns, and a
+Rust macro bridge. These are tracked in [the roadmap](docs/roadmap.md). Exhaustive
+nested/literal matching and guards are implemented by the executable backend;
+alternative/alias patterns and Rust macro syntax remain future work.
 
 ### Development
 

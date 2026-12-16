@@ -1,0 +1,31 @@
+(** A successful value or an error, without performing IO. *)
+unopen Core.Prelude
+
+pub type Result<'a, 'e> = Ok of 'a | Err of 'e
+
+(** Transform a successful value while preserving errors. *)
+pub let map transform result =
+  match result with
+  | Ok value -> Ok (transform value)
+  | Err error -> Err error
+
+(** Transform an error while preserving successful values. *)
+pub let map_err transform result =
+  match result with
+  | Ok value -> Ok value
+  | Err error -> Err (transform error)
+
+(** Continue with a fallible computation after success. *)
+pub let and_then result next =
+  match result with
+  | Ok value -> next value
+  | Err error -> Err error
+
+(** Return the successful value, or the supplied fallback. Arguments are strict. *)
+pub let unwrap_or result fallback =
+  match result with
+  | Ok value -> value
+  | Err _ -> fallback
+
+pub let is_ok result = match result with | Ok _ -> true | Err _ -> false
+pub let is_err result = match result with | Ok _ -> false | Err _ -> true

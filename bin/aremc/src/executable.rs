@@ -1,6 +1,7 @@
 //! Native typed executable lowering. Function templates are specialized at uses;
 //! reusable closures and IO actions retain concrete argument and result types.
-//! Recursive closure conversion and polymorphic non-function values are deferred.
+//! Recursive closures use typed factories with explicit immutable captures.
+//! Polymorphic non-function values remain deferred.
 //! IO and Monad methods are ordinary source definitions, not runtime intrinsics.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,16 +9,21 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::diagnostic::Diagnostic;
-use crate::infer::{MethodRef, Type};
+use crate::infer::{CheckedPattern, MethodRef, Type};
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError};
 use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, Parameter};
 
+mod patterns;
+mod recursion;
+use recursion::{RecursiveFunction, SpecializationKey};
+
 #[derive(Clone)]
 enum Symbol {
-    Value(String),
+    Value { name: String, ty: Type },
     Template(Rc<Definition>),
-    Constructor(String),
+    Recursive(Rc<RecursiveFunction>),
+    Constructor(String, usize),
     Foreign(Rc<ForeignDefinition>),
 }
 
@@ -43,6 +49,8 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
         depth: 0,
         exports: BTreeMap::new(),
         methods: BTreeMap::new(),
+        recursive_functions: BTreeMap::new(),
+        recursive_definitions: Vec::new(),
     };
     let mut statements = String::new();
     let mut main = None;
@@ -58,13 +66,17 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
                     }
                 }
                 Item::Open {
-                    path: import_path, rust: false, span, ..
+                    path: import_path,
+                    rust: false,
+                    span,
+                    ..
                 } => {
                     for (name, symbol) in &generator.exports[&source.dependencies[import_path]] {
                         if checked.modules[path].import_values[span].contains(name) {
                             environment.insert(name.clone(), symbol.clone());
                         }
-                        environment.insert(format!("{}.{name}", import_path.join(".")), symbol.clone());
+                        environment
+                            .insert(format!("{}.{name}", import_path.join(".")), symbol.clone());
                     }
                 }
                 Item::Open { span, .. } => {
@@ -82,18 +94,21 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
                         main = Some(symbol.clone());
                     }
                     environment.insert(binding.name.clone(), symbol.clone());
-                    if binding.public { own.insert(binding.name.clone(), symbol); }
-                    else { own.remove(&binding.name); }
+                    if binding.public {
+                        own.insert(binding.name.clone(), symbol);
+                    } else {
+                        own.remove(&binding.name);
+                    }
                 }
                 Item::Type(declaration) => {
-                    if let Some(constructor) = &declaration.constructor {
+                    for (variant, constructor) in declaration.constructors.iter().enumerate() {
                         let nominal = checked.modules[path].type_names[&declaration.span].clone();
-                        let symbol = Symbol::Constructor(nominal);
-                        environment.insert(constructor.clone(), symbol.clone());
+                        let symbol = Symbol::Constructor(nominal, variant);
+                        environment.insert(constructor.name.clone(), symbol.clone());
                         if declaration.public && !declaration.opaque {
-                            own.insert(constructor.clone(), symbol);
+                            own.insert(constructor.name.clone(), symbol);
                         } else {
-                            own.remove(constructor);
+                            own.remove(&constructor.name);
                         }
                     }
                 }
@@ -103,8 +118,11 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
                         declaration: declaration.clone(),
                     }));
                     environment.insert(declaration.name.clone(), symbol.clone());
-                    if declaration.public { own.insert(declaration.name.clone(), symbol); }
-                    else { own.remove(&declaration.name); }
+                    if declaration.public {
+                        own.insert(declaration.name.clone(), symbol);
+                    } else {
+                        own.remove(&declaration.name);
+                    }
                 }
                 Item::Trait(_) => {}
                 Item::Impl(implementation) => {
@@ -132,7 +150,7 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
         }
         generator.exports.insert(path.clone(), own);
     }
-    let Some(Symbol::Value(main)) = main else {
+    let Some(Symbol::Value { name: main, .. }) = main else {
         return Err(generator.error(
             &checked.project.entry,
             Span { start: 0, end: 0 },
@@ -161,8 +179,9 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
         &runner_type,
     )?;
     let declarations = generator.type_definitions()?;
+    let recursive_definitions = generator.recursive_definitions.join("\n");
     Ok(format!(
-        "// Generated by aremc. Native typed executable.\n{}\n{declarations}\n#[allow(unused_variables, unused_braces, unused_parens)]\nfn main() -> ::std::process::ExitCode {{\nlet __result = (|| -> __arem::Outcome<()> {{\n{statements}\nlet __runner = {runner}; __runner({main}.as_ref().clone())?; Ok(())\n}})(); __arem::finish(__result)\n}}\n",
+        "// Generated by aremc. Native typed executable.\n{}\n{declarations}\n{recursive_definitions}\n#[allow(unused_variables, unused_braces, unused_parens)]\nfn main() -> ::std::process::ExitCode {{\nlet __result = (|| -> __arem::Outcome<()> {{\n{statements}\nlet __runner = {runner}; __runner({main}.as_ref().clone())?; Ok(())\n}})(); __arem::finish(__result)\n}}\n",
         include_str!("io_runtime.rs.txt")
     ))
 }
@@ -173,6 +192,8 @@ struct Generator<'a> {
     depth: usize,
     exports: BTreeMap<PathBuf, Environment>,
     methods: BTreeMap<MethodRef, Symbol>,
+    recursive_functions: BTreeMap<SpecializationKey, Rc<RecursiveFunction>>,
+    recursive_definitions: Vec<String>,
 }
 
 impl Generator<'_> {
@@ -202,7 +223,7 @@ impl Generator<'_> {
     fn type_definitions(&self) -> Result<String, ProjectError> {
         let mut output = String::new();
         for (index, (_, definition)) in self.checked.entry().types.iter().enumerate() {
-            if definition.rust.is_some() || definition.constructor.is_none() {
+            if definition.rust.is_some() || definition.constructors.is_empty() {
                 continue;
             }
             let substitutions = definition
@@ -230,19 +251,25 @@ impl Generator<'_> {
             let tuple = (0..definition.parameters.len())
                 .map(|i| format!("T{i},"))
                 .collect::<String>();
-            let field = if let Some(payload) = &definition.payload {
-                format!(
-                    "__payload: {},",
-                    self.native(
-                        &self.checked.project.entry,
-                        Span { start: 0, end: 0 },
-                        &substitute(payload, &substitutions)
-                    )?
-                )
-            } else {
-                String::new()
-            };
-            output.push_str(&format!("#[allow(dead_code)]\n#[derive(Clone)]\nstruct __AremType{index}{generic} {{ {field} __marker: ::std::marker::PhantomData<({tuple})> }}\n"));
+            let mut variants = String::new();
+            for (variant, constructor) in definition.constructors.iter().enumerate() {
+                let field = if let Some(payload) = &constructor.payload {
+                    format!(
+                        "__payload: {},",
+                        self.native(
+                            &self.checked.project.entry,
+                            Span { start: 0, end: 0 },
+                            &substitute(payload, &substitutions)
+                        )?
+                    )
+                } else {
+                    String::new()
+                };
+                variants.push_str(&format!(
+                    "V{variant} {{ {field} __marker: ::std::marker::PhantomData<({tuple})> }},"
+                ));
+            }
+            output.push_str(&format!("#[allow(dead_code)]\n#[derive(Clone)]\nenum __AremType{index}{generic} {{ {variants} }}\n"));
         }
         Ok(output)
     }
@@ -401,7 +428,7 @@ impl Generator<'_> {
         statements.push_str(&format!(
             "let {variable}: ::std::rc::Rc<{native}> = ::std::rc::Rc::new({value});\n"
         ));
-        Ok(Symbol::Value(variable))
+        Ok(Symbol::Value { name: variable, ty })
     }
 
     fn symbol(
@@ -412,26 +439,33 @@ impl Generator<'_> {
         ty: &Type,
     ) -> Result<String, ProjectError> {
         match symbol {
-            Symbol::Value(name) => Ok(format!("{name}.as_ref().clone()")),
-            Symbol::Constructor(name) => {
+            Symbol::Value { name, .. } => Ok(format!("{name}.as_ref().clone()")),
+            Symbol::Recursive(function) => {
+                if &function.ty != ty {
+                    return Err(self.error(
+                        module,
+                        span,
+                        "recursive calls must use the same concrete specialization",
+                    ));
+                }
+                Ok(function.construct())
+            }
+            Symbol::Constructor(name, variant) => {
                 let index = self.type_index(name);
                 if let Type::Function(argument, _) = ty {
                     let native = self.native(module, span, ty)?;
                     let argument = self.native(module, span, argument)?;
                     Ok(format!(
-                        "{{ let __constructor: {native} = ::std::rc::Rc::new(|__payload: {argument}| Ok(__AremType{index} {{ __payload, __marker: ::std::marker::PhantomData }})); __constructor }}"
+                        "{{ let __constructor: {native} = ::std::rc::Rc::new(|__payload: {argument}| Ok(__AremType{index}::V{variant} {{ __payload, __marker: ::std::marker::PhantomData }})); __constructor }}"
                     ))
                 } else {
                     Ok(format!(
-                        "__AremType{index} {{ __marker: ::std::marker::PhantomData }}"
+                        "__AremType{index}::V{variant} {{ __marker: ::std::marker::PhantomData }}"
                     ))
                 }
             }
             Symbol::Foreign(definition) => self.foreign_closure(definition, ty, &[]),
             Symbol::Template(definition) => {
-                if definition.binding.recursive {
-                    return Err(self.error(&definition.module, definition.binding.span, "recursive function specialization is not implemented by the executable backend yet"));
-                }
                 if self.depth >= 128 {
                     return Err(self.error(
                         module,
@@ -447,7 +481,9 @@ impl Generator<'_> {
                 let mut substitutions = definition.substitutions.clone();
                 specialize(&template, ty, &mut substitutions);
                 self.depth += 1;
-                let result = if definition.binding.parameters.is_empty() {
+                let result = if definition.binding.recursive {
+                    self.recursive_function(definition, &substitutions, ty)
+                } else if definition.binding.parameters.is_empty() {
                     self.expression(
                         &definition.module,
                         &definition.binding.value,
@@ -488,7 +524,13 @@ impl Generator<'_> {
         let parameter = self.fresh();
         let mut local = environment.clone();
         if parameters[0].name != "_" {
-            local.insert(parameters[0].name.clone(), Symbol::Value(parameter.clone()));
+            local.insert(
+                parameters[0].name.clone(),
+                Symbol::Value {
+                    name: parameter.clone(),
+                    ty: argument.as_ref().clone(),
+                },
+            );
         }
         let code = self.closure(
             module,
@@ -500,10 +542,10 @@ impl Generator<'_> {
         )?;
         // Clone only concrete runtime bindings; templates remain compile-time
         // definitions. Names are hygienic, so aliases must be deduplicated.
-        let mut captured_values = BTreeSet::new();
+        let mut captured_values = BTreeMap::new();
         collect_captures(environment, &mut captured_values, &mut BTreeSet::new());
         let captures = captured_values
-            .into_iter()
+            .into_keys()
             .map(|name| format!("let {name} = {name}.clone();"))
             .collect::<String>();
         let native = self.native(module, body.span, ty)?;
@@ -522,7 +564,14 @@ impl Generator<'_> {
     ) -> Result<String, ProjectError> {
         let span = expression.span;
         match &expression.kind {
-            ExprKind::Integer(value) => Ok(format!("{value}_i64")),
+            ExprKind::Number(value) => {
+                let Type::Named { name, .. } = self.ty(module, span, substitutions) else {
+                    unreachable!("concrete numeric literal")
+                };
+                value
+                    .rust_literal(crate::numeric::NumericType::from_name(&name).unwrap())
+                    .map_err(|message| self.error(module, span, message))
+            }
             ExprKind::String(value) => Ok(format!("::std::string::String::from({value:?})")),
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Boolean(value) => Ok(value.to_string()),
@@ -591,23 +640,8 @@ impl Generator<'_> {
                     "{{ let {function} = {bind}; let {partial} = {function}({action})?; {partial}({continuation})? }}"
                 ))
             }
-            ExprKind::MatchWrapper {
-                value,
-                parameter,
-                body,
-                ..
-            } => {
-                let value = self.expression(module, value, environment, substitutions)?;
-                let wrapper = self.fresh();
-                let payload = self.fresh();
-                let mut local = environment.clone();
-                if parameter.name != "_" {
-                    local.insert(parameter.name.clone(), Symbol::Value(payload.clone()));
-                }
-                let body = self.expression(module, body, &local, substitutions)?;
-                Ok(format!(
-                    "{{ let {wrapper} = {value}; let {payload} = ::std::rc::Rc::new({wrapper}.__payload.clone()); {body} }}"
-                ))
+            ExprKind::Match { value, arms } => {
+                self.match_expression(module, value, arms, environment, substitutions)
             }
             ExprKind::If {
                 condition,
@@ -623,11 +657,14 @@ impl Generator<'_> {
                 ))
             }
             ExprKind::Unary { operator, operand } => {
+                let float = matches!(self.ty(module, operand.span, substitutions), Type::Named { name, .. } if crate::numeric::NumericType::from_name(&name).is_some_and(crate::numeric::NumericType::float));
                 let operand = self.expression(module, operand, environment, substitutions)?;
-                if operator == "-" {
+                if operator == "-" && !float {
                     Ok(format!(
                         "({operand}).checked_neg().expect(\"Arem integer overflow\")"
                     ))
+                } else if operator == "-" {
+                    Ok(format!("-({operand})"))
                 } else {
                     Ok(operand)
                 }
@@ -637,6 +674,7 @@ impl Generator<'_> {
                 left,
                 right,
             } => {
+                let float = matches!(self.ty(module, left.span, substitutions), Type::Named { name, .. } if crate::numeric::NumericType::from_name(&name).is_some_and(crate::numeric::NumericType::float));
                 let left = self.expression(module, left, environment, substitutions)?;
                 let right = self.expression(module, right, environment, substitutions)?;
                 let method = match operator.as_str() {
@@ -646,7 +684,7 @@ impl Generator<'_> {
                     "/" => Some("checked_div"),
                     _ => None,
                 };
-                if let Some(method) = method {
+                if let Some(method) = method.filter(|_| !float) {
                     Ok(format!(
                         "({left}).{method}({right}).expect(\"Arem integer overflow or division by zero\")"
                     ))
@@ -676,13 +714,16 @@ fn function_expression(expression: &Expr) -> bool {
 
 fn collect_captures(
     environment: &Environment,
-    values: &mut BTreeSet<String>,
+    values: &mut BTreeMap<String, Type>,
     visited: &mut BTreeSet<usize>,
 ) {
     for symbol in environment.values() {
         match symbol {
-            Symbol::Value(name) => {
-                values.insert(name.clone());
+            Symbol::Value { name, ty } => {
+                values.insert(name.clone(), ty.clone());
+            }
+            Symbol::Recursive(function) => {
+                values.extend(function.captures.clone());
             }
             Symbol::Template(definition) if visited.insert(Rc::as_ptr(definition) as usize) => {
                 collect_captures(&definition.environment, values, visited);

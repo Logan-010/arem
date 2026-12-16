@@ -1,0 +1,15 @@
+open Core.IO (print_line)
+open Core.Result (Result, Result (Ok, Err), map)
+
+let describe number = if number = 42 then "the answer" else "another number"
+let success : Result<I32, String> = Ok 42
+let failure : Result<I32, String> = Err "no answer"
+
+let render result =
+  match map describe result with
+  | Ok text -> text
+  | Err error -> error
+
+let main =
+  let* _ = print_line (render success) in
+  print_line (render failure)

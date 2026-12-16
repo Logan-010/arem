@@ -27,14 +27,17 @@ Outside code can use the exported type and functions but cannot construct or
 match its representation. These rules apply equally to project libraries.
 All named declarations are private by default. `pub let`, `pub type`,
 `pub trait`, `pub foreign`, and `pub foreign type` explicitly expose APIs.
-`pub type` also exports its constructor unless the type is opaque; a private
-type exports neither its name nor its constructor. Public signatures, including
+`pub type` also exports its constructors unless the type is opaque; a private
+type exports neither its name nor its constructors. Public signatures, including
 inferred signatures, cannot expose private types. Public opaque representations
 may use private implementation types because those representations are hidden.
-The initial subset
-supports generic single-constructor wrappers and nullary marker types; wrapper
-matching has one exhaustive unary constructor arm. Recursive types, multiple
-constructors, nested patterns, and guards remain future work.
+The subset supports generic algebraic types with multiple nullary or
+single-payload constructors, including the single-constructor IO wrapper.
+Matching supports nested constructors, primitive literals, binding/wildcard
+catch-alls, and Bool `when` guards with structural exhaustiveness checks.
+Recursive types and alternative patterns remain future work. These Arem
+variants lower to their own native Rust enums, not automatically to Rust's
+`Option` or `Result`; the foreign `throws` conversion below remains separate.
 
 `IO` is not a builtin type: open `Core.IO` to bring it into scope. Constructing
 an action never runs its thunk. Actions are reusable and share immutable

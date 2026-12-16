@@ -1,0 +1,15 @@
+open Core.IO (print_line)
+open Core.Option (Option, Option (Some, None))
+open Core.Result (Result, Result (Ok, Err))
+
+let describe value =
+  match value with
+  | Some (Ok number) when number > 0 -> "positive"
+  | Some (Ok 0) -> "zero"
+  | Some (Ok _) -> "negative"
+  | Some (Err "missing") -> "missing"
+  | Some (Err message) -> message
+  | None -> "absent"
+
+let value : Option<Result<I32, String>> = Some (Ok 42)
+let main = print_line (describe value)

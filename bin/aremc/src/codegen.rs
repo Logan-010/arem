@@ -69,7 +69,10 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
                         }
                     }
                     Item::Open {
-                        path: import_path, rust: false, span, ..
+                        path: import_path,
+                        rust: false,
+                        span,
+                        ..
                     } => {
                         let dependency = &source.dependencies[import_path];
                         for (name, function) in &exports_by_file[dependency] {
@@ -125,8 +128,11 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
                             },
                         );
                         environment.insert(binding.name.clone(), Symbol::Function(function));
-                        if binding.public { exports.insert(binding.name.clone(), function); }
-                        else { exports.remove(&binding.name); }
+                        if binding.public {
+                            exports.insert(binding.name.clone(), function);
+                        } else {
+                            exports.remove(&binding.name);
+                        }
                     }
                 }
             }
@@ -151,7 +157,11 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
             continue;
         }
         let definition = &definitions[&function];
-        let mut generator = Generator::default();
+        let mut generator = Generator {
+            next_local: 0,
+            calls: BTreeSet::new(),
+            expression_types: &checked.modules[&definition.source.path].expression_types,
+        };
         let code = generator
             .function(
                 definition.binding,
@@ -246,13 +256,13 @@ fn native_type(ty: &Type, span: Span) -> Result<&'static str, Diagnostic> {
     }
 }
 
-#[derive(Default)]
-struct Generator {
+struct Generator<'a> {
     next_local: usize,
     calls: BTreeSet<Function>,
+    expression_types: &'a BTreeMap<Span, Type>,
 }
 
-impl Generator {
+impl Generator<'_> {
     fn local(&mut self) -> String {
         let name = format!("__arem_local_{}", self.next_local);
         self.next_local += 1;
@@ -300,7 +310,14 @@ impl Generator {
     ) -> Result<String, Diagnostic> {
         let span = expression.span;
         match &expression.kind {
-            ExprKind::Integer(value) => Ok(format!("{value}_i64")),
+            ExprKind::Number(value) => {
+                let Type::Named { name, .. } = &self.expression_types[&span] else {
+                    unreachable!("concrete numeric literal")
+                };
+                value
+                    .rust_literal(crate::numeric::NumericType::from_name(name).unwrap())
+                    .map_err(|message| error(span, message))
+            }
             ExprKind::Boolean(value) => Ok(value.to_string()),
             ExprKind::String(value) => Ok(format!("::std::string::String::from({value:?})")),
             ExprKind::Character(value) => Ok(format!("{value:?}")),
@@ -317,9 +334,9 @@ impl Generator {
                 )),
             },
             ExprKind::Apply { .. } => self.application(expression, environment),
-            ExprKind::LetBind { .. } | ExprKind::MatchWrapper { .. } => Err(error(
+            ExprKind::LetBind { .. } | ExprKind::Match { .. } => Err(error(
                 expression.span,
-                "let* bind sugar and wrapper matching require the executable backend (--emit-rust-bin)",
+                "let* bind sugar and matching require the executable backend (--emit-rust-bin)",
             )),
             ExprKind::Function { .. } => Err(error(
                 span,
@@ -353,9 +370,11 @@ impl Generator {
                 ))
             }
             ExprKind::Unary { operator, operand } => {
+                let float = matches!(&self.expression_types[&operand.span], Type::Named { name, .. } if crate::numeric::NumericType::from_name(name).is_some_and(crate::numeric::NumericType::float));
                 let operand = self.expression(operand, environment)?;
                 match operator.as_str() {
                     "+" => Ok(format!("({operand})")),
+                    "-" if float => Ok(format!("-({operand})")),
                     "-" => Ok(format!(
                         "({operand}).checked_neg().expect(\"Arem integer negation overflow\")"
                     )),
@@ -370,6 +389,7 @@ impl Generator {
                 left,
                 right,
             } => {
+                let float = matches!(&self.expression_types[&left.span], Type::Named { name, .. } if crate::numeric::NumericType::from_name(name).is_some_and(crate::numeric::NumericType::float));
                 let left = self.expression(left, environment)?;
                 let right = self.expression(right, environment)?;
                 let checked = match operator.as_str() {
@@ -379,12 +399,13 @@ impl Generator {
                     "/" => Some(("checked_div", "division by zero or overflow")),
                     _ => None,
                 };
-                if let Some((method, failure)) = checked {
+                if let Some((method, failure)) = checked.filter(|_| !float) {
                     return Ok(format!(
                         "({left}).{method}({right}).expect(\"Arem integer {failure}\")"
                     ));
                 }
                 let operator = match operator.as_str() {
+                    "+" | "-" | "*" | "/" if float => operator.as_str(),
                     "=" => "==",
                     "<>" => "!=",
                     "<" => "<",

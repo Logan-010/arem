@@ -10,13 +10,13 @@ open Core.Num
 pub let not (value : Bool) : Bool = Core.Bool.not value
 
 (** Returns the smaller integer. See Core.Cmp.min. *)
-pub let min (left : Int) (right : Int) : Int = Core.Cmp.min left right
+pub let min (left : I32) (right : I32) : I32 = Core.Cmp.min left right
 
 (** Returns the larger integer. See Core.Cmp.max. *)
-pub let max (left : Int) (right : Int) : Int = Core.Cmp.max left right
+pub let max (left : I32) (right : I32) : I32 = Core.Cmp.max left right
 
 (** Returns the absolute integer value. See Core.Num.abs. *)
-pub let abs (value : Int) : Int = Core.Num.abs value
+pub let abs (value : I32) : I32 = Core.Num.abs value
 
 (** Returns the integer's sign. See Core.Num.signum. *)
-pub let signum (value : Int) : Int = Core.Num.signum value
+pub let signum (value : I32) : I32 = Core.Num.signum value

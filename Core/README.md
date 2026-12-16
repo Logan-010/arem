@@ -11,10 +11,12 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | --- | --- |
 | `Core` | Root module; no values yet |
 | `Core.Bool` | `not`, `and_`, `or_` |
-| `Core.Cmp` | `min`, `max` (currently `Int`-specific) |
-| `Core.Num` | `abs`, `signum` (currently `Int`-specific) |
+| `Core.Cmp` | `min`, `max` (currently `I32`-specific) |
+| `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
 | `Core.IO` | Opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io`, output |
 | `Core.Monad` | Ordinary Monad trait with generic associated Action family |
+| `Core.Option` | `Option` (`None`, `Some`), `map`, `and_then`, `unwrap_or`, `is_some`, `is_none` |
+| `Core.Result` | `Result` (`Ok`, `Err`), `map`, `map_err`, `and_then`, `unwrap_or`, `is_ok`, `is_err` |
 | `Core.Prelude` | Default forwarding bindings for `not`, `min`, `max`, `abs`, `signum` |
 
 ```ocaml
@@ -47,8 +49,14 @@ matching. Its Rust support is declared using the same foreign mechanism availabl
 to every project library. IO requires `--emit-rust-bin` for execution.
 Its implementation is `impl<'a> Monad for IO<'a>`, with no separate marker type.
 
+Option and Result are ordinary generic algebraic types, not special builtins or
+automatic Rust standard-type mappings. They require explicit opens and the
+executable backend for emission. Select their type and constructors independently:
+`open Core.Result (Result, Result (Ok, Err))`. Their `unwrap_or` helpers evaluate
+both arguments strictly, even if the fallback is not selected.
+
 Module declarations are private unless marked `pub`. A public nonopaque type
-exports its constructor; a public opaque type does not. This policy applies to
+exports all its constructors; a public opaque type does not. This policy applies to
 Core's functions, types, traits, and foreign declarations too.
 
 `let* value = action in body` is sugar for the standard Monad trait's generic bind,
@@ -58,7 +66,15 @@ executes it. Typed `catch` recovers from declared Rust Result failures; Rust pan
 are not converted. See [the IO/foreign subset](../docs/ffi.md). Concurrency and
 general trait constraints remain deferred.
 
-The initial native backend uses checked `i64`: `abs` of `i64::MIN` panics.
+Both native backends support `U64`/`U32`/`U16`/`U8`,
+`I64`/`I32`/`I16`/`I8`, and `F64`/`F32`, with Rust-style literals such as
+`1u64` and `1.0f64`. Contextual literals default to I32/F64 if unresolved; `Int`
+has been removed. Integer arithmetic is checked and floats use native IEEE
+arithmetic/partial comparisons. Core math currently takes I32, so `abs` of
+`i32::MIN` panics. Standard-library math functions are intended to become generic
+using Rust traits and appropriate per-operation bounds, rather than remaining
+`I32`-specific. Generic math APIs remain deferred; see
+[the numeric roadmap](../docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
 Function arguments are strict, so `and_` and `or_` do not provide short-circuit
 argument evaluation; use the `&&` and `||` operators for that.
 
@@ -82,7 +98,9 @@ is not yet whole-program specialization or constant-folding-based elimination.
 This is the standard-library foundation, not Rust API parity. Native traits and
 generic lowering are needed before trait-based `Clone`, `Copy`, `Eq`, `Ord`,
 operators, conversions, and iterators can be implemented faithfully. Algebraic
-types and pattern matching are needed for `Option`, `Result`, and collections.
+types and structural exhaustive matching (including nested patterns, literals,
+and guards) now support `Option` and `Result`; recursive types are still needed
+for collections.
 Formatting, strings, concurrency, and broader `IO`, `IOVar`, and `MVar` APIs will
 follow their compiler/runtime support. No mutable or foreign effects are exposed
 as trusted pure wrappers in the meantime.

@@ -1,0 +1,25 @@
+(** Optional values, represented by ordinary algebraic variants. *)
+unopen Core.Prelude
+
+pub type Option<'a> = None | Some of 'a
+
+(** Transform a present value without changing absence. *)
+pub let map transform option =
+  match option with
+  | None -> None
+  | Some value -> Some (transform value)
+
+(** Continue with an optional computation when a value is present. *)
+pub let and_then option next =
+  match option with
+  | None -> None
+  | Some value -> next value
+
+(** Return the present value, or the supplied fallback. Arguments are strict. *)
+pub let unwrap_or option fallback =
+  match option with
+  | None -> fallback
+  | Some value -> value
+
+pub let is_some option = match option with | None -> false | Some _ -> true
+pub let is_none option = match option with | None -> true | Some _ -> false

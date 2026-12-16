@@ -28,6 +28,8 @@ No code is executed by the compiler. Executable emission supports deferred,
 reusable source-defined IO, Monad.bind let* sugar, explicit Rust foreign
 declarations, and typed catch. Borrowing, blanket Rust imports, inferred trait
 constraints and concurrency are not implemented yet.
+Numeric primitives are U64/U32/U16/U8, I64/I32/I16/I8, F64/F32 (no Int alias).
+Suffixes such as 1u64 and 1.0f64 select a type; contextual literals default to I32/F64.
 Library modules do not need a main binding; executables require IO<Unit> main.";
 
 fn main() -> ExitCode {

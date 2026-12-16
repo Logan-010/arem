@@ -16,9 +16,54 @@ pub struct BuiltinType {
 
 pub static BUILTIN_TYPES: &[BuiltinType] = &[
     BuiltinType {
-        name: "Int",
+        name: "I64",
         arity: 0,
         native_rust: Some("i64"),
+    },
+    BuiltinType {
+        name: "I32",
+        arity: 0,
+        native_rust: Some("i32"),
+    },
+    BuiltinType {
+        name: "I16",
+        arity: 0,
+        native_rust: Some("i16"),
+    },
+    BuiltinType {
+        name: "I8",
+        arity: 0,
+        native_rust: Some("i8"),
+    },
+    BuiltinType {
+        name: "U64",
+        arity: 0,
+        native_rust: Some("u64"),
+    },
+    BuiltinType {
+        name: "U32",
+        arity: 0,
+        native_rust: Some("u32"),
+    },
+    BuiltinType {
+        name: "U16",
+        arity: 0,
+        native_rust: Some("u16"),
+    },
+    BuiltinType {
+        name: "U8",
+        arity: 0,
+        native_rust: Some("u8"),
+    },
+    BuiltinType {
+        name: "F64",
+        arity: 0,
+        native_rust: Some("f64"),
+    },
+    BuiltinType {
+        name: "F32",
+        arity: 0,
+        native_rust: Some("f32"),
     },
     BuiltinType {
         name: "Bool",
@@ -64,6 +109,16 @@ pub struct CoreModule {
 }
 
 pub static CORE_MODULES: &[CoreModule] = &[
+    CoreModule {
+        name: &["Core", "Option"],
+        path: "Core/Option.arem",
+        source: include_str!("../../../Core/Option.arem"),
+    },
+    CoreModule {
+        name: &["Core", "Result"],
+        path: "Core/Result.arem",
+        source: include_str!("../../../Core/Result.arem"),
+    },
     CoreModule {
         name: &["Core", "Monad"],
         path: "Core/Monad.arem",
@@ -132,7 +187,14 @@ mod tests {
             assert_eq!(ty.arity, 1);
             assert!(ty.native_rust.is_none());
         }
-        assert_eq!(builtin_type("Int").unwrap().native_rust, Some("i64"));
+        assert_eq!(builtin_type("I32").unwrap().native_rust, Some("i32"));
+        assert!(builtin_type("Int").is_none());
+        for ty in crate::numeric::TYPES {
+            assert_eq!(
+                builtin_type(ty.name()).unwrap().native_rust,
+                Some(ty.rust())
+            );
+        }
         assert!(builtin_type("Missing").is_none());
     }
 }

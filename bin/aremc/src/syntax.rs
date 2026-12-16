@@ -1,6 +1,7 @@
 //! Syntax only: type/effect checking and Rust lowering are separate passes.
 
 use crate::lexer::Span;
+use crate::numeric::NumericLiteral;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
@@ -53,10 +54,53 @@ pub struct TypeDeclaration {
     pub name: String,
     pub parameters: Vec<String>,
     pub opaque: bool,
-    pub constructor: Option<String>,
-    pub payload: Option<Type>,
+    pub constructors: Vec<ConstructorDeclaration>,
     pub rust: Option<String>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConstructorDeclaration {
+    pub name: String,
+    pub payload: Option<Type>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pattern {
+    pub kind: PatternKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatternKind {
+    Constructor {
+        path: Vec<String>,
+        payload: Option<Box<Pattern>>,
+    },
+    Binding(Parameter),
+    Literal(PatternLiteral),
+    Annotated {
+        pattern: Box<Pattern>,
+        annotation: Type,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PatternLiteral {
+    Number(NumericLiteral),
+    String(String),
+    Character(char),
+    Boolean(bool),
+    Unit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,7 +180,7 @@ pub struct Expr {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
-    Integer(i64),
+    Number(NumericLiteral),
     String(String),
     Character(char),
     Boolean(bool),
@@ -159,11 +203,9 @@ pub enum ExprKind {
         action: Box<Expr>,
         body: Box<Expr>,
     },
-    MatchWrapper {
+    Match {
         value: Box<Expr>,
-        constructor: Vec<String>,
-        parameter: Parameter,
-        body: Box<Expr>,
+        arms: Vec<MatchArm>,
     },
     If {
         condition: Box<Expr>,
