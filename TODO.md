@@ -186,6 +186,14 @@ exclusive compiler privileges or treat general let operators as a goal.
   `bin/aremc/src/project.rs` differences.
 - [ ] Improve callable inference, explicit lifetime relationships, and controlled projection-normalization diagnostics.
 
+#### Associated-type normalization hardening
+
+- [x] Bound associated-alias expansion and report excessive chains at the implementation span.
+- [x] Distinguish cyclic executable projections from excessive expansion without penalizing ordinary nested types.
+- [x] Add checker, CLI, and normalization regressions; document limits and validate the workspace.
+- [x] Validate 353 serial workspace tests, strict Clippy, and `git diff --check`;
+  workspace rustfmt still reports only pre-existing `bin/aremc/src/project.rs` differences.
+
 - [x] Infer ordinary trait predicates through let generalization and source imports.
 - [x] Check complete explicit bounds universally, without adding hidden bounds.
 - [x] Support qualified associated projections such as Combine.Output<'a>.

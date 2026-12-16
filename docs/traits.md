@@ -2,8 +2,9 @@
 
 Arem now checks ordinary source-defined traits and emits concrete trait-method
 calls through its typed executable backend. The checker also infers generic
-ordinary-trait bounds and associated projections. Generic trait dispatch is not
-yet lowered to executables; a Rust trait ABI and Core-to-Rust bridges remain future work.
+ordinary-trait bounds and associated projections. Generic dispatch specializes in
+executables, and explicit pure Rust bridges are supported. Emitting a native Rust
+trait ABI remains future work.
 
 ```ocaml
 trait Combine {
@@ -140,6 +141,15 @@ combine : 'a -> 'a -> Module.Combine.Output<'a> where 'a: Module.Combine
 ```
 
 The printed `where` suffix is a diagnostic display, not new source syntax.
+
+Associated-type normalization is bounded: at most 128 nested alias expansions or
+128 nested executable projection expansions are supported. Excessive alias chains
+produce a diagnostic at the implementation, including when checking or emitting
+through the CLI; emission does not create an output file on failure. Executable
+projection cycles identify the repeated projection, while noncyclic chains that
+exceed the budget report a normalization-limit diagnostic. Ordinary type nesting
+and independent repeated projections do not consume this expansion budget.
+
 Check [the constrained example](../examples/Constrained.arem) with:
 
 ```sh

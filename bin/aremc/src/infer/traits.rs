@@ -35,6 +35,8 @@ pub struct TraitInstance {
     pub span: Span,
 }
 
+const NORMALIZATION_LIMIT: usize = 128;
+
 /// Normalize projections after executable specialization, without assuming that
 /// associated types are injective or reconstructing their arguments from outputs.
 pub fn normalize_type(
@@ -47,15 +49,13 @@ pub fn normalize_type(
         traits: &BTreeMap<String, TraitDefinition>,
         instances: &BTreeMap<(String, String, Vec<Type>), TraitInstance>,
         depth: usize,
+        visiting: &mut BTreeSet<Type>,
     ) -> Result<Type, String> {
-        if depth > 128 {
-            return Err("associated projection normalization limit exceeded".into());
-        }
         match ty {
             Type::Named { name, arguments } => {
                 let arguments = arguments
                     .iter()
-                    .map(|ty| normalize(ty, traits, instances, depth + 1))
+                    .map(|ty| normalize(ty, traits, instances, depth, visiting))
                     .collect::<Result<Vec<_>, _>>()?;
                 if let Some((trait_name, associated)) = projection_parts(name)
                     && let Some(Type::Named {
@@ -71,6 +71,18 @@ pub fn normalize_type(
                         arguments[1..1 + definition.parameters.len()].to_vec(),
                     ))
                 {
+                    let projection = Type::Named {
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    };
+                    if !visiting.insert(projection.clone()) {
+                        return Err(format!("cyclic associated projection `{projection}`"));
+                    }
+                    if depth >= NORMALIZATION_LIMIT {
+                        return Err(format!(
+                            "associated projection normalization limit exceeded at `{projection}`"
+                        ));
+                    }
                     let canonical = traits
                         .get(trait_name)
                         .and_then(|definition| definition.associated.get(associated))
@@ -82,7 +94,9 @@ pub fn normalize_type(
                         },
                         &instance.aliases,
                     )?;
-                    return normalize(&expanded, traits, instances, depth + 1);
+                    let result = normalize(&expanded, traits, instances, depth + 1, visiting);
+                    visiting.remove(&projection);
+                    return result;
                 }
                 Ok(Type::Named {
                     name: name.clone(),
@@ -90,13 +104,13 @@ pub fn normalize_type(
                 })
             }
             Type::Function(a, b) => Ok(Type::function(
-                normalize(a, traits, instances, depth + 1)?,
-                normalize(b, traits, instances, depth + 1)?,
+                normalize(a, traits, instances, depth, visiting)?,
+                normalize(b, traits, instances, depth, visiting)?,
             )),
             other => Ok(other.clone()),
         }
     }
-    normalize(ty, traits, instances, 0)
+    normalize(ty, traits, instances, 0, &mut BTreeSet::new())
 }
 
 pub(super) struct PendingMethod {
@@ -125,9 +139,15 @@ pub(crate) fn expand_aliases(
                     .map(|ty| expand(ty, aliases, visiting))
                     .collect::<Result<Vec<_>, _>>()?;
                 if let Some(alias) = aliases.get(name) {
-                    if !visiting.insert(name.clone()) {
+                    if visiting.contains(name) {
                         return Err("cyclic associated type definitions are not supported".into());
                     }
+                    if visiting.len() >= NORMALIZATION_LIMIT {
+                        return Err(format!(
+                            "associated type expansion limit exceeded at `{name}`"
+                        ));
+                    }
+                    visiting.insert(name.clone());
                     let replacements = alias.parameters.iter().copied().zip(arguments).collect();
                     let result = expand(&alias.value.replace(&replacements), aliases, visiting);
                     visiting.remove(name);
