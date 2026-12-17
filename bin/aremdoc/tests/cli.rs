@@ -78,7 +78,7 @@ fn generates_documentation_from_the_example() {
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("Adds two numbers."));
     assert!(html.contains("let add x y"));
-    assert!(html.contains("let square x"));
+    assert!(html.contains("let square (x : I32)"));
     assert!(!html.contains("ordinary inline comment"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("docs/index.html"));
 }
@@ -200,8 +200,13 @@ fn documents_bundled_core_without_any_input_file() {
     );
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("Module Core.Cmp"));
-    assert!(html.contains("Returns the smaller of two integers."));
-    assert!(html.contains("let min (left : I32) (right : I32) : I32"));
+    assert!(html.contains("Consumes two totally ordered values and returns the smaller one."));
+    assert!(html.contains("let min left"));
+    let output = fixture.command(&["--infer", "--core", "Core.Cmp", "-o", "docs"]);
+    assert!(output.status.success());
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    assert!(html.contains("FnOnce&lt;&#39;a, &#39;a&gt;"));
+    assert!(html.contains("Core.Cmp.Ord.Ord"));
     assert!(!fixture.root.join("Core").exists());
 }
 

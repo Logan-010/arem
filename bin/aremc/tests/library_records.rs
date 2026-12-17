@@ -159,7 +159,7 @@ fn no_std_nested_record_layouts_detect_alloc_without_string_expressions() {
 #[test]
 fn no_std_scalar_records_do_not_need_alloc_and_empty_records_are_supported() {
     let fixture = Fixture::new(
-        "type Dead = { text: String }\npub type Empty = {}\npub type Point = { pub x: I32 }\npub let create (_ : Unit) : Empty = {}\npub let read (point : &Point) : &I32 = point.x",
+        "unopen Core.Prelude\ntype Dead = { text: String }\npub type Empty = {}\npub type Point = { pub x: I32 }\npub let create (_ : Unit) : Empty = {}\npub let read (point : &Point) : &I32 = point.x",
     );
     let rust = fixture.library(true);
     assert!(!rust.contains("extern crate alloc;"));
@@ -231,10 +231,12 @@ fn unsupported_record_layouts_produce_source_diagnostics_not_rust_errors() {
 
 #[test]
 fn dead_dependency_record_layouts_are_pruned_but_public_records_are_roots() {
-    let fixture = Fixture::new("open Library\npub let identity (value : I32) : I32 = value");
+    let fixture = Fixture::new(
+        "unopen Core.Prelude\nopen Library\npub let identity (value : I32) : I32 = value",
+    );
     fixture.write(
         "Library.arem",
-        "pub type Callback = { pub function: I32 -> I32 }\npub type Text = { pub value: String }",
+        "unopen Core.Prelude\npub type Callback = { pub function: I32 -> I32 }\npub type Text = { pub value: String }",
     );
     let rust = fixture.library(true);
     assert!(!rust.contains("__arem_records"));
@@ -323,7 +325,7 @@ fn opaque_algebraic_types_hide_their_representation_from_rust() {
 #[test]
 fn generic_functions_and_records_preserve_type_parameters_and_owned_values() {
     let fixture = Fixture::new(
-        "pub type Pair<'a, 'b> = { pub first: 'a; pub second: 'b }\npub let identity value = value\npub let pair first second : Pair<'a, 'b> = { first = first; second = second }\npub let swap (pair : Pair<'a, 'b>) : Pair<'b, 'a> = { first = pair.second; second = pair.first }",
+        "unopen Core.Prelude\npub type Pair<'a, 'b> = { pub first: 'a; pub second: 'b }\npub let identity value = value\npub let pair first second : Pair<'a, 'b> = { first = first; second = second }\npub let swap (pair : Pair<'a, 'b>) : Pair<'b, 'a> = { first = pair.second; second = pair.first }",
     );
     fixture.run("fn main() { assert!(records::identity(true)); assert_eq!(records::identity(String::from(\"owned\")), \"owned\"); let pair = records::swap(records::pair(String::from(\"first\"), 42)); assert_eq!(pair.first, 42); assert_eq!(pair.second, \"first\"); let _: records::Pair<bool, i32> = records::Pair::new(true, 42); }", true);
     assert!(!fixture.library(true).contains("extern crate alloc;"));
@@ -473,7 +475,7 @@ fn library_literal_patterns_include_borrowed_floats_characters_and_unit() {
 #[test]
 fn generic_nary_products_have_native_rust_tuple_signatures() {
     let fixture = Fixture::new(
-        "pub let rotate (value : 'a * 'b * 'c) : 'b * 'c * 'a = match value with | (a, b, c) -> (b, c, a)\npub let nested (value : ('a * 'b) * 'c) : 'a * ('b * 'c) = match value with | ((a, b), c) -> (a, (b, c))",
+        "unopen Core.Prelude\npub let rotate (value : 'a * 'b * 'c) : 'b * 'c * 'a = match value with | (a, b, c) -> (b, c, a)\npub let nested (value : ('a * 'b) * 'c) : 'a * ('b * 'c) = match value with | ((a, b), c) -> (a, (b, c))",
     );
     fixture.run("fn main() { let value = records::rotate((String::from(\"owned\"), true, 42)); assert_eq!(value, (true, 42, String::from(\"owned\"))); assert_eq!(records::nested(((1, true), 'x')), (1, (true, 'x'))); }", true);
     assert!(!fixture.emit(true).unwrap().contains("extern crate alloc;"));
@@ -627,15 +629,14 @@ fn recursive_coverage_terminates_when_a_later_record_field_is_uncovered() {
 fn generic_trait_obligations_are_not_silently_erased_from_library_contracts() {
     let fixture =
         Fixture::new("open Bounds\npub let identity<'a: Marker> (value : 'a) : 'a = value");
-    fixture.write("Bounds.arem", "pub trait Marker {}");
-    assert!(
-        fixture
-            .emit(true)
-            .unwrap_err()
-            .diagnostic
-            .message
-            .contains("trait-constrained library functions")
+    fixture.write("Bounds.arem", "pub trait Marker {}\nimpl Marker for I32 {}");
+    fixture.run(
+        "fn main() { assert_eq!(records::identity(42i32), 42); }",
+        true,
     );
+    let output = fixture.consumer("fn main() { let _ = records::identity(true); }");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("trait bound"));
 }
 
 #[test]

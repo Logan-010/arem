@@ -90,12 +90,17 @@ pub(super) fn emit(
         }
         let record = &records[&nominal];
         let mut generator = Generator {
+            checked,
+            module: checked.entry(),
+            method_functions: &BTreeMap::new(),
+            used_traits: BTreeSet::new(),
             next_local: 0,
             calls: BTreeSet::new(),
             expression_types: &checked.entry().expression_types,
             unsupported: None,
             no_std,
             uses_alloc: false,
+            uses_callable_contracts: false,
             records,
             used_records: BTreeSet::new(),
             checked_patterns: &checked.entry().checked_patterns,
@@ -106,6 +111,7 @@ pub(super) fn emit(
                 .enumerate()
                 .map(|(index, id)| (*id, format!("T{index}")))
                 .collect(),
+            callables: Vec::new(),
         };
         let generated = (|| -> Result<String, Diagnostic> {
             let parameters = record

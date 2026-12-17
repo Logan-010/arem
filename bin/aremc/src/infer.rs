@@ -19,6 +19,7 @@ mod constraints;
 mod declarations;
 mod imports;
 mod numbers;
+mod operators;
 mod patterns;
 mod records;
 mod traits;
@@ -79,7 +80,7 @@ impl Type {
         }
     }
 
-    fn replace(&self, replacements: &BTreeMap<u32, Type>) -> Type {
+    pub(crate) fn replace(&self, replacements: &BTreeMap<u32, Type>) -> Type {
         match self {
             Self::Variable(id) => replacements
                 .get(id)
@@ -394,6 +395,8 @@ impl Inferencer {
     }
 
     fn unify(&mut self, left: &Type, right: &Type, span: Span) -> Result<(), Diagnostic> {
+        self.primitive_output_context(&self.resolve(left), &self.resolve(right), span)?;
+        self.primitive_output_context(&self.resolve(right), &self.resolve(left), span)?;
         let left = self.resolve(left);
         let right = self.resolve(right);
         if left == right {
@@ -404,6 +407,13 @@ impl Inferencer {
                 let mut variables = BTreeSet::new();
                 ty.free_variables(&mut variables);
                 if variables.contains(id) {
+                    if traits::is_projection(ty) {
+                        // A projection is not a structural constructor: T =
+                        // <T as Trait>::Output is an equality obligation, not
+                        // an infinite type (and not permission to assume it).
+                        self.projection_equalities.push((left, right, span));
+                        return Ok(());
+                    }
                     return Err(self.error(
                         span,
                         format!("infinite type: a type variable occurs within {ty}"),
@@ -460,9 +470,9 @@ impl Inferencer {
                 variables.remove(variable);
             }
         }
-        // Numeric constraints are monomorphic until numeric trait bridges exist.
-        // Keep them weak, allowing later context in this module to determine
-        // their concrete type before final I32/F64 defaulting.
+        // Primitive literal constraints remain weak/monomorphic: generic literal
+        // conversions are separate from ordinary operator trait predicates.
+        // Later context in this module may still select a width before defaulting.
         variables.retain(|variable| !self.numeric_constraints.contains_key(variable));
         Scheme {
             variables,
@@ -1178,15 +1188,12 @@ impl Inferencer {
                     );
                 }
                 let ty = self.expression(environment, operand, annotations)?;
-                self.restrict_numeric(
-                    &ty,
-                    if operator == "-" {
-                        crate::numeric::NEGATABLE
-                    } else {
-                        crate::numeric::NUMBERS
-                    },
-                    operand.span,
-                )?;
+                if operator == "-" {
+                    let ty = self.operator_type(operator, ty, None, span)?;
+                    self.expression_types.insert(span, ty.clone());
+                    return Ok(ty);
+                }
+                self.restrict_numeric(&ty, crate::numeric::NUMBERS, operand.span)?;
                 Ok(self.resolve(&ty))
             }
             ExprKind::Binary {
@@ -1209,15 +1216,11 @@ impl Inferencer {
                     self.unify(&left_type, &Type::named("Bool"), left.span)?;
                     self.unify(&right_type, &Type::named("Bool"), right.span)?;
                 } else {
-                    self.restrict_numeric(&left_type, crate::numeric::NUMBERS, left.span)?;
-                    self.restrict_numeric(&right_type, crate::numeric::NUMBERS, right.span)?;
-                    self.unify(&left_type, &right_type, right.span)?;
+                    let ty = self.operator_type(operator, left_type, Some(right_type), span)?;
+                    self.expression_types.insert(span, ty.clone());
+                    return Ok(ty);
                 }
-                Ok(if matches!(operator.as_str(), "+" | "-" | "*" | "/") {
-                    self.resolve(&left_type)
-                } else {
-                    Type::named("Bool")
-                })
+                Ok(Type::named("Bool"))
             }
             ExprKind::Annotated {
                 expression,
@@ -1270,7 +1273,11 @@ mod tests {
         );
         assert_eq!(
             types("let compare x y = x <= y\nlet negative x = -x\nlet both a b = a && b"),
-            ["I32 -> I32 -> Bool", "I32 -> I32", "Bool -> Bool -> Bool"]
+            [
+                "'a -> 'b -> Bool",
+                "'a -> Core.Ops.Neg.Output<'a>",
+                "Bool -> Bool -> Bool"
+            ]
         );
     }
 
@@ -1402,7 +1409,7 @@ mod tests {
         rejects("let x = 1 true", "type mismatch");
         rejects("let x = true + 1", "type mismatch");
         rejects("let x = 1 && true", "type mismatch");
-        rejects("let equal f = (fun x -> x) = f", "type mismatch");
+        rejects("let equal f = (fun x -> x) = f", "function targets");
     }
 
     #[test]
@@ -1439,14 +1446,14 @@ mod tests {
     fn errors_point_to_the_offending_expression() {
         let source = "let x = 1 + true";
         let error = crate::check(source).unwrap_err();
-        assert_eq!(&source[error.span.start..error.span.end], "true");
+        assert_eq!(&source[error.span.start..error.span.end], "1 + true");
     }
 
     #[test]
     fn example_and_empty_library_modules_check_without_main() {
         assert_eq!(
             types(include_str!("../../../examples/Math.arem")),
-            ["I32 -> I32 -> I32", "I32 -> I32"]
+            ["'a -> 'b -> Core.Ops.Add.Output<'a, 'b>", "I32 -> I32"]
         );
         assert!(crate::check("").unwrap().bindings.is_empty());
     }

@@ -6,6 +6,7 @@ pub mod executable;
 pub mod infer;
 pub mod lexer;
 pub mod numeric;
+mod operators;
 pub mod parser;
 pub mod project;
 pub mod stdlib;

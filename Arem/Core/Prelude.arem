@@ -10,11 +10,11 @@ open Core.IO
 (** Negates a boolean. See Core.Bool.not. *)
 pub let not (value : Bool) : Bool = Core.Bool.not value
 
-(** Returns the smaller integer. See Core.Cmp.min. *)
-pub let min (left : I32) (right : I32) : I32 = Core.Cmp.min left right
+(** Consumes two totally ordered values and returns the smaller one. See Core.Cmp.min. *)
+pub let min left = fun once right -> Core.Cmp.min left right
 
-(** Returns the larger integer. See Core.Cmp.max. *)
-pub let max (left : I32) (right : I32) : I32 = Core.Cmp.max left right
+(** Consumes two totally ordered values and returns the larger one. See Core.Cmp.max. *)
+pub let max left = fun once right -> Core.Cmp.max left right
 
 (** Returns the absolute integer value. See Core.Num.abs. *)
 pub let abs (value : I32) : I32 = Core.Num.abs value

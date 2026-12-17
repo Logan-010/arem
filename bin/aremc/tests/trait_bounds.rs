@@ -120,8 +120,11 @@ fn checking_never_silently_discards_explicit_generics() {
 }
 
 #[test]
-fn existing_polymorphic_annotations_and_less_than_expressions_are_unchanged() {
+fn polymorphic_annotations_and_operator_predicates_coexist() {
     let checked = aremc::check("let identity (x : 'a) : 'a = x\nlet less x y = x < y").unwrap();
     assert_eq!(checked.bindings[0].ty.to_string(), "'a -> 'a");
-    assert_eq!(checked.bindings[1].ty.to_string(), "I32 -> I32 -> Bool");
+    assert_eq!(
+        checked.bindings[1].to_string(),
+        "less : 'a -> 'b -> Bool where 'a: Core.Cmp.PartialOrd.PartialOrd<'b>"
+    );
 }

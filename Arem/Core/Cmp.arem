@@ -1,11 +1,11 @@
 unopen Core.Prelude
 
-(** Returns the smaller of two integers.
-    This initial implementation is I32-specific; generic Ord bounds are planned. *)
-pub let min (left : I32) (right : I32) : I32 =
-  if left <= right then left else right
+open Core.Cmp.Ord (Ord)
 
-(** Returns the larger of two integers.
-    This initial implementation is I32-specific; generic Ord bounds are planned. *)
-pub let max (left : I32) (right : I32) : I32 =
-  if left >= right then left else right
+(** Consumes two totally ordered values and returns the smaller one.
+    Equal values select the left operand, following Rust Ord.min. *)
+pub let min left = fun once right -> Ord.min left right
+
+(** Consumes two totally ordered values and returns the larger one.
+    Equal values select the right operand, following Rust Ord.max. *)
+pub let max left = fun once right -> Ord.max left right

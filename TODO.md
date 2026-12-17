@@ -38,6 +38,57 @@ user before treating a proposed syntax or semantic rule as settled.
 
 ## 2. Compiler vertical slice (`aremc`)
 
+### Active objective: compiler completion before other tooling
+
+1. [x] Validate the existing products/tuple-backed-list work without discarding it.
+   Baseline: 544 workspace tests pass serially; formatting and diff checks pass.
+   Log: `target/compiler-completion-tests.log`.
+2. [ ] Complete generic operators/numeric traits and constrained Rust-library exports.
+   - [x] Add pure foreign-trait library bounds, projections, calls, concrete foreign
+     types, and unconditional Rust validation of foreign implementation evidence.
+   - [x] Emit ordinary static Arem traits/implementations as Rust source APIs
+     (non-GAT, first-order contracts); retain generic associated types as follow-up.
+   - [x] Infer operator predicates, preserve associated outputs and literal
+     defaults, and verify generated Rust in both backends.
+   - [x] Generalize Core.Cmp min/max via Ord, preserve consuming Prelude stages,
+     and verify executable partials plus separate hosted/no_std Rust consumers.
+   - [ ] Generalize the remaining Core.Num helpers.
+3. [ ] Close library/executable gaps for higher-order functions, callable data,
+   partial application, IO exports, and strict module initialization.
+   - [x] Fully apply contiguous returned function literals as native Rust arguments
+     while retaining explicit Fn/FnOnce ownership checks and strict prefixes.
+4. [ ] Finish borrowing/lifetimes, generic foreign types, generic Monad constraints,
+   and polymorphic-value contracts; record design decisions before implementation.
+5. [ ] Add release-contract documentation and CI; validate executable programs,
+   separate Rust consumers, ownership failures, and diagnostics for all promised APIs.
+   - [x] Add compiler-contract CI for locked workspace tests, generated Rust
+     consumers, formatting, strict Clippy, and whitespace checks.
+
+Do not expand aremgo/aremfmt/aremlsp/aremdoc while this objective is active.
+Remaining language/API proposals awaiting approval are recorded in
+`docs/compiler-completion.md`; they are not settled language rules.
+
+Validation for the delivered compiler-contract slice: **574 tests pass across 28
+workspace suites**, including 20 new library-trait regressions. Locked workspace
+tests, strict Clippy, formatting, and `git diff --check` pass. Full test log:
+`target/compiler-traits-workspace-tests.log`. CI configuration is added but has
+not been executed on GitHub from this session. Steps 2–5 remain open as listed.
+
+Operator-inference follow-up: **591 tests pass across 29 workspace suites**, with
+17 new regressions for inferred/explicit predicates, independent operands,
+associated outputs, primitive literal widths/defaulting, imported/local partials,
+ownership contracts, IEEE comparisons, IO ordering, CLI safety, and generated
+Rust in both backends. Strict Clippy, formatting, and `git diff --check` pass.
+Full log: `target/operator-workspace-verified.log`. See `docs/operators.md`.
+
+Core.Cmp follow-up: **603 tests pass across 30 workspace suites**, including 12
+new comparison regressions. Core.Cmp and Prelude min/max share Ord-constrained
+consuming contracts; compiled executables and separate hosted/no_std Rust
+consumers verify non-Copy ownership, partial evaluation order, tie identity, float
+rejection, and CLI output protection. Checked documentation preserves FnOnce
+and inferred bounds. Strict Clippy, formatting, and `git diff --check` pass.
+Full log: `target/core-cmp-workspace-verified.log`; see `docs/comparison.md`.
+
 ### OCaml product types and tuple-backed lists
 
 - [x] Parse `A * B * C` products (tighter than arrows), tuple expressions, and tuple patterns with precise spans.

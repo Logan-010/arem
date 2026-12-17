@@ -1,6 +1,6 @@
 //! Native first-order Rust library backend.
 //!
-//! Supports unconstrained generic functions, nominal data, and matching. Unsupported checked
+//! Supports constrained generic functions, static traits, nominal data, and matching. Unsupported checked
 //! constructs are diagnosed rather than erased, evaluated, or dynamically boxed.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +14,9 @@ use crate::project::{CheckedProject, ProjectError, SourceModule};
 use crate::syntax::{Binding, Expr, ExprKind, Item};
 
 mod patterns;
+mod callables;
 mod records;
+mod traits;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Function {
@@ -99,6 +101,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let records = records::catalog(checked);
     let mut used_records = BTreeSet::new();
     let mut public_records = Vec::new();
+    let mut public_foreign_types = Vec::new();
+    let mut public_traits = Vec::new();
+    let mut method_functions = BTreeMap::new();
     let mut exports_by_file: BTreeMap<PathBuf, Exports> = BTreeMap::new();
     let mut definitions = BTreeMap::new();
     // Collect resolved definition-site environments first. Using source names
@@ -163,33 +168,58 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             }
                         }
                     }
-                    Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_)
-                        if path == &checked.project.entry =>
-                    {
-                        return Err(error(item.span(), DECLARATION_LIMIT));
-                    }
-                    Item::Impl(implementation) if implementation.foreign => {
-                        // Evidence must be validated by Rust even if unused. The
-                        // library backend cannot currently emit those adapters.
-                        return Err(error(
-                            item.span(),
-                            "foreign implementation evidence requires --emit-rust-bin even when unused; Rust validation cannot be silently discarded",
-                        ));
-                    }
-                    Item::Type(declaration) => {
-                        for constructor in &declaration.constructors {
-                            let symbol = Symbol::Unsupported(UnsupportedDeclaration {
-                                module: path.clone(),
-                                span: declaration.span,
-                            });
-                            environment.insert(constructor.name.clone(), symbol.clone());
-                            if declaration.public && !declaration.opaque {
-                                exports.insert(constructor.name.clone(), symbol);
-                            } else {
-                                exports.remove(&constructor.name);
-                            }
+                    Item::Trait(declaration) => {
+                        if path == &checked.project.entry && declaration.public {
+                            public_traits.push((
+                                export_name(&declaration.name, declaration.span)?,
+                                checked.modules[path].trait_exports[&declaration.name].clone(),
+                            ));
                         }
                     }
+                    Item::Impl(implementation) if implementation.foreign => (),
+                    Item::Impl(implementation) => {
+                        for method in &implementation.methods {
+                            let function = Function {
+                                module: module_id,
+                                binding: source.syntax.items.len() + method.span.start,
+                                arity: function_arity(method),
+                            };
+                            method_functions.insert(
+                                crate::infer::MethodRef {
+                                    module: path.clone(),
+                                    span: method.span,
+                                },
+                                function,
+                            );
+                            let mut method_environment = environment.clone();
+                            if method.recursive {
+                                method_environment
+                                    .insert(method.name.clone(), Symbol::Function(function));
+                            }
+                            definitions.insert(
+                                function,
+                                Definition {
+                                    source,
+                                    binding: method,
+                                    ty: &checked.modules[path].binding_types[&method.span],
+                                    predicates: &[],
+                                    environment: method_environment,
+                                },
+                            );
+                        }
+                    }
+                    Item::Type(declaration) if declaration.rust.is_some() => {
+                        if path == &checked.project.entry && declaration.public {
+                            public_foreign_types.push((
+                                export_name(&declaration.name, declaration.span)?,
+                                declaration.rust.clone().unwrap(),
+                            ));
+                        }
+                    }
+                    Item::Type(_) | Item::Foreign(_) if path == &checked.project.entry => {
+                        return Err(error(item.span(), DECLARATION_LIMIT));
+                    }
+                    Item::Type(_) => unreachable!("all type declarations handled above"),
                     Item::Foreign(declaration) => {
                         let symbol = Symbol::Unsupported(UnsupportedDeclaration {
                             module: path.clone(),
@@ -202,7 +232,6 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             exports.remove(&declaration.name);
                         }
                     }
-                    Item::Trait(_) | Item::Impl(_) => (),
                     Item::Let(binding) => {
                         let signature = signatures[&binding.span];
                         if path == &checked.project.entry && binding.name == "main" {
@@ -220,7 +249,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         let function = Function {
                             module: module_id,
                             binding: binding_id,
-                            arity: binding.parameters.len(),
+                            arity: function_arity(binding),
                         };
                         if binding.recursive {
                             environment.insert(binding.name.clone(), Symbol::Function(function));
@@ -268,33 +297,60 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         public_exports.push((rust_name, *function));
     }
     let mut pending: BTreeSet<_> = roots.values().copied().collect();
+    let mut pending_traits: BTreeSet<_> = public_traits
+        .iter()
+        .filter(|(_, name)| checked.entry().traits[name].rust.is_none())
+        .map(|(_, name)| name.clone())
+        .collect();
+    let mut compiled_traits = BTreeMap::new();
     let mut compiled = BTreeMap::new();
     let mut uses_alloc = false;
-    while let Some(function) = pending.pop_first() {
+    let mut uses_callable_contracts = false;
+    uses_alloc |= public_foreign_types
+        .iter()
+        .any(|(_, path)| path.starts_with("alloc::"));
+    while !pending.is_empty() || !pending_traits.is_empty() {
+        if let Some(name) = pending_traits.pop_first() {
+            if compiled_traits.contains_key(&name) {
+                continue;
+            }
+            let (code, allocated, used, methods) =
+                traits::native_trait(checked, &records, &name, &method_functions, no_std)?;
+            uses_alloc |= allocated;
+            used_records.extend(used);
+            pending.extend(methods);
+            compiled_traits.insert(name, code);
+            continue;
+        }
+        let function = pending.pop_first().unwrap();
         if compiled.contains_key(&function) {
             continue;
         }
         let definition = &definitions[&function];
-        if !definition.predicates.is_empty() {
-            return Err(definition.source.error(error(definition.binding.span, "trait-constrained library functions require Rust trait lowering, which is not implemented yet; use --emit-rust-bin")));
-        }
         let mut generator = Generator {
+            checked,
+            module: &checked.modules[&definition.source.path],
+            method_functions: &method_functions,
+            used_traits: BTreeSet::new(),
             next_local: 0,
             calls: BTreeSet::new(),
             expression_types: &checked.modules[&definition.source.path].expression_types,
             unsupported: None,
             no_std,
             uses_alloc: false,
+            uses_callable_contracts: false,
             records: &records,
             used_records: BTreeSet::new(),
             checked_patterns: &checked.modules[&definition.source.path].checked_patterns,
             variables: BTreeMap::new(),
+            callables: Vec::new(),
         };
         let generated = generator.function(
             definition.binding,
             definition.ty,
             &function,
             &definition.environment,
+            definition.predicates,
         );
         if let Some(declaration) = &generator.unsupported {
             return Err(checked.project.modules[&declaration.module]
@@ -302,7 +358,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
         let code = generated.map_err(|diagnostic| definition.source.error(diagnostic))?;
         uses_alloc |= generator.uses_alloc;
+        uses_callable_contracts |= generator.uses_callable_contracts;
         used_records.extend(generator.used_records);
+        pending_traits.extend(generator.used_traits);
         compiled.insert(function, code);
         for callee in generator.calls {
             if !compiled.contains_key(&callee) {
@@ -311,6 +369,10 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
     }
 
+    let (bridge_code, bridge_alloc, bridge_records) =
+        traits::evidence(checked, &records, &method_functions, no_std)?;
+    uses_alloc |= bridge_alloc;
+    used_records.extend(bridge_records);
     let (record_code, record_alloc) = records::emit(checked, &records, used_records, no_std)?;
     uses_alloc |= record_alloc;
     let mut output = "// Generated by aremc. Do not edit.\n\n".to_owned();
@@ -318,11 +380,20 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         output.push_str("#![no_std]\n");
         output.push('\n');
     }
-    if no_std && uses_alloc {
+    if uses_alloc {
         output.push_str("extern crate alloc;\n");
     }
     let mut current_module = None;
     output.push_str(&record_code);
+    if uses_callable_contracts {
+        output.push_str("#[allow(dead_code)]\nmod __arem_callable_contracts {\n    pub(crate) fn reusable<A, B, F: Fn(A) -> B>(value: F) -> F { value }\n    pub(crate) fn consuming<A, B, F: FnOnce(A) -> B>(value: F) -> F { value }\n}\n\n");
+    }
+    output.push_str(&bridge_code);
+    output.push_str("#[allow(dead_code, non_camel_case_types)]\nmod __arem_traits {\n");
+    for code in compiled_traits.values() {
+        output.push_str(code);
+    }
+    output.push_str("}\n\n");
     // Stable source order, not traversal order, makes output deterministic and
     // keeps one Rust module per live source module. Entire dead modules disappear.
     for (function, code) in compiled {
@@ -343,6 +414,21 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     }
     for (rust_name, nominal) in public_records {
         writeln!(output, "#[allow(unused_imports)]\npub use self::__arem_records::__arem_record_{} as {rust_name};", records[&nominal].index).unwrap();
+    }
+    for (rust_name, path) in public_foreign_types {
+        writeln!(output, "pub type {rust_name} = ::{path};").unwrap();
+    }
+    for (rust_name, name) in public_traits {
+        if let Some(path) = &checked.entry().traits[&name].rust {
+            writeln!(output, "pub use ::{path} as {rust_name};").unwrap();
+        } else {
+            writeln!(
+                output,
+                "pub use self::__arem_traits::{} as {rust_name};",
+                traits::trait_identifier(checked, &name)
+            )
+            .unwrap();
+        }
     }
     Ok(output)
 }
@@ -369,6 +455,23 @@ fn type_variables(ty: &Type, variables: &mut BTreeSet<u32>) {
             type_variables(b, variables);
         }
     }
+}
+
+/// Only contiguous function literals can be uncurried without replaying a strict
+/// initializer prefix. Their closure kinds are still validated in generated Rust.
+fn function_arity(binding: &Binding) -> usize {
+    let mut arity = binding.parameters.len();
+    let mut body = binding.value.as_ref();
+    while let ExprKind::Function {
+        parameters,
+        body: following,
+        ..
+    } = &body.kind
+    {
+        arity += parameters.len();
+        body = following;
+    }
+    arity
 }
 
 fn generic_arguments(arguments: &[String]) -> String {
@@ -401,16 +504,22 @@ fn export_name(name: &str, span: Span) -> Result<String, Diagnostic> {
 }
 
 struct Generator<'a> {
+    checked: &'a CheckedProject,
+    module: &'a crate::infer::CheckedModule,
+    method_functions: &'a BTreeMap<crate::infer::MethodRef, Function>,
+    used_traits: BTreeSet<String>,
     next_local: usize,
     calls: BTreeSet<Function>,
     expression_types: &'a BTreeMap<Span, Type>,
     unsupported: Option<UnsupportedDeclaration>,
     no_std: bool,
     uses_alloc: bool,
+    uses_callable_contracts: bool,
     records: &'a BTreeMap<String, records::Record<'a>>,
     used_records: BTreeSet<String>,
     checked_patterns: &'a BTreeMap<Span, crate::infer::CheckedPattern>,
     variables: BTreeMap<u32, String>,
+    callables: Vec<(String, String)>,
 }
 
 impl Generator<'_> {
@@ -419,6 +528,27 @@ impl Generator<'_> {
     }
     fn native_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
         match ty {
+            Type::Named { name, arguments }
+                if name.starts_with("@rust:") && arguments.is_empty() =>
+            {
+                Ok(name[6..].into())
+            }
+            Type::Named { name, arguments }
+                if arguments.is_empty()
+                    && self
+                        .checked
+                        .entry()
+                        .types
+                        .get(name)
+                        .is_some_and(|ty| ty.rust.is_some()) =>
+            {
+                let path = self.checked.entry().types[name].rust.as_ref().unwrap();
+                self.uses_alloc |= path.starts_with("alloc::");
+                Ok(format!("::{path}"))
+            }
+            Type::Named { name, arguments } if name.starts_with("@projection:") => {
+                self.projection_type(name, arguments, span)
+            }
             Type::Named { name, arguments } if name == "@tuple" => Ok(format!(
                 "({})",
                 arguments
@@ -483,15 +613,30 @@ impl Generator<'_> {
         ty: &Type,
         function: &Function,
         environment: &Environment,
+        predicates: &[crate::infer::Predicate],
     ) -> Result<String, Diagnostic> {
         let mut variables = BTreeSet::new();
         type_variables(ty, &mut variables);
+        for predicate in predicates {
+            type_variables(&predicate.self_type, &mut variables);
+            for ty in &predicate.arguments {
+                type_variables(ty, &mut variables);
+            }
+        }
         self.variables = variables
             .into_iter()
             .enumerate()
             .map(|(index, id)| (id, format!("T{index}")))
             .collect();
-        let generics = generic_arguments(&self.variables.values().cloned().collect::<Vec<_>>());
+        let mut bounds = predicates
+            .iter()
+            .map(|predicate| {
+                let target = self.native_type(&predicate.self_type, binding.span)?;
+                let bound =
+                    self.trait_path(&predicate.trait_name, &predicate.arguments, binding.span)?;
+                Ok(format!("{target}: {bound}"))
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
         let mut result_type = ty;
         let mut parameters = Vec::new();
         let mut local = environment.clone();
@@ -502,7 +647,7 @@ impl Generator<'_> {
                     "expected an inferred function signature",
                 ));
             };
-            let rust_type = self.native_type(argument, parameter.span)?;
+            let rust_type = self.parameter_type(argument, parameter.span)?;
             let name = self.local();
             parameters.push(format!("{name}: {rust_type}"));
             if parameter.name != "_" {
@@ -510,10 +655,47 @@ impl Generator<'_> {
             }
             result_type = result;
         }
+        let mut body = binding.value.as_ref();
+        let mut stages = Vec::new();
+        while let ExprKind::Function {
+            parameters: stage_parameters,
+            body: following,
+            once,
+        } = &body.kind
+        {
+            for parameter in stage_parameters {
+                let Some((argument, result, _)) = result_type.callable_parts() else {
+                    return Err(error(parameter.span, "expected an inferred callable stage"));
+                };
+                let native = self.parameter_type(argument, parameter.span)?;
+                let name = self.local();
+                parameters.push(format!("{name}: {native}"));
+                if parameter.name != "_" {
+                    local.insert(parameter.name.clone(), Symbol::Local(name.clone()));
+                }
+                stages.push((name, native, *once));
+                result_type = result;
+            }
+            body = following;
+        }
         let result_type = self.native_type(result_type, binding.span)?;
-        let body = self.expression(&binding.value, &local)?;
+        let generics = generic_arguments(&self.variables.values().cloned()
+            .chain(self.callables.iter().map(|(name, _)| name.clone())).collect::<Vec<_>>());
+        bounds.extend(self.callables.iter().map(|(_, bound)| bound.clone()));
+        let bounds = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
+        self.uses_callable_contracts |= !stages.is_empty();
+        let mut body = self.expression(body, &local)?;
+        for (name, native, once) in stages.iter().rev() {
+            let contract = if *once { "consuming" } else { "reusable" };
+            body = format!(
+                "super::__arem_callable_contracts::{contract}(move |{name}: {native}| {{ {body} }})"
+            );
+        }
+        for (name, _, _) in &stages {
+            body = format!("({body})({name})");
+        }
         Ok(format!(
-            "    pub fn __arem_binding_{}{generics}({}) -> {result_type} {{\n        {body}\n    }}\n",
+            "    pub fn __arem_binding_{}{generics}({}) -> {result_type}{bounds} {{\n        {body}\n    }}\n",
             function.binding,
             parameters.join(", ")
         ))
@@ -525,6 +707,10 @@ impl Generator<'_> {
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
         let span = expression.span;
+        if matches!(expression.kind, ExprKind::If { .. } | ExprKind::Match { .. })
+            && self.expression_types[&span].callable_parts().is_some() {
+            return Err(error(span, "runtime-selected callable values need a first-class library callable representation, which is not implemented yet"));
+        }
         match &expression.kind {
             ExprKind::Tuple(elements) => Ok(format!(
                 "({})",
@@ -554,6 +740,10 @@ impl Generator<'_> {
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
                 Some(Symbol::Local(name)) => Ok(name.clone()),
+                Some(Symbol::Function(function)) if function.arity == 1 => {
+                    self.calls.insert(*function);
+                    Ok(function.path())
+                }
                 Some(Symbol::Function(_)) => Err(error(
                     span,
                     "first-class function values and partial applications are not supported by the initial Rust backend",
@@ -632,6 +822,14 @@ impl Generator<'_> {
                         binding.span,
                         "local function bindings are not supported by the initial Rust backend",
                     ));
+                }
+                let ty = &self.module.binding_types[&binding.span];
+                if ty.callable_parts().is_some() {
+                    let mut variables = BTreeSet::new();
+                    type_variables(ty, &mut variables);
+                    if variables.iter().any(|id| !self.variables.contains_key(id)) {
+                        return Err(error(binding.span, "polymorphic local callable values need concrete annotations in Rust libraries"));
+                    }
                 }
                 // Resolve the RHS before installing the new name, preserving shadowing.
                 let value = self.expression(&binding.value, environment)?;
@@ -715,6 +913,26 @@ impl Generator<'_> {
                 _ => break,
             }
         }
+        if let Some(method) = self.module.generic_trait_methods.get(&callee.span).cloned() {
+            arguments.reverse();
+            return self.trait_application(callee, &arguments, &method, environment);
+        }
+        if let Some(method) = self.module.trait_methods.get(&callee.span) {
+            let function = self.method_functions[method];
+            if arguments.len() != function.arity {
+                return Err(error(
+                    callee.span,
+                    "trait methods must be fully applied in Rust libraries",
+                ));
+            }
+            self.calls.insert(function);
+            let arguments = arguments
+                .into_iter()
+                .rev()
+                .map(|argument| self.expression(argument, environment))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(format!("{}({})", function.path(), arguments.join(", ")));
+        }
         let Some(path) = callee.value_path() else {
             return Err(error(
                 callee.span,
@@ -739,11 +957,11 @@ impl Generator<'_> {
             }
             Some(Symbol::Function(function)) => function,
             Some(Symbol::Unsupported(declaration)) => return Err(self.unsupported(declaration)),
+            Some(Symbol::Local(name)) if self.expression_types[&callee.span].callable_parts().is_some() => {
+                return self.callback_application(name, &arguments, environment);
+            }
             Some(Symbol::Local(_)) => {
-                return Err(error(
-                    callee.span,
-                    "higher-order calls are not supported by the initial Rust backend",
-                ));
+                return Err(error(callee.span, "expected a checked callable parameter"));
             }
             None => {
                 return Err(error(

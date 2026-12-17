@@ -1,0 +1,21 @@
+unopen Core.Prelude
+
+(** Equality comparisons borrow their operands and use Rust PartialEq, not total Eq. *)
+pub pure foreign trait PartialEq<'rhs> = rust "core::cmp::PartialEq" {
+  let eq : &Self -> &'rhs -> Bool;
+  let ne : &Self -> &'rhs -> Bool
+}
+foreign impl PartialEq<U64> for U64 {}
+foreign impl PartialEq<U32> for U32 {}
+foreign impl PartialEq<U16> for U16 {}
+foreign impl PartialEq<U8> for U8 {}
+foreign impl PartialEq<I64> for I64 {}
+foreign impl PartialEq<I32> for I32 {}
+foreign impl PartialEq<I16> for I16 {}
+foreign impl PartialEq<I8> for I8 {}
+foreign impl PartialEq<F64> for F64 {}
+foreign impl PartialEq<F32> for F32 {}
+foreign impl PartialEq<Bool> for Bool {}
+foreign impl PartialEq<String> for String {}
+foreign impl PartialEq<Char> for Char {}
+foreign impl PartialEq<Unit> for Unit {}

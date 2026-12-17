@@ -31,18 +31,25 @@ rustc --edition=2024 --crate-type=rlib library.rs
 The generated crate has `#![no_std]`. Live String signatures or literals add
 `extern crate alloc` and use `alloc::string::String`. Live record fields count,
 including nested/private String fields. Recursive layout edges also use alloc.
-Scalar-only libraries and unreachable
-String helpers or record layouts do not introduce alloc. Final applications using
+Unreachable String helpers or record layouts do not themselves introduce alloc.
+Loaded foreign evidence mentioning String does require alloc, even when unused;
+the default Prelude now loads comparison evidence through its ordinary operators.
+Use `unopen Core.Prelude` for scalar/arithmetic-only code without that dependency.
+No evidence adapter is executed at runtime. Final applications using
 allocation-backed code must provide an allocator; final no_std binaries also
 need appropriate target and panic handling.
 
-The first-order library backend supports unconstrained generic functions,
+The first-order library backend supports ordinary trait-constrained generic functions,
 generic records/enums, matching, and regular recursive data types; see
 [library data](library-data.md). Callable/borrowed field layouts, higher-order
-exports, trait-constrained library contracts, and IO retain unsupported-feature
+exports, generic-associated-type library contracts, and IO retain unsupported-feature
 diagnostics. Portable boxed callable/exception
 runtime support is separately compiled and tested as no_std + alloc; it does not
 imply that those Arem APIs can yet be exported by this library backend.
+
+Ordinary static traits, associated outputs, and pure Rust bridges now have
+[native library contracts](library-traits.md). Explicit foreign evidence is
+validated even when unused; evidence mentioning String also requires alloc.
 
 Unused declarations in dependencies can be omitted, allowing Prelude's portable
 IO dependencies in scalar libraries. Strict top-level initializers and foreign

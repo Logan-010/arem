@@ -230,7 +230,7 @@ fn checks_the_example_and_prints_inferred_signatures() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "add : I32 -> I32 -> I32\nsquare : I32 -> I32\n"
+        "add : 'a -> 'b -> Core.Ops.Add.Output<'a, 'b> where 'a: Core.Ops.Add<'b>\nsquare : I32 -> I32\n"
     );
     assert_eq!(
         fs::read_to_string(fixture.root.join("Example.arem")).unwrap(),
@@ -261,7 +261,7 @@ fn type_errors_include_source_locations_and_underlines() {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Example.arem:2:13: error: type mismatch"));
+    assert!(stderr.contains("Example.arem:2:9: error: type mismatch"));
     assert!(stderr.contains("2 | let x = 1 + true"));
     assert!(stderr.contains("^^^^"));
 }
@@ -442,7 +442,7 @@ fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
 #[test]
 fn frontend_and_backend_errors_do_not_create_output_or_print_partial_rust() {
     for source in [
-        "let bad x = x + true",
+        "let bad (x : I32) = x + true",
         "pub let apply (function : I32 -> I32) value = function value",
     ] {
         let mut fixture = Fixture::new(source);
@@ -534,6 +534,6 @@ fn copied_compiler_binary_keeps_its_standard_library() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "smaller : I32 -> I32 -> I32\n"
+        "smaller : 'a -> 'a -> 'a where 'a: Core.Cmp.Ord.Ord\n"
     );
 }

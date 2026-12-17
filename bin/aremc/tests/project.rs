@@ -427,7 +427,10 @@ fn diamond_imports_are_loaded_once_in_deterministic_dependency_order() {
         names,
         [
             "Bool.arem",
+            "Ord.arem",
             "Cmp.arem",
+            "PartialOrd.arem",
+            "Ops.arem",
             "Num.arem",
             "Monad.arem",
             "IO.arem",
@@ -863,7 +866,7 @@ fn renaming_arem_core_does_not_rewrite_rusts_core_crate_name() {
             .unwrap()
             .modules
             .len(),
-        7
+        10
     );
     assert!(
         fixture

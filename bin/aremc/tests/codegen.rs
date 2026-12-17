@@ -16,7 +16,7 @@ fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
         (
             "pub let magnitude (value : I32) : I32 = abs value",
             "assert_eq!(arem_sample::magnitude(-42), 42);",
-            false,
+            true, // Prelude's PartialOrd<String> evidence is validated, even unused.
         ),
         (
             "pub let text (_ : Unit) : String = \"portable\"\npub let identity (value : String) : String = value",
@@ -24,7 +24,7 @@ fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
             true,
         ),
         (
-            "let dead (_ : Unit) : String = \"unused\"\npub let identity (value : I32) : I32 = value",
+            "unopen Core.Prelude\nlet dead (_ : Unit) : String = \"unused\"\npub let identity (value : I32) : I32 = value",
             "assert_eq!(arem_sample::identity(42), 42);",
             false,
         ),
@@ -172,23 +172,32 @@ fn unused_foreign_implementation_evidence_is_never_silently_discarded() {
         let source = format!(
             "unopen Core.Prelude\npub pure foreign trait Clone = rust \"core::clone::Clone\" {{ let clone : &Self -> Self }}\nforeign type Error = rust \"std::io::Error\"\nforeign impl Clone for {target} {{}}"
         );
-        let fixture = Fixture::new(&[
+        let mut fixture = Fixture::new(&[
             (
                 "Main.arem",
                 "open Shared\npub let answer (value : I32) : I32 = value + 1",
             ),
             ("Shared.arem", &source),
         ]);
-        let error = fixture.emit().unwrap_err();
-        assert!(error.path.ends_with("Shared.arem"));
-        assert!(
-            error.diagnostic.message.contains("even when unused"),
-            "{error}"
-        );
-        assert!(error.diagnostic.message.contains("--emit-rust-bin"));
-        assert!(
-            error.source.as_ref().unwrap()[error.diagnostic.span.start..]
-                .starts_with("foreign impl")
+        let rust = fixture.emit().unwrap();
+        fixture.write("generated.rs", &rust);
+        fixture.files.insert(fixture.root.join("libevidence.rlib"));
+        let output = Command::new("rustc")
+            .current_dir(&fixture.root)
+            .args([
+                "--edition=2024",
+                "--crate-type=rlib",
+                "generated.rs",
+                "-o",
+                "libevidence.rlib",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            target == "I32",
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 }
@@ -253,8 +262,8 @@ fn earlier_function_captures_survive_later_foreign_or_constructor_shadowing() {
 }
 
 #[test]
-fn reachable_trait_calls_in_dependencies_are_diagnosed_at_the_calling_source() {
-    let fixture = Fixture::new(&[
+fn reachable_trait_calls_in_dependencies_use_checked_implementations() {
+    let mut fixture = Fixture::new(&[
         (
             "Main.arem",
             "open Shared\npub let answer (value : I32) : I32 = Shared.call value",
@@ -264,13 +273,7 @@ fn reachable_trait_calls_in_dependencies_are_diagnosed_at_the_calling_source() {
             "pub trait Step { let step : Self -> Self }\nimpl Step for I32 { let step value = value + 1 }\npub let call (value : I32) : I32 = Step.step value",
         ),
     ]);
-    let error = fixture.emit().unwrap_err();
-    assert!(error.path.ends_with("Shared.arem"));
-    assert!(
-        error.diagnostic.message.contains("trait method calls"),
-        "{error}"
-    );
-    assert!(error.diagnostic.message.contains("--emit-rust-bin"));
+    succeeds(fixture.run("assert_eq!(generated::answer(41), 42);", true));
 }
 
 #[test]
@@ -477,11 +480,11 @@ fn source_imports_lower_to_rust_modules_and_fully_applied_native_calls() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Math.Arithmetic\npub let calculate x = Math.Arithmetic.square (add x 1)",
+            "open Math.Arithmetic\npub let calculate (x : I32) = Math.Arithmetic.square (add x 1)",
         ),
         (
             "Math/Arithmetic.arem",
-            "pub let add x y = x + y\npub let square x = x * x",
+            "pub let add x y = x + y\npub let square (x : I32) = x * x",
         ),
     ]);
     succeeds(fixture.run("assert_eq!(generated::calculate(6), 49);", false));
@@ -700,8 +703,15 @@ fn tree_shaking_omits_dead_imported_functions_and_entire_dead_modules() {
     ]);
     let rust = fixture.emit().unwrap();
     assert_eq!(rust.matches("pub fn ").count(), 2);
-    assert!(!rust.contains("__arem_module_1"));
-    assert!(!rust.contains("::core::ops::Div::div"));
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let unused = checked
+        .project
+        .order
+        .iter()
+        .position(|path| path.ends_with("Unused.arem"))
+        .unwrap();
+    assert!(!rust.contains(&format!("mod __arem_module_{unused} {{")));
+    assert_eq!(rust.matches("mod __arem_module_").count(), 2);
     succeeds(fixture.run("assert_eq!(generated::run(41), 42);", false));
 }
 
@@ -778,7 +788,7 @@ fn calls_in_unused_local_initializers_are_still_live_and_strict() {
 fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open Broken\npub let run x = x + 1"),
-        ("Broken.arem", "pub let unused x = x + true"),
+        ("Broken.arem", "pub let unused (x : I32) = x + true"),
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Broken.arem"));

@@ -203,8 +203,9 @@ ordinary backend. IO uses ordinary opaque types, matching, foreign declarations,
 and source-defined Monad implementations, available equally to project libraries.
 Rebuild the tools after changing bundled sources.
 
-Current numeric/comparison helpers are `I32`-specific, pending native trait and
-generic backend support. `abs i32::MIN` panics with Rust overflow checks enabled
+Core.Cmp and Prelude [min/max helpers](comparison.md) are Ord-generic, with
+consuming second stages and Rust's tie selection (left for min, right for max).
+Core.Num abs/signum remain I32-specific. `abs i32::MIN` panics with Rust overflow checks enabled
 and wraps to i32::MIN with checks disabled. Boolean helper calls evaluate both arguments strictly; only the
 language's `&&` and `||` operators short-circuit argument expressions.
 
@@ -259,8 +260,9 @@ type/trait documentation, and documentation tests remain planned work.
 - Ordinary static declarations and concrete dispatch extend this initial subset
   as described below. Ordinary generic bounds and associated projections are
   checked; broader coherence and Rust trait
-  compatibility remain staged work; public Rust trait ABI lowering is not
-  implemented yet.
+  compatibility remain staged work. Ordinary static traits now have public
+  [Rust source APIs](library-traits.md); generic associated type library APIs
+  remain unsupported.
 
 [Ordinary static traits](traits.md) now support `Self`, zero or more associated
 types, checked concrete implementations, and trait-qualified calls in typed
@@ -269,16 +271,17 @@ to either the trait or target type; duplicate instances across loaded modules
 are rejected. The checker infers ordinary trait predicates through lets and
 imports, checks complete explicit bounds universally, and supports qualified
 associated projections such as `Combine.Output<'a>` (Self is the first argument).
-Generic trait-method executable specialization and Rust trait ABI lowering
-remain unimplemented; see [checker semantics and limits](traits.md#generic-bounds-and-associated-projections-checker).
+Generic trait-method executable specialization and ordinary static Rust-library
+trait lowering are implemented; see [checker semantics and limits](traits.md#generic-bounds-and-associated-projections-checker).
 
 The next numeric-trait milestone has an [approved staged direction](numeric-traits.md):
 inline binding bounds, inferred constraints, Core bridges to Rust arithmetic
 traits, Rust-profile integer overflow, and explicit numeric capabilities.
 Binding headers such as `let helper<'a: Trait> ...` are checked against their
 complete declared bounds. Rust-profile integer
-arithmetic is implemented; generic numeric inference and source-defined Rust
-trait bridges remain future work.
+arithmetic, operator predicate inference, and initial source-defined Rust trait
+bridges are implemented. Generic numeric capabilities/conversions and library
+GAT APIs remain future work; see [operator contracts](operators.md).
 
 ### Modules
 
@@ -497,10 +500,11 @@ operations yet. `IO` is no longer builtin: open `Core.IO` for its ordinary opaqu
 type and functions. Its unsafe runner is ordinary Arem source, not a primitive;
 there is no safe source-level runner.
 
-Arithmetic and comparisons operate on same-type numeric operands; boolean operators operate
-on `Bool`. In particular, `=` and `<>` do not yet implement polymorphic equality.
-Trait-based operator resolution is deferred, not replaced with this fixed set of
-rules. Literal magnitudes are lexed through the U64 maximum, then checked against
+[Arithmetic and comparisons](operators.md) infer ordinary Core predicates with
+independent operand types; arithmetic retains its associated output. Equality
+uses PartialEq and ordering uses PartialOrd. Primitive numeric operands retain
+same-type inference without promotions; boolean operators operate on Bool.
+Literal magnitudes are lexed through the U64 maximum, then checked against
 the selected numeric type (with signed minima handled through unary minus).
 Defaults and arithmetic behavior are specified above; trait-driven arithmetic
 and explicit conversion facilities remain deferred.
@@ -526,7 +530,7 @@ The initial supported subset is deliberately narrower than the checker:
 
 - Loaded top-level bindings must be function declarations: strict top-level value
   initialization is not implemented. Only call-reachable functions are lowered;
-  those functions may have unconstrained type parameters and positional primitive,
+  those functions may have ordinary trait-constrained type parameters and positional primitive,
   record, or algebraic parameters/results. Public type declarations are also roots.
 - Support literals, unary/binary operators, conditionals, local non-function
   values, optional annotations, fully applied named calls, recursion, and source
@@ -557,9 +561,13 @@ The initial supported subset is deliberately narrower than the checker:
   configuration. Integer division traps remain panics with checks disabled.
   Floats use native IEEE arithmetic and partial comparisons.
 
-Higher-order signatures, anonymous/local functions,
+Contiguous returned function literals may also be fully applied as positional
+arguments; generated Rust still validates each explicit Fn/FnOnce capture contract.
+See [library traits](library-traits.md) for native static traits and pure bridges.
+
+Higher-order signatures, general anonymous/local functions,
 first-class function values, partial applications, top-level value initialization,
-trait-constrained library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
+generic-associated-type library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
 
 The first tree-shaking pass resolves calls using definition-site environments,

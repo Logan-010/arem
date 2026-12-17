@@ -269,6 +269,18 @@ impl Loader {
             }
         }
         self.stack.push(path.into());
+        for logical in crate::operators::required_modules(&module.syntax) {
+            let contract = crate::stdlib::find(&logical).expect("registered operator contract");
+            let canonical = PathBuf::from(contract.path);
+            if self.stack.contains(&canonical) {
+                return Err(module.error(Diagnostic {
+                    span: Span { start: 0, end: 0 },
+                    message: format!("cyclic operator contract import: {}", logical.join(".")),
+                }));
+            }
+            self.load_module(&canonical)?;
+            module.dependencies.insert(logical, canonical);
+        }
         for item in &module.syntax.items {
             let Item::Open {
                 rust: false,

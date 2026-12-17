@@ -6,4 +6,4 @@ pub let add x y = x + y
 
 (** Squares a number.
     This documentation spans multiple lines. *)
-pub let square x = x * x -- An ordinary inline comment.
+pub let square (x : I32) = x * x -- Reusing a generic owned value would need Copy.

@@ -1,0 +1,28 @@
+name: Compiler contracts
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustfmt, clippy
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Lints
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Compiler, generated Rust, and consumer contracts
+        # Tests invoke rustc and run separate executable/Rust-consumer fixtures.
+        # Serial execution avoids the tracked relocated-binary ETXTBSY issue.
+        run: cargo test --locked --workspace -- --test-threads=1
+      - name: Patch whitespace
+        run: git diff --check

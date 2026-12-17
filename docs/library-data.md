@@ -2,8 +2,9 @@
 
 `--emit-rust` supports first-order functions with unconstrained type parameters,
 generic records and algebraic types, and pattern matching. The same subset works
-with `--no-std`. Higher-order exports and Rust trait-bound lowering remain separate
-work; unsupported obligations are diagnosed rather than silently erased.
+with `--no-std`. Ordinary static trait bounds and pure Rust bridges now have
+[native library contracts](library-traits.md). Higher-order exports and generic
+associated types remain separate work; obligations are never silently erased.
 
 ## Rust-facing contracts
 
@@ -109,7 +110,7 @@ rustc --edition=2024 --crate-type=rlib --crate-name=data_library target/data_lib
 ```
 
 Higher-order library functions/callable fields, borrowed field layouts requiring
-explicit lifetimes, trait-constrained Rust library contracts, strict top-level
+explicit lifetimes, generic-associated-type library contracts, strict top-level
 value initializers, and direct IO exports remain unsupported. Their diagnostics
 occur before writing emitted output. The checker and executable backend support
 a broader subset; no source trait evidence or initializer is silently discarded.

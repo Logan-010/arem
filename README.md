@@ -136,11 +136,13 @@ cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
 rustc --edition=2024 --crate-type=rlib library.rs
 ```
 
-Live String code and record field layouts use `alloc`; scalar-only output does
-not. Generic records and enums support a [public Rust API](docs/library-data.md),
+Live String code, record fields, and loaded String implementation evidence use
+`alloc`; scalar/arithmetic-only output can opt out of Prelude to avoid it.
+Generic records and enums support a [public Rust API](docs/library-data.md),
 including matching, nonopaque constructors, public fields, and consuming updates.
-Recursive layout edges use Box and alloc. Higher-order exports, trait-constrained
-library contracts, callable/borrowed field layouts, and IO exports remain unsupported. Hosted
+Recursive layout edges use Box and alloc. Ordinary static traits and pure Rust
+bridges have [native library contracts](docs/library-traits.md). Higher-order
+exports, generic associated types, callable/borrowed field layouts, and IO exports remain unsupported. Hosted
 executables still use `--emit-rust-bin`. See [no_std support](docs/no-std.md).
 
 ### Documentation
@@ -213,7 +215,9 @@ cargo run -p aremc -- --emit-rust examples/Core.arem
 cargo run -p aremdoc -- --core Core.Cmp --output target/aremdoc-core-cmp
 ```
 
-Comparison/numeric helpers are currently `I32`-specific. Generic `Core.Option` and
+Comparison helpers `min`/`max` are now [Ord-generic](docs/comparison.md), with
+consuming partial applications; floats require partial comparisons instead.
+Numeric helpers `abs`/`signum` remain I32-specific. Generic `Core.Option` and
 `Core.Result` now provide algebraic types and pure helpers. Broader native traits,
 iterators, collections, and concurrency APIs are planned,
 not implemented standard-library parity with Rust. See [Core's scope](Core/README.md).
@@ -233,15 +237,18 @@ The [overflow example](examples/Overflow.arem) demonstrates the two Rust overflo
 
 The next [generic numeric trait milestone](docs/numeric-traits.md) has an approved
 design, checked explicit bounds, and inferred ordinary trait predicates. Primitive
-Rust-profile overflow is implemented; generic trait-dispatch lowering and
-source-defined Core-to-Rust trait bridges are not yet.
+Rust-profile overflow, executable trait specialization, initial source-defined
+Core-to-Rust bridges, and ordinary static library trait contracts are implemented.
+Trait-driven [operator inference](docs/operators.md) and Ord-generic Core.Cmp /
+Prelude min/max now work; broader generic Core.Num helper APIs remain planned.
 
 [Ordinary static traits](docs/traits.md) now support `Self`, associated types,
 and concrete trait-qualified calls such as `Combine.combine 20i32 22` in typed
 executables. See [the runnable trait example](examples/Traits.arem). The checker
 also supports generic trait bounds and associated projections such as
 `Combine.Output<'a>`; see [the checker example](examples/Constrained.arem).
-Generic trait-method lowering and Rust trait ABI emission remain future work.
+Generic trait-method executable specialization and ordinary static Rust-library
+trait emission now work; generic associated type library APIs remain future work.
 
 ### Type checking
 
@@ -252,7 +259,7 @@ cargo run -p aremc -- --check examples/Math.arem
 Output:
 
 ```text
-add : I32 -> I32 -> I32
+add : 'a -> 'b -> Core.Ops.Add.Output<'a, 'b> where 'a: Core.Ops.Add<'b>
 square : I32 -> I32
 ```
 
@@ -361,8 +368,8 @@ the functions they transitively call. Unused imported functions and entire dead
 implementation modules are omitted, including unused `Core` helpers. All loaded
 source is still type-checked, and strict initializers are never silently discarded.
 
-Higher-order emission, partial applications, top-level values, trait-bound lowering,
-and IO entry points are not implemented. This produces a **Rust library**, not an
+Higher-order emission, partial applications, top-level values, generic associated
+type lowering, and IO entry points are not implemented. This produces a **Rust library**, not an
 Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.
 

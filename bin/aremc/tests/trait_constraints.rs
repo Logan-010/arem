@@ -179,7 +179,7 @@ fn explicit_type_parameters_cannot_specialize_merge_or_escape_the_header() {
             "let bad<'a> (x : 'a) : 'b = x",
             "undeclared explicit type parameter",
         ),
-        ("let bad<'a> (x : 'a) = x + 1", "numeric trait bridges"),
+        ("let bad<'a> (x : 'a) = x + 1", "undeclared trait bound"),
         ("let bad<'a> x = x", "unused or constrained"),
         ("let bad<'a> (x : 'a) = abs x", "cannot specialize"),
         (

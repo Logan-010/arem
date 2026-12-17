@@ -13,12 +13,13 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core.Bool` | `not`, `and_`, `or_` |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
 | `Core.List` | Product-backed linked `List` (`Nil`, `Cons`), `empty`, `singleton`, `cons`, `is_empty`, `length`, `reverse` |
-| `Core.Cmp` | `min`, `max` (currently `I32`-specific) |
+| `Core.Cmp` | Generic consuming `min`, `max` through Rust Ord (no floats) |
 | `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
 | `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io` |
 | `Core.Clone` | Explicit cloning through Rust Clone evidence |
 | `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
 | `Core.Cmp.PartialOrd` | Borrowed partial comparisons, including floats |
+| `Core.Cmp.PartialEq` | Borrowed equality evidence, including IEEE floats |
 | `Core.Cmp.Ord` | Consuming total-order min/max; no float evidence |
 | `Core.Monad` | Ordinary Monad trait with generic associated Action family |
 | `Core.Option` | `Option` (`None`, `Some`), `map`, `and_then`, `unwrap_or`, `is_some`, `is_none` |
@@ -43,7 +44,8 @@ Prelude opens `Core.IO` internally. Opens do not re-export names: programs still
 use `open Core.IO` for IO types and operations. Hosted printing and `IoError`
 now require `open Std.IO`; Core never imports Std or maps declarations to Rust
 `std`. `--emit-rust --no-std` supports the current first-order library subset,
-using alloc only for live String code. Higher-order/IO library ABI support remains
+using alloc for live String code, recursive layouts, and loaded String evidence.
+Higher-order/IO library ABI support remains
 unfinished; see [no_std support](../../docs/no-std.md).
 
 The old lowercase Arem paths are not aliases. Use `Core.Cmp`, not `core.cmp` or
@@ -88,15 +90,21 @@ executes it. Typed `catch` recovers from declared Rust Result failures; Rust pan
 are not converted. See [the IO/foreign subset](../docs/ffi.md). Concurrency and
 general trait constraints remain deferred.
 
+Operator syntax automatically loads its ordinary Core trait contracts without
+opening their names. Arithmetic infers independent operands and associated
+outputs; comparisons infer PartialOrd/PartialEq, not total Ord/Eq. No Clone/Copy
+bound is silently inserted. See [operator contracts](../../docs/operators.md).
+
 Both native backends support `U64`/`U32`/`U16`/`U8`,
 `I64`/`I32`/`I16`/`I8`, and `F64`/`F32`, with Rust-style literals such as
 `1u64` and `1.0f64`. Contextual literals default to I32/F64 if unresolved; `Int`
 has been removed. Integer arithmetic follows Rust's overflow-check configuration;
-floats use native IEEE arithmetic/partial comparisons. Core math currently takes
-I32: `abs` of `i32::MIN` panics with overflow checks enabled and wraps to
+floats use native IEEE arithmetic/partial comparisons. Core.Num helpers currently
+take I32: `abs` of `i32::MIN` panics with overflow checks enabled and wraps to
 `i32::MIN` with checks disabled. Standard-library math functions are intended to become generic
 using Rust traits and appropriate per-operation bounds, rather than remaining
-`I32`-specific. Generic math APIs remain deferred; see
+`I32`-specific. Core.Cmp min/max are already [Ord-generic](../../docs/comparison.md),
+including consuming Prelude forwards. Broader generic numeric APIs remain deferred; see
 [the numeric roadmap](../docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
 Function arguments are strict, so `and_` and `or_` do not provide short-circuit
 argument evaluation; use the `&&` and `||` operators for that.

@@ -10,8 +10,9 @@ generic headers, including unbounded universal parameters. Qualified associated
 projections use `Combine.Output<'a>`, with Self as the first argument.
 Generic trait-method executable specialization and explicit pure Rust bridges now
 work. `Core.Ops`, `Core.Clone`, `Core.Cmp.PartialOrd`, and `Core.Cmp.Ord` provide
-initial bridge APIs. Operator syntax itself still uses concrete numeric checking;
-the generic operator examples below describe the remaining target, not current syntax behavior.
+initial bridge APIs. [Operator syntax](operators.md) now infers ordinary
+arithmetic/comparison predicates and associated outputs. The generic helper
+examples below still require their capability/supertrait/equality contracts.
 
 ## Approved direction
 
@@ -51,13 +52,16 @@ the generic operator examples below describe the remaining target, not current s
 
 ## Current behavior versus target
 
-Ordinary trait-method predicates are inferred, but numeric operators do not yet
-infer trait bounds. Unannotated numeric functions still default to `I32`; Core.Cmp and
-Core.Num remain I32-specific. Both backends now emit native Rust arithmetic
+Ordinary trait-method and operator predicates are inferred. Operand-only functions
+such as `let add x y = x + y` are constrained-polymorphic, retaining independent
+operand types and an associated result. Literal-driven primitive functions still
+use contextual widths and I32/F64 defaults; generic literal conversions remain
+separate work. Core.Cmp and Prelude min/max now use Ord with consuming second
+stages; Core.Num abs/signum remain I32-specific. Both backends emit native Rust arithmetic
 trait calls (`core::ops::Add::add`, `Sub::sub`, `Mul::mul`, `Div::div`, and
 `Neg::neg`). For primitive integers these inherit Rust's overflow-check setting;
-floats retain IEEE behavior. The shared lowering is not yet a source-defined
-Core trait bridge or generic trait-predicate inference.
+floats retain IEEE behavior. Inference uses the ordinary source-defined Core
+bridges, also loading and checking their implementation evidence.
 
 The calls also preserve runtime behavior for literal-only expressions such as
 `255u8 + 1`: these compile without suppressing Rust's constant-overflow lints,
@@ -103,20 +107,23 @@ unchanged; `aremdoc` remains syntax-based.
    ordinary predicates through lets and imports; preserve associated projections.
    Explicit universal parameters cannot specialize to convenient concrete types,
    merge with each other, or acquire undeclared bounds.
-4. Implement ordinary Core Rust bridges, trait obligations and coherence checks,
-   and public-interface visibility checks. Preserve the IO purity boundary.
-5. Lower constrained definitions and calls in both native backends. Use native
-   Rust types/traits, retaining specialization where the executable backend needs
-   it. Primitive integer operators already use the selected profile behavior;
-   constrained-function lowering remains unimplemented.
-6. Migrate min/max and abs/signum; test Rust consumers, imported constrained
-   functions, literal defaults, invalid bounds, float edge cases, and both
-   overflow-check settings.
+4. Initial ordinary Core Rust bridges, trait obligations, duplicate-instance
+   checks, and public-interface visibility checks are implemented. Broader
+   coherence remains staged work; preserve the IO purity boundary.
+5. Ordinary constrained definitions and calls now lower in both native backends.
+   Libraries preserve native Rust traits and associated outputs; executables
+   specialize them. Generic associated type library APIs remain separate work.
+   Operator syntax now infers predicates and preserves associated outputs;
+   primitive integers retain the selected profile behavior.
+6. Core.Cmp/Prelude min/max are now Ord-generic, preserving consuming ownership
+   in both backends and tested with separate non-Copy Rust consumers. Migrate
+   abs/signum next; preserve IEEE edge cases and both overflow-check settings.
 
 ## Still requires design before implementation
 
-- Rust trait bridge declaration/import syntax, associated-output constraints,
-  right-hand operand parameters, and the initial supported operator trait set.
+- Explicit pure Rust trait bridge syntax, right-hand operand parameters, and the
+  initial operator bridge set are implemented. Associated-output equality
+  constraints and the numeric capability APIs still need design.
 - Ordinary static trait/impl syntax and trait-qualified concrete method selection
   are implemented. Implementations require the trait in scope, not local trait/type
   ownership, and duplicate instances are rejected across the loaded project.

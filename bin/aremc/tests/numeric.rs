@@ -151,7 +151,12 @@ fn context_selects_numeric_types_and_unconstrained_bindings_default() {
     );
     assert_eq!(
         types("let id x = x\nlet a : U8 = id 2\nlet f x = x + x\nlet g (x : F32) = -x / 2.0"),
-        ["'a -> 'a", "U8", "I32 -> I32", "F32 -> F32"]
+        [
+            "'a -> 'a",
+            "U8",
+            "'a -> Core.Ops.Add.Output<'a, 'a>",
+            "F32 -> F32"
+        ]
     );
     assert_eq!(types("let x = 1\nlet y : U8 = x"), ["U8", "U8"]);
     rejects(
@@ -211,7 +216,7 @@ fn numeric_mismatches_unsigned_negation_and_old_int_are_rejected() {
         "let x = -1u8",
         "let f (x : U8) = -x",
         "let x = true + false",
-        "let x = min 1u8 2u8",
+        "let x = min 1u8 2u16",
     ] {
         rejects(source, "type mismatch");
     }
@@ -517,9 +522,9 @@ fn defaults_are_fixed_at_module_boundaries_and_literal_constraints_do_not_genera
     fixture.write("Library.arem", "pub let number = 1");
     let error = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap_err();
     assert!(error.to_string().contains("type mismatch"));
-    rejects(
-        "let add x y = x + y\nlet first = add 1u8 2u8\nlet second = add 1i32 2i32",
-        "type mismatch",
+    assert_eq!(
+        types("let add x y = x + y\nlet first = add 1u8 2u8\nlet second = add 1i32 2i32"),
+        ["'a -> 'b -> Core.Ops.Add.Output<'a, 'b>", "U8", "I32"]
     );
     rejects(
         "let f (x : F32) = match x with | 1.0 -> 0 | 1.00000001 -> 1 | _ -> 2",

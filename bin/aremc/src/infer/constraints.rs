@@ -219,7 +219,10 @@ impl Inferencer {
         }
         Err(self.error(
             span,
-            format!("no implementation of `{}` for `{ty}`", predicate.trait_name),
+            format!(
+                "type mismatch: no implementation of `{}` for `{ty}`",
+                predicate.trait_name
+            ),
         ))
     }
 
@@ -311,6 +314,9 @@ impl Inferencer {
         }
         let mut numeric = BTreeSet::new();
         for obligation in &obligations {
+            if crate::operators::is_operator_trait(&obligation.predicate.trait_name) {
+                continue;
+            }
             self.resolve(&obligation.predicate.self_type)
                 .free_variables(&mut numeric);
             for argument in &obligation.predicate.arguments {
@@ -343,6 +349,18 @@ impl Inferencer {
             }
         }
         bare_variables(&self.resolve(ty), &mut determined);
+        let weak_numbers: BTreeSet<_> = self
+            .numeric_constraints
+            .keys()
+            .filter_map(|id| {
+                if let Type::Variable(id) = self.resolve(&Type::Variable(*id)) {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        determined.extend(&weak_numbers);
         let mut captured = BTreeSet::new();
         for scheme in environment.values() {
             let mut variables = BTreeSet::new();
@@ -363,6 +381,7 @@ impl Inferencer {
             .map(|predicate| self.resolve_predicate(predicate))
             .collect();
         let mut predicates = BTreeSet::new();
+        let generalized = self.generalize(environment, ty).variables;
         for obligation in obligations {
             let predicate = self.resolve_predicate(&obligation.predicate);
             if self.predicate_is_satisfied(&predicate, obligation.span)? {
@@ -385,7 +404,9 @@ impl Inferencer {
             if !variables.is_subset(&determined) {
                 return Err(self.error(obligation.span, "ambiguous trait constraint: Self is not determined by the function type; associated projections are not injective"));
             }
-            if !variables.is_disjoint(&captured) {
+            if variables.is_disjoint(&generalized)
+                && (!variables.is_disjoint(&captured) || variables.is_subset(&weak_numbers))
+            {
                 self.obligations.push(Obligation {
                     predicate: predicate.clone(),
                     span: obligation.span,
@@ -399,18 +420,33 @@ impl Inferencer {
     }
 
     fn finish_projection_equalities(&mut self, start: usize) -> Result<(), Diagnostic> {
-        while self.projection_equalities.len() > start {
-            let (left, right, span) = self.projection_equalities.pop().unwrap();
+        let mut deferred = Vec::new();
+        let equalities = self
+            .projection_equalities
+            .drain(start..)
+            .collect::<Vec<_>>();
+        for (left, right, span) in equalities.into_iter().rev() {
             let left = self.resolve(&left);
             let right = self.resolve(&right);
             if left == right {
                 continue;
             }
             if is_projection(&left) || is_projection(&right) {
+                let mut variables = BTreeSet::new();
+                left.free_variables(&mut variables);
+                right.free_variables(&mut variables);
+                if variables
+                    .iter()
+                    .any(|id| self.numeric_constraints.contains_key(id))
+                {
+                    deferred.push((left, right, span));
+                    continue;
+                }
                 return Err(self.error(span, format!("cannot prove associated type equality {left} = {right}; associated equality bounds are not implemented")));
             }
             self.unify(&left, &right, span)?;
         }
+        self.projection_equalities.extend(deferred);
         Ok(())
     }
 

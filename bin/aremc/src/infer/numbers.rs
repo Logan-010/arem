@@ -97,6 +97,11 @@ impl Inferencer {
 
     pub(super) fn finish_numbers(&mut self) -> Result<(), Diagnostic> {
         self.default_numeric_variables(&self.numeric_constraints.keys().copied().collect());
+        // Report invalid concrete operator/trait obligations before secondary
+        // numeric constraints on their associated outputs obscure the cause.
+        for obligation in &self.obligations {
+            self.predicate_is_satisfied(&obligation.predicate, obligation.span)?;
+        }
         for (ty, mask, span) in std::mem::take(&mut self.projected_numbers) {
             let resolved = self.resolve(&ty);
             if traits::is_projection(&resolved) {

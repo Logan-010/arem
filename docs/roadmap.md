@@ -36,17 +36,21 @@ lowering; do not substitute erased runtime numeric values for native types.
 - Test width/range boundaries, suffix errors, float literals, generic trait
   constraints, and concrete generated Rust types.
 
-The concrete numeric foundation is implemented. Core helpers currently use `I32`;
-making them trait-generic, adding conversions, and trait-driven operator resolution
-remain long-term goals. The implementation does not erase native numeric types.
+The concrete numeric foundation and [Ord-generic Core.Cmp/Prelude min/max](comparison.md)
+are implemented. Core.Num abs/signum still use I32; their generic capabilities
+and explicit conversions remain future work.
+[Trait-driven operator inference](operators.md) is implemented without erasing
+native numeric types.
 
 The [numeric-trait design](numeric-traits.md) records the next approved direction:
 inline bounds and inferred predicates, Core bridges to Rust arithmetic traits,
 explicit numeric capabilities, and Rust-profile overflow behavior. Both backends
 now implement the overflow migration using native Rust arithmetic trait calls;
 ordinary generic headers are now checked, with inferred predicates and qualified
-associated projections. Generic dispatch lowering and Rust trait bridges remain
-unimplemented; numeric operators still use concrete numeric inference.
+associated projections. Executable generic dispatch, initial Rust trait bridges,
+and ordinary static [library trait contracts](library-traits.md) are implemented;
+operator syntax now infers arithmetic/comparison predicates and associated
+outputs while retaining contextual primitive literal inference.
 
 ## Generate only what is needed
 
