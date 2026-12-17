@@ -410,6 +410,11 @@ impl Generator<'_> {
     }
 
     fn native_copy(ty: &Type) -> bool {
+        if let Type::Named { name, arguments } = ty
+            && name == "@tuple"
+        {
+            return arguments.iter().all(Self::native_copy);
+        }
         matches!(ty, Type::Named { name, arguments } if name == "@ref" || (arguments.is_empty() && (crate::numeric::NumericType::from_name(name).is_some() || ["Bool", "Char", "Unit"].contains(&name.as_str()))))
     }
 
@@ -442,6 +447,7 @@ impl Generator<'_> {
         .map_err(|message| self.error(module, span, message))?;
         let ty = &normalized;
         match ty {
+            Type::Named { name, arguments } if name == "@tuple" => Ok(format!("({})", arguments.iter().map(|ty| self.native(module, span, ty)).collect::<Result<Vec<_>, _>>()?.join(", "))),
             Type::Function(a, b) => Ok(format!("__arem::Function<{}, {}, {}>", self.lifetime, self.native(module, span, a)?, self.native(module, span, b)?)),
             Type::Named { name, arguments } if name == "FnOnce" => Ok(format!("__arem::Once<{}, {}, {}>", self.lifetime, self.native(module, span, &arguments[0])?, self.native(module, span, &arguments[1])?)),
             Type::Named { name, arguments } if name == "@ref" => Ok(format!("&{} {}", self.lifetime, self.native(module, span, &arguments[0])?)),
@@ -765,6 +771,14 @@ impl Generator<'_> {
     ) -> Result<String, ProjectError> {
         let span = expression.span;
         match &expression.kind {
+            ExprKind::Tuple(elements) => Ok(format!(
+                "({})",
+                elements
+                    .iter()
+                    .map(|element| self.expression(module, element, environment, substitutions))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ")
+            )),
             ExprKind::Number(value) => {
                 let Type::Named { name, .. } = self.ty(module, span, substitutions) else {
                     unreachable!("concrete numeric literal")
@@ -935,6 +949,27 @@ impl Generator<'_> {
                 }
             }
             ExprKind::Apply { function, argument } => {
+                // Declare an owned temporary before the callable, but evaluate
+                // it afterwards. Typed callable lifetimes may mention their
+                // argument, so the referent must outlive the callable's drop.
+                // Named/field places must remain borrows, never hidden moves.
+                let borrowed_temporary = match &argument.kind {
+                    ExprKind::Unary { operator, operand }
+                        if operator == "&"
+                            && matches!(
+                                operand.kind,
+                                ExprKind::Apply { .. }
+                                    | ExprKind::Record { .. }
+                                    | ExprKind::Tuple(_)
+                                    | ExprKind::If { .. }
+                                    | ExprKind::Let { .. }
+                                    | ExprKind::Match { .. }
+                            ) =>
+                    {
+                        Some(operand.as_ref())
+                    }
+                    _ => None,
+                };
                 let reusable = matches!(
                     self.ty(module, function.span, substitutions),
                     Type::Function(..)
@@ -948,8 +983,15 @@ impl Generator<'_> {
                 } else {
                     function
                 };
-                let argument = self.expression(module, argument, environment, substitutions)?;
                 let temporary = self.fresh();
+                if let Some(operand) = borrowed_temporary {
+                    let owner = self.fresh();
+                    let value = self.expression(module, operand, environment, substitutions)?;
+                    return Ok(format!(
+                        "{{ let {owner}; let {temporary} = {function}; {owner} = {value}; {temporary}(&{owner})? }}"
+                    ));
+                }
+                let argument = self.expression(module, argument, environment, substitutions)?;
                 Ok(format!(
                     "{{ let {temporary} = {function}; {temporary}({argument})? }}"
                 ))
@@ -1075,6 +1117,11 @@ fn function_expression(expression: &Expr) -> bool {
 fn referenced_names(expression: &Expr) -> BTreeSet<String> {
     fn names(expression: &Expr, result: &mut BTreeSet<String>) {
         match &expression.kind {
+            ExprKind::Tuple(elements) => {
+                for element in elements {
+                    names(element, result);
+                }
+            }
             ExprKind::Record { base, fields } => {
                 if let Some(base) = base {
                     names(base, result);

@@ -38,12 +38,36 @@ user before treating a proposed syntax or semantic rule as settled.
 
 ## 2. Compiler vertical slice (`aremc`)
 
+### OCaml product types and tuple-backed lists
+
+- [x] Parse `A * B * C` products (tighter than arrows), tuple expressions, and tuple patterns with precise spans.
+- [x] Infer product arity/elements, borrowing, generic substitution, and correlated pattern coverage.
+- [x] Lower native Rust tuples in both backends, including recursive boxed payload patterns, guards, ownership, and no_std.
+- [x] Port Core.List and examples/tests from Node records to `Cons of 'a * List<'a>`.
+- [x] Document syntax/contracts and validate parser, checker, compiled consumers/executables, workspace tests, and linting.
+
+Validation: 554 tests pass across 27 workspace suites (zero failures), including
+native tuple Rust consumers, no_std layouts, recursive list patterns, borrowed
+temporaries, guard effects, deferred IO tuples, and inferred documentation.
+Strict Clippy, workspace formatting, and `git diff --check` pass. See
+docs/products.md and examples/Products.arem; full log: target/products-workspace-tests.log.
+
 ### Active goal: backend parity, generics, and recursive data
 
-- [ ] Add library matching for concrete records and algebraic types, preserving guards, borrowing, opacity, and exhaustiveness.
-- [ ] Emit public generic library types/functions with explicit Rust-facing contracts and compiled Rust-consumer tests.
-- [ ] Support recursive data types with finite native layouts and terminating coverage checks; add initial collections.
-- [ ] Document supported APIs and remaining limits, run workspace tests, strict Clippy, formatting, and diff checks at each stage.
+- [x] Add library matching for concrete records and algebraic types, preserving guards, borrowing, opacity, and exhaustiveness.
+- [x] Emit public unconstrained generic library types/functions with explicit Rust-facing contracts and compiled Rust-consumer tests.
+- [x] Support direct regular recursive data types with boxed native layouts and terminating coverage checks; add Core.List.
+- [x] Document supported APIs and remaining limits; verify compiled Rust consumers, native executables, and no_std output.
+- [x] Complete final workspace tests, strict Clippy, formatting, and diff checks.
+
+Validation: 532 tests pass across 26 workspace suites, with zero failures.
+`cargo clippy --workspace --all-targets -- -D warnings`, workspace formatting,
+and `git diff --check` pass. Full test log: target/backend-parity-workspace-tests.log.
+
+The three requested slices are implemented. Trait-constrained/higher-order library
+exports, explicit borrowed field lifetimes, mutual/type-changing recursion,
+and stack-safe traversal remain separate
+work, with diagnostics rather than unsupported Rust output. See docs/library-data.md.
 
 ### Concrete records in Rust libraries
 
@@ -395,7 +419,9 @@ does not enable no_std executable emission.
 - [x] Document supported syntax in docs/records.md and add examples/Records.arem.
 - [x] Validate 411 serial workspace tests, strict Clippy, workspace rustfmt, and `git diff --check`.
 - [x] Extend concrete record support to the public Rust-library source API with approved constructor/field visibility.
-- [ ] Extend library records to generics/matching; design recursive records, field punning, and type-changing updates separately.
+- [x] Extend library records to generics/matching and direct regular recursive layouts.
+- [x] Support nested boxed-edge patterns through borrow-first tests and selected-arm extraction (product-type milestone).
+- [ ] Design mutual/type-changing recursion, field punning, and type-changing updates separately.
 
 ### Concrete numeric types and literals
 

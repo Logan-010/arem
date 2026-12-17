@@ -22,6 +22,10 @@ pub(super) enum Pattern {
 impl From<&CheckedPattern> for Pattern {
     fn from(pattern: &CheckedPattern) -> Self {
         match pattern {
+            CheckedPattern::Tuple(elements) => Self::Record {
+                nominal: "@tuple".into(),
+                fields: elements.iter().map(Self::from).collect(),
+            },
             CheckedPattern::Record { nominal, fields } => Self::Record {
                 nominal: nominal.clone(),
                 fields: fields.iter().map(Self::from).collect(),
@@ -93,6 +97,16 @@ impl Pattern {
         match self {
             Self::Any => "_".into(),
             Self::Record { nominal, fields } => {
+                if nominal == "@tuple" {
+                    return format!(
+                        "({})",
+                        fields
+                            .iter()
+                            .map(|field| field.display(inferencer))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
                 let definition = inferencer.types[nominal].fields.as_ref().unwrap();
                 let fields = definition
                     .iter()
@@ -220,6 +234,11 @@ fn witness_columns(
     let query_children = children(first);
     let mut child_types = Vec::new();
     if let Type::Named { name, arguments } = ty
+        && name == "@tuple"
+    {
+        child_types.extend(arguments.iter().cloned());
+    }
+    if let Type::Named { name, arguments } = ty
         && let Some(definition) = inferencer.types.get(name)
     {
         let replacements = definition
@@ -311,6 +330,10 @@ fn witness_columns(
 
 fn heads(inferencer: &Inferencer, ty: &Type) -> Option<Vec<Pattern>> {
     match ty {
+        Type::Named { name, arguments } if name == "@tuple" => Some(vec![Pattern::Record {
+            nominal: name.clone(),
+            fields: vec![Pattern::Any; arguments.len()],
+        }]),
         Type::Named { name, arguments } if name == "Bool" && arguments.is_empty() => Some(vec![
             Pattern::Literal(PatternLiteral::Boolean(false)),
             Pattern::Literal(PatternLiteral::Boolean(true)),

@@ -116,6 +116,21 @@ impl Type {
                 }
             }
             Self::Named { name, arguments } => {
+                if name == "@tuple" {
+                    if parenthesize {
+                        write!(f, "(")?;
+                    }
+                    for (index, element) in arguments.iter().enumerate() {
+                        if index > 0 {
+                            write!(f, " * ")?;
+                        }
+                        element.format(f, names, true)?;
+                    }
+                    if parenthesize {
+                        write!(f, ")")?;
+                    }
+                    return Ok(());
+                }
                 if name == "@ref" {
                     write!(f, "&")?;
                     return arguments[0].format(f, names, true);
@@ -870,6 +885,13 @@ impl Inferencer {
         variables: &mut AnnotationVariables,
     ) -> Result<Type, Diagnostic> {
         match &annotation.kind {
+            TypeKind::Product(elements) => Ok(Type::Named {
+                name: "@tuple".into(),
+                arguments: elements
+                    .iter()
+                    .map(|ty| self.annotation(ty, variables))
+                    .collect::<Result<Vec<_>, _>>()?,
+            }),
             TypeKind::Borrowed(inner) => Ok(Type::Named {
                 name: "@ref".into(),
                 arguments: vec![self.annotation(inner, variables)?],
@@ -964,6 +986,20 @@ impl Inferencer {
     ) -> Result<Type, Diagnostic> {
         let span = expression.span;
         let ty = match &expression.kind {
+            ExprKind::Tuple(elements) => {
+                let arguments = elements.iter().map(|_| self.fresh()).collect::<Vec<_>>();
+                let tuple = Type::Named {
+                    name: "@tuple".into(),
+                    arguments: arguments.clone(),
+                };
+                if let Some(expected) = expected {
+                    self.unify(expected, &tuple, span)?;
+                }
+                for (element, ty) in elements.iter().zip(&arguments) {
+                    self.expression_expected(environment, element, annotations, ty)?;
+                }
+                Ok(self.resolve(&tuple))
+            }
             ExprKind::Number(literal) => self.numeric_literal(literal, span),
             ExprKind::String(_) => Ok(Type::named("String")),
             ExprKind::Character(_) => Ok(Type::named("Char")),

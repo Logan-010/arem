@@ -5,10 +5,10 @@ open Std.IO
 let first (list : List<String>) : String =
   match list with
   | Nil -> "empty"
-  | Cons node -> node.head
+  | Cons (head, _) -> head
 
 let values : List<String> =
-  cons { head = "first"; tail = singleton "second" }
+  cons ("first", singleton "second")
 
 let main : IO<Unit> =
   if length &values = 2u64 then

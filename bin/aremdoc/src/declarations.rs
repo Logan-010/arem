@@ -42,13 +42,28 @@ fn parameters(parameters: &[String]) -> String {
 
 pub(super) fn type_signature(ty: &Type) -> String {
     match &ty.kind {
+        TypeKind::Product(elements) => elements
+            .iter()
+            .map(|element| {
+                let value = type_signature(element);
+                if matches!(
+                    element.kind,
+                    TypeKind::Function { .. } | TypeKind::Product(_)
+                ) {
+                    format!("({value})")
+                } else {
+                    value
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" * "),
         TypeKind::Variable(name) => format!("'{name}"),
         TypeKind::Named { path, arguments } => {
             format!("{}{}", path.join("."), arguments_signature(arguments))
         }
         TypeKind::Borrowed(inner) => {
             let inner_text = type_signature(inner);
-            if matches!(inner.kind, TypeKind::Function { .. }) {
+            if matches!(inner.kind, TypeKind::Function { .. } | TypeKind::Product(_)) {
                 format!("&({inner_text})")
             } else {
                 format!("&{inner_text}")

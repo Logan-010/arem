@@ -491,6 +491,11 @@ fn free_names(expression: &Expr, environment: &Environment) -> BTreeSet<String> 
     fn pattern_names(pattern: &crate::syntax::Pattern, names: &mut BTreeSet<String>) {
         use crate::syntax::PatternKind;
         match &pattern.kind {
+            PatternKind::Tuple(elements) => {
+                for element in elements {
+                    pattern_names(element, names);
+                }
+            }
             PatternKind::Binding(parameter) => {
                 names.insert(parameter.name.clone());
             }
@@ -519,6 +524,11 @@ fn free_names(expression: &Expr, environment: &Environment) -> BTreeSet<String> 
     }
     let mut names = BTreeSet::new();
     match &expression.kind {
+        ExprKind::Tuple(elements) => {
+            for element in elements {
+                names.extend(free_names(element, environment));
+            }
+        }
         ExprKind::Name(path) => {
             names.insert(path.join("."));
         }

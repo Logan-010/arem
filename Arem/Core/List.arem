@@ -1,19 +1,15 @@
 unopen Core.Prelude
 
-(** An owned head/tail pair. Keeping this helper generic permits the recursive
-    List declaration without forward type declarations. *)
-pub type Node<'head, 'tail> = { pub head: 'head; pub tail: 'tail }
-
 (** Immutable singly linked list. Recursive constructor payloads are allocated
     with alloc::boxed::Box by native lowering, without implicit cloning. *)
-pub type List<'a> = Nil | Cons of Node<'a, List<'a>>
+pub type List<'a> = Nil | Cons of 'a * List<'a>
 
 pub let empty (_ : Unit) : List<'a> = Nil
 
-pub let singleton (value : 'a) : List<'a> = Cons { head = value; tail = Nil }
+pub let singleton (value : 'a) : List<'a> = Cons (value, Nil)
 
-(** Prepend an owned node. Example: cons { head = value; tail = list }. *)
-pub let cons (node : Node<'a, List<'a>>) : List<'a> = Cons node
+(** Prepend an owned pair. Example: cons (value, list). *)
+pub let cons (pair : 'a * List<'a>) : List<'a> = Cons pair
 
 pub let is_empty (list : &List<'a>) : Bool =
   match list with
@@ -24,16 +20,13 @@ pub let is_empty (list : &List<'a>) : Bool =
 pub let rec length (list : &List<'a>) : U64 =
   match list with
   | Nil -> 0u64
-  | Cons node -> 1u64 + length node.tail
+  | Cons (_, tail) -> 1u64 + length tail
 
-let rec reverse_into (state : Node<List<'a>, List<'a>>) : List<'a> =
-  match state.head with
-  | Nil -> state.tail
-  | Cons node -> reverse_into {
-      head = node.tail;
-      tail = Cons { head = node.head; tail = state.tail }
-    }
+let rec reverse_into (state : List<'a> * List<'a>) : List<'a> =
+  match state with
+  | (Nil, result) -> result
+  | (Cons (head, tail), result) -> reverse_into (tail, Cons (head, result))
 
 (** Consume a list and reverse its links, moving every element without Clone. *)
 pub let reverse (list : List<'a>) : List<'a> =
-  reverse_into { head = list; tail = Nil }
+  reverse_into (list, Nil)

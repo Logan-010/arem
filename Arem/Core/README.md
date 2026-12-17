@@ -12,7 +12,7 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core` | Root module; no values yet |
 | `Core.Bool` | `not`, `and_`, `or_` |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
-| `Core.List` | Generic linked `List`/`Node`, `empty`, `singleton`, `cons`, `is_empty`, `length`, `reverse` |
+| `Core.List` | Product-backed linked `List` (`Nil`, `Cons`), `empty`, `singleton`, `cons`, `is_empty`, `length`, `reverse` |
 | `Core.Cmp` | `min`, `max` (currently `I32`-specific) |
 | `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
 | `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io` |

@@ -353,6 +353,14 @@ The compiler's in-memory `check(source)` helper uses the same implicit Prelude
 and bundled Core imports, but never resolves project imports on the filesystem;
 use `project::check_file` for filesystem module graphs.
 
+## Product types
+
+Product types use `A * B * C`, with parenthesized tuple expressions and patterns
+`(a, b, c)`. Products bind more tightly than arrows and preserve structural arity
+and nesting. Shared tuple patterns borrow elements; owned ones move them. Both
+native backends support them, including nested patterns across recursive boxes.
+`Core.List` now uses `Nil | Cons of 'a * List<'a>`. See [product types](products.md).
+
 ## Records
 
 Generic immutable records use `type Record<'a> = { name: String; pub data: 'a };`,

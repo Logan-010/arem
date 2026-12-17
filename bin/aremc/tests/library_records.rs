@@ -77,6 +77,17 @@ impl Fixture {
         succeeds(self.consumer(source));
         succeeds(Command::new(self.root.join("consumer")).output().unwrap());
     }
+
+    fn executable(&self, source: &str) -> Output {
+        self.write("Main.arem", source);
+        let checked = aremc::project::check_file(&self.root.join("Main.arem"), None).unwrap();
+        self.write(
+            "executable.rs",
+            &aremc::executable::emit_rust_bin(&checked).unwrap(),
+        );
+        succeeds(self.rustc("executable.rs", &[], "executable"));
+        Command::new(self.root.join("executable")).output().unwrap()
+    }
 }
 
 impl Drop for Fixture {
@@ -371,7 +382,7 @@ fn nonexhaustive_library_matches_are_frontend_errors() {
 
 #[test]
 fn recursive_generic_lists_compile_in_both_backends_without_cloning() {
-    let source = "open Core.List\npub let build (_ : Unit) : List<String> = cons { head = \"first\"; tail = singleton \"second\" }\npub let size (list : &List<'a>) : U64 = length list\npub let reversed (list : List<'a>) : List<'a> = reverse list\npub let first (list : List<String>) : String = match list with | Nil -> \"empty\" | Cons node -> node.head";
+    let source = "open Core.List\npub let build (_ : Unit) : List<String> = cons (\"first\", singleton \"second\")\npub let size (list : &List<'a>) : U64 = length list\npub let reversed (list : List<'a>) : List<'a> = reverse list\npub let first (list : List<String>) : String = match list with | Nil -> \"empty\" | Cons (head, _) -> head";
     let fixture = Fixture::new(source);
     fixture.run("fn main() { let list = records::build(()); assert_eq!(records::size(&list), 2); assert_eq!(records::first(records::reversed(list)), \"second\"); }", true);
     let executable = format!(
@@ -410,27 +421,24 @@ fn regular_recursive_records_and_unary_variants_have_boxed_layouts() {
 }
 
 #[test]
-fn nonregular_recursion_and_nested_recursive_patterns_are_diagnosed() {
-    for (source, expected) in [
-        (
-            "type Bad<'a> = Bad of Bad<Bad<'a>>",
-            "type-changing recursive arguments",
-        ),
-        (
-            "pub type Nat = Zero | Succ of Nat\npub let nested (value : Nat) : I32 = match value with | Zero -> 0 | Succ Zero -> 1 | Succ _ -> 2",
-            "nested patterns across recursive layout edges",
-        ),
-    ] {
-        let fixture = Fixture::new(source);
-        assert!(
-            fixture
-                .emit(true)
-                .unwrap_err()
-                .diagnostic
-                .message
-                .contains(expected)
-        );
-    }
+fn nonregular_recursion_is_diagnosed() {
+    let fixture = Fixture::new("type Bad<'a> = Bad of Bad<Bad<'a>>");
+    assert!(
+        fixture
+            .emit(true)
+            .unwrap_err()
+            .diagnostic
+            .message
+            .contains("type-changing recursive arguments")
+    );
+}
+
+#[test]
+fn nested_patterns_across_boxed_recursive_edges_are_supported() {
+    let fixture = Fixture::new(
+        "pub type Nat = Zero | Succ of Nat\npub let nested (value : Nat) : I32 = match value with | Zero -> 0 | Succ Zero -> 1 | Succ _ -> 2",
+    );
+    fixture.run("fn main() { assert_eq!(records::nested(records::Nat::Zero), 0); assert_eq!(records::nested(records::Nat::Succ(Box::new(records::Nat::Zero))), 1); assert_eq!(records::nested(records::Nat::Succ(Box::new(records::Nat::Succ(Box::new(records::Nat::Zero))))), 2); }", true);
 }
 
 #[test]
@@ -460,6 +468,134 @@ fn library_literal_patterns_include_borrowed_floats_characters_and_unit() {
         "pub let floating (value : &F64) : Bool = match value with | 1.5 -> true | _ -> false\npub let character (value : Char) : Bool = match value with | 'x' -> true | _ -> false\npub let unit (value : Unit) : I32 = match value with | () -> 42",
     );
     fixture.run("fn main() { assert!(records::floating(&1.5)); assert!(!records::floating(&f64::NAN)); assert!(records::character('x')); assert!(!records::character('y')); assert_eq!(records::unit(()), 42); }", true);
+}
+
+#[test]
+fn generic_nary_products_have_native_rust_tuple_signatures() {
+    let fixture = Fixture::new(
+        "pub let rotate (value : 'a * 'b * 'c) : 'b * 'c * 'a = match value with | (a, b, c) -> (b, c, a)\npub let nested (value : ('a * 'b) * 'c) : 'a * ('b * 'c) = match value with | ((a, b), c) -> (a, (b, c))",
+    );
+    fixture.run("fn main() { let value = records::rotate((String::from(\"owned\"), true, 42)); assert_eq!(value, (true, 42, String::from(\"owned\"))); assert_eq!(records::nested(((1, true), 'x')), (1, (true, 'x'))); }", true);
+    assert!(!fixture.emit(true).unwrap().contains("extern crate alloc;"));
+}
+
+#[test]
+fn borrowed_product_patterns_return_references_without_cloning() {
+    let fixture = Fixture::new(
+        "pub let split (pair : &('a * 'b)) : &'a * &'b = match pair with | (a, b) -> (a, b)",
+    );
+    fixture.run("fn main() { let pair = (String::from(\"borrowed\"), 42); let (a, b) = records::split(&pair); assert!(core::ptr::eq(a, &pair.0)); assert!(core::ptr::eq(b, &pair.1)); assert_eq!(pair.0, \"borrowed\"); }", true);
+}
+
+#[test]
+fn product_fields_and_constructor_payloads_preserve_nested_shapes() {
+    let fixture = Fixture::new(
+        "pub type Packet<'a> = { pub value: 'a * Bool * I32 }\npub type Choice<'a> = Missing | Present of ('a * Bool) * I32\npub let packet (value : 'a) : Packet<'a> = { value = (value, true, 42) }\npub let choice (value : 'a) : Choice<'a> = Present ((value, true), 42)\npub let take (value : Choice<'a>) (fallback : 'a) : 'a = match value with | Missing -> fallback | Present ((value, _), _) -> value",
+    );
+    fixture.run("fn main() { let packet = records::packet(String::from(\"packet\")); assert_eq!(packet.value, (String::from(\"packet\"), true, 42)); assert_eq!(records::take(records::choice(String::from(\"choice\")), String::new()), \"choice\"); }", true);
+}
+
+#[test]
+fn string_product_layouts_use_alloc_but_borrowed_layouts_are_diagnosed() {
+    let fixture = Fixture::new(
+        "pub type Packet = { pub value: String * Bool }\npub let create (_ : Unit) : Packet = { value = (\"allocated\", true) }",
+    );
+    assert!(fixture.library(true).contains("extern crate alloc;"));
+    for source in [
+        "pub type Borrowed = { pub value: I32 * &String }",
+        "pub type Borrowed = Borrowed of I32 * &String",
+    ] {
+        let fixture = Fixture::new(source);
+        assert!(
+            fixture
+                .emit(true)
+                .unwrap_err()
+                .diagnostic
+                .message
+                .contains("explicit lifetimes")
+        );
+    }
+}
+
+#[test]
+fn recursive_product_patterns_support_nested_variants_and_guards() {
+    let source = "open Core.List\nopen Core.Option\npub let build (_ : Unit) : List<Option<I32>> = Cons (Some 42, Cons (None, Nil))\npub let read (list : &List<Option<I32>>) : I32 = match list with | Cons (Some value, Cons (None, Nil)) when *value > 0 -> *value | _ -> 0";
+    let fixture = Fixture::new(source);
+    fixture.run("fn main() { let list = records::build(()); assert_eq!(records::read(&list), 42); assert_eq!(records::read(&list), 42); }", true);
+    let output = fixture.executable(&format!("{source}\nopen Core.IO\nopen Std.IO\nlet main = if read &(build ()) = 42 then print_line \"nested product\" else pure ()"));
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "nested product\n");
+    succeeds(output);
+}
+
+#[test]
+fn failed_recursive_product_guards_do_not_move_strings_or_repeat_effects() {
+    let source = "open Core.List\nopen Core.IO\nopen Std.IO\nlet reject (_ : Unit) : Bool = let ignored = unsafe_perform_io (print_line \"guard once\") in false\nlet take (list : List<String>) : String = match list with | Cons (head, _) when reject () -> head | Cons (head, _) -> head | Nil -> \"empty\"\nlet main = print_line (take (Cons (\"retained\", Nil)))";
+    let fixture = Fixture::new(source);
+    let output = fixture.executable(source);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "guard once\nretained\n"
+    );
+    succeeds(output);
+}
+
+#[test]
+fn tuple_elements_evaluate_once_in_written_order_and_capture_free_names() {
+    let source = "open Core.IO\nopen Std.IO\nlet mark text = unsafe_perform_io (print_line text)\nlet values = (mark \"first\", mark \"second\", mark \"third\")\nlet make (text : String) = fun once (_ : Unit) -> (text, true)\nlet main = match make \"captured\" () with | (text, true) -> print_line text | (_, false) -> pure ()";
+    let fixture = Fixture::new(source);
+    let output = fixture.executable(source);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "first\nsecond\nthird\ncaptured\n"
+    );
+    succeeds(output);
+}
+
+#[test]
+fn owned_tuple_bindings_do_not_implicitly_clone_payloads() {
+    let fixture = Fixture::new(
+        "pub let invalid (value : String * Bool) : String * String = match value with | (text, _) -> (text, text)",
+    );
+    fixture.write("generated.rs", &fixture.emit(true).unwrap());
+    let output = fixture.rustc("generated.rs", &["--crate-type=rlib"], "invalid.rlib");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved"));
+}
+
+#[test]
+fn borrowed_temporary_products_and_multiple_shared_reference_layers_work() {
+    let source = "open Core.IO\nopen Std.IO\nlet read (value : &(String * I32)) : I32 = match value with | (_, number) -> *number\nlet nested (value : &(&(String * I32))) : I32 = match value with | (_, number) -> *number\nlet pair = (\"owned\", 42)\nlet reference = &pair\nlet main = if read &(\"temporary\", 42) = 42 && nested &reference = 42 then print_line \"borrowed products\" else pure ()";
+    let fixture = Fixture::new(source);
+    let output = fixture.executable(source);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "borrowed products\n"
+    );
+    succeeds(output);
+}
+
+#[test]
+fn documented_product_example_runs_in_the_native_backend() {
+    let source = include_str!("../../../examples/Products.arem");
+    let fixture = Fixture::new(source);
+    let output = fixture.executable(source);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "products\nsecond\n"
+    );
+    succeeds(output);
+}
+
+#[test]
+fn tuples_of_io_actions_remain_deferred_and_sequence_without_cloning() {
+    let source = "open Core.IO\nopen Std.IO\nlet actions = (print_line \"first action\", print_line \"second action\")\nlet initialized = unsafe_perform_io (print_line \"initialized\")\nlet main = match actions with | (first, second) -> let* _ = first in second";
+    let fixture = Fixture::new(source);
+    let output = fixture.executable(source);
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "initialized\nfirst action\nsecond action\n"
+    );
+    succeeds(output);
 }
 
 #[test]

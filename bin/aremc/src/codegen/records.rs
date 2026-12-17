@@ -1,8 +1,16 @@
-//! Concrete nominal record layout and first-order record expressions.
+//! Nominal generic data layouts, boxed recursive edges, and construction.
 
 use super::*;
 use crate::infer::DefinedType;
 use crate::syntax::{RecordField, TypeDeclaration};
+
+fn borrowed_layout(ty: &Type) -> bool {
+    match ty {
+        Type::Named { name, arguments } => name == "@ref" || arguments.iter().any(borrowed_layout),
+        Type::Function(a, b) => borrowed_layout(a) || borrowed_layout(b),
+        Type::Variable(_) => false,
+    }
+}
 
 pub(super) struct Record<'a> {
     pub index: usize,
@@ -121,6 +129,7 @@ pub(super) fn emit(
                     let span = record.declaration.constructors[index].span;
                     let name = export_name(&constructor.name, span)?;
                     variants.push(if let Some(payload) = &constructor.payload {
+                        if borrowed_layout(payload) { return Err(error(span, "borrowed algebraic payloads require explicit lifetimes and are not supported by the Rust library backend")); }
                         let native = generator.native_type(payload, span)?;
                         let native = if crate::infer::recursive_edge(payload, &nominal) {
                             generator.uses_alloc = true;
@@ -167,7 +176,7 @@ pub(super) fn emit(
                 .enumerate()
             {
                 let span = record.declaration.fields.as_ref().unwrap()[index].span;
-                if matches!(&field.ty, Type::Named { name, .. } if name == "@ref") {
+                if borrowed_layout(&field.ty) {
                     return Err(error(
                         span,
                         "borrowed record fields require explicit lifetimes and are not supported by the Rust library backend",

@@ -370,6 +370,10 @@ For generic records/enums and recursive trees, see
 [DataLibrary.arem](examples/DataLibrary.arem). `Core.List` supplies an initial
 immutable linked list with borrowed length/emptiness checks and consuming reverse.
 
+Product types use OCaml's `A * B * C` syntax, with tuple values/patterns such as
+`(a, b, c)`. `Core.List` now uses `Nil | Cons of 'a * List<'a>` rather than a Node
+record. See [product types](docs/products.md) and [Products.arem](examples/Products.arem).
+
 Long-term goals include broader tree shaking, alternative/alias patterns, and a
 Rust macro bridge. These are tracked in [the roadmap](docs/roadmap.md). Exhaustive
 nested/literal matching and guards are implemented by the executable backend;

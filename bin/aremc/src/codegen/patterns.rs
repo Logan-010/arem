@@ -4,6 +4,8 @@ use super::*;
 use crate::infer::CheckedPattern;
 use crate::syntax::{MatchArm, PatternLiteral};
 
+type BoxPatterns = Vec<(String, CheckedPattern)>;
+
 impl Generator<'_> {
     pub(super) fn match_expression(
         &mut self,
@@ -11,6 +13,7 @@ impl Generator<'_> {
         arms: &[MatchArm],
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
+        let borrowed = matches!(&self.expression_types[&value.span], Type::Named { name, .. } if name == "@ref");
         let value = self.expression(value, environment)?;
         let subject = self.local();
         let mut branches = Vec::new();
@@ -18,17 +21,24 @@ impl Generator<'_> {
             let pattern = self.checked_patterns[&arm.pattern.span].clone();
             let mut local = environment.clone();
             let mut conditions = Vec::new();
-            let pattern =
-                self.native_pattern(&pattern, arm.pattern.span, &mut local, &mut conditions)?;
-            if let Some(guard) = &arm.guard {
-                conditions.push(format!("{{ {} }}", self.expression(guard, &local)?));
-            }
-            let guard = if conditions.is_empty() {
-                String::new()
-            } else {
-                format!(" if {}", conditions.join(" && "))
-            };
-            let body = self.expression(&arm.body, &local)?;
+            let mut boxes = Vec::new();
+            let pattern = self.native_pattern(
+                &pattern,
+                arm.pattern.span,
+                &mut local,
+                &mut conditions,
+                &mut boxes,
+                false,
+            )?;
+            let guard = self.box_guards(
+                &boxes,
+                &local,
+                &conditions,
+                arm.guard.as_ref(),
+                arm.pattern.span,
+            )?;
+            let guard = format!(" if {{ {guard} }}");
+            let body = self.box_body(&boxes, &local, &arm.body, borrowed, arm.pattern.span)?;
             branches.push(format!("{pattern}{guard} => {{ {body} }}"));
         }
         Ok(format!(
@@ -43,14 +53,33 @@ impl Generator<'_> {
         span: Span,
         local: &mut Environment,
         conditions: &mut Vec<String>,
+        boxes: &mut BoxPatterns,
+        guard_mode: bool,
     ) -> Result<String, Diagnostic> {
         Ok(match pattern {
-            CheckedPattern::Binding { name, .. } => {
+            CheckedPattern::Tuple(elements) => format!(
+                "({})",
+                elements
+                    .iter()
+                    .map(|element| self
+                        .native_pattern(element, span, local, conditions, boxes, guard_mode))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ")
+            ),
+            CheckedPattern::Binding { name, ty } => {
                 if name == "_" {
                     "_".into()
                 } else {
                     let runtime = self.local();
-                    local.insert(name.clone(), Symbol::Local(runtime.clone()));
+                    let borrowed = matches!(ty, Type::Named { name, .. } if name == "@ref");
+                    local.insert(
+                        name.clone(),
+                        Symbol::Local(if guard_mode && !borrowed {
+                            format!("(*{runtime})")
+                        } else {
+                            runtime.clone()
+                        }),
+                    );
                     runtime
                 }
             }
@@ -74,9 +103,9 @@ impl Generator<'_> {
                 let mut members = Vec::new();
                 for ((name, recursive), pattern) in names.into_iter().zip(fields) {
                     let pattern = if recursive {
-                        self.boxed_pattern(pattern, span, local)?
+                        self.boxed_pattern(pattern, boxes)
                     } else {
-                        self.native_pattern(pattern, span, local, conditions)?
+                        self.native_pattern(pattern, span, local, conditions, boxes, guard_mode)?
                     };
                     members.push(format!("{name}: {pattern}"));
                 }
@@ -103,9 +132,9 @@ impl Generator<'_> {
                 let name = export_name(&record.definition.constructors[*variant].name, span)?;
                 let value = if let Some(payload) = payload {
                     let payload = if recursive {
-                        self.boxed_pattern(payload, span, local)?
+                        self.boxed_pattern(payload, boxes)
                     } else {
-                        self.native_pattern(payload, span, local, conditions)?
+                        self.native_pattern(payload, span, local, conditions, boxes, guard_mode)?
                     };
                     format!("{path}::{name}({payload})")
                 } else {
@@ -148,31 +177,80 @@ impl Generator<'_> {
         })
     }
 
-    fn boxed_pattern(
-        &mut self,
-        pattern: &CheckedPattern,
-        span: Span,
-        local: &mut Environment,
-    ) -> Result<String, Diagnostic> {
-        let CheckedPattern::Binding { name, ty } = pattern else {
-            return Err(error(
-                span,
-                "nested patterns across recursive layout edges are not supported yet; bind the recursive payload and match it explicitly",
-            ));
-        };
-        if name == "_" {
-            return Ok("_".into());
+    fn boxed_pattern(&mut self, pattern: &CheckedPattern, boxes: &mut BoxPatterns) -> String {
+        if matches!(pattern, CheckedPattern::Binding { name, .. } if name == "_") {
+            return "_".into();
         }
         let runtime = self.local();
-        let borrowed = matches!(ty, Type::Named { name, .. } if name == "@ref");
-        local.insert(
-            name.clone(),
-            Symbol::Local(if borrowed {
-                format!("(&**{runtime})")
-            } else {
-                format!("(*{runtime})")
-            }),
-        );
-        Ok(runtime)
+        boxes.push((runtime.clone(), pattern.clone()));
+        runtime
+    }
+
+    fn box_guards(
+        &mut self,
+        boxes: &[(String, CheckedPattern)],
+        environment: &Environment,
+        conditions: &[String],
+        guard: Option<&Expr>,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let tail = if let Some(((runtime, pattern), rest)) = boxes.split_first() {
+            let mut local = environment.clone();
+            let mut tests = Vec::new();
+            let mut nested = Vec::new();
+            let pattern =
+                self.native_pattern(pattern, span, &mut local, &mut tests, &mut nested, true)?;
+            nested.extend_from_slice(rest);
+            let body = self.box_guards(&nested, &local, &tests, guard, span)?;
+            format!("match {runtime}.as_ref() {{ {pattern} => {{ {body} }}, _ => false }}")
+        } else if let Some(guard) = guard {
+            self.expression(guard, environment)?
+        } else {
+            "true".into()
+        };
+        Ok(if conditions.is_empty() {
+            tail
+        } else {
+            format!("({}) && ({tail})", conditions.join(" && "))
+        })
+    }
+
+    fn box_body(
+        &mut self,
+        boxes: &[(String, CheckedPattern)],
+        environment: &Environment,
+        body: &Expr,
+        borrowed: bool,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let Some(((runtime, pattern), rest)) = boxes.split_first() else {
+            return self.expression(body, environment);
+        };
+        let mut local = environment.clone();
+        let mut conditions = Vec::new();
+        let mut nested = Vec::new();
+        let pattern = self.native_pattern(
+            pattern,
+            span,
+            &mut local,
+            &mut conditions,
+            &mut nested,
+            false,
+        )?;
+        nested.extend_from_slice(rest);
+        let body = self.box_body(&nested, &local, body, borrowed, span)?;
+        let guard = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" if {}", conditions.join(" && "))
+        };
+        let subject = if borrowed {
+            format!("&**{runtime}")
+        } else {
+            format!("*{runtime}")
+        };
+        Ok(format!(
+            "#[allow(unreachable_patterns)] {{ match {subject} {{ {pattern}{guard} => {{ {body} }}, _ => unreachable!(\"checked recursive pattern\") }} }}"
+        ))
     }
 }

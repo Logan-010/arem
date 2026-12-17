@@ -6,6 +6,7 @@ mod coverage;
 /// Resolved constructor identities and binding types, shared with native lowering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckedPattern {
+    Tuple(Vec<CheckedPattern>),
     Record {
         nominal: String,
         fields: Vec<CheckedPattern>,
@@ -33,42 +34,14 @@ pub(super) struct PendingMatch {
 }
 
 impl CheckedPattern {
-    pub(crate) fn supported_recursive_layout(&self, types: &BTreeMap<String, DefinedType>) -> bool {
-        match self {
-            Self::Record { nominal, fields } => types[nominal]
-                .fields
-                .as_ref()
-                .unwrap()
-                .iter()
-                .zip(fields)
-                .all(|(field, pattern)| {
-                    if declarations::contains_named(&field.ty, nominal) {
-                        matches!(pattern, Self::Binding { .. })
-                    } else {
-                        pattern.supported_recursive_layout(types)
-                    }
-                }),
-            Self::Constructor {
-                nominal,
-                variant,
-                payload: Some(pattern),
-            } => {
-                if types[nominal].constructors[*variant]
-                    .payload
-                    .as_ref()
-                    .is_some_and(|ty| declarations::contains_named(ty, nominal))
-                {
-                    matches!(pattern.as_ref(), Self::Binding { .. })
-                } else {
-                    pattern.supported_recursive_layout(types)
-                }
-            }
-            _ => true,
-        }
-    }
-
     pub(super) fn resolve(self, inferencer: &Inferencer) -> Self {
         match self {
+            Self::Tuple(elements) => Self::Tuple(
+                elements
+                    .into_iter()
+                    .map(|element| element.resolve(inferencer))
+                    .collect(),
+            ),
             Self::Record { nominal, fields } => Self::Record {
                 nominal,
                 fields: fields
@@ -180,6 +153,41 @@ impl Inferencer {
         names: &mut BTreeSet<String>,
     ) -> Result<CheckedPattern, Diagnostic> {
         match &pattern.kind {
+            PatternKind::Tuple(elements) => {
+                let mut subject = self.resolve(expected);
+                let mut references = 0;
+                while let Type::Named { name, arguments } = &subject {
+                    if name != "@ref" {
+                        break;
+                    }
+                    subject = arguments[0].clone();
+                    references += 1;
+                }
+                let arguments = elements.iter().map(|_| self.fresh()).collect::<Vec<_>>();
+                let tuple = Type::Named {
+                    name: "@tuple".into(),
+                    arguments: arguments.clone(),
+                };
+                self.unify(&subject, &tuple, pattern.span)?;
+                let mut checked = Vec::new();
+                for (element, mut ty) in elements.iter().zip(arguments) {
+                    if references > 0 {
+                        ty = Type::Named {
+                            name: "@ref".into(),
+                            arguments: vec![ty],
+                        };
+                    }
+                    checked.push(self.pattern(
+                        environment,
+                        local,
+                        element,
+                        &ty,
+                        annotations,
+                        names,
+                    )?);
+                }
+                Ok(CheckedPattern::Tuple(checked))
+            }
             PatternKind::Record(fields) => {
                 let mut subject = self.resolve(expected);
                 let borrowed = matches!(&subject, Type::Named { name, .. } if name == "@ref");

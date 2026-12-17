@@ -98,6 +98,7 @@ pub struct Pattern {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatternKind {
+    Tuple(Vec<Pattern>),
     Record(Vec<RecordField<Pattern>>),
     Constructor {
         path: Vec<String>,
@@ -212,6 +213,7 @@ pub struct Type {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeKind {
+    Product(Vec<Type>),
     Borrowed(Box<Type>),
     Named {
         path: Vec<String>,
@@ -247,6 +249,7 @@ impl Expr {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
+    Tuple(Vec<Expr>),
     Record {
         base: Option<Box<Expr>>,
         fields: Vec<RecordField<Expr>>,

@@ -1,0 +1,19 @@
+open Core.List
+open Core.IO
+open Std.IO
+
+(** Product types use stars; values and patterns use commas. *)
+let rotate (value : 'a * 'b * 'c) : 'b * 'c * 'a =
+  match value with
+  | (a, b, c) -> (b, c, a)
+
+let values : List<String> = Cons ("first", Cons ("second", Nil))
+
+let main : IO<Unit> =
+  match rotate (42i32, true, "products") with
+  | (true, text, 42) ->
+      let* _ = print_line text in
+      (match reverse values with
+       | Cons (last, _) -> print_line last
+       | Nil -> pure ())
+  | _ -> pure ()

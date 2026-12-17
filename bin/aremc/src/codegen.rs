@@ -1,6 +1,6 @@
-//! Initial native Rust library backend.
+//! Native first-order Rust library backend.
 //!
-//! Supports monomorphic, first-order function bindings. Unsupported checked
+//! Supports unconstrained generic functions, nominal data, and matching. Unsupported checked
 //! constructs are diagnosed rather than erased, evaluated, or dynamically boxed.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,7 +61,7 @@ struct Definition<'a> {
 }
 
 /// Emit one self-contained Rust library file from a fully checked project.
-/// The entry module's final own function bindings form its public Rust API.
+/// The entry module's own public types and final function bindings form its Rust API.
 /// All public exports are roots; only their transitively called functions are
 /// lowered. Checking still precedes reachability, and top-level values remain
 /// unsupported rather than being discarded as if initialization were effect-free.
@@ -69,8 +69,8 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
     emit_library(checked, false)
 }
 
-/// Emit a no_std crate for the same first-order subset. Live String code uses
-/// alloc; scalar-only libraries do not introduce an allocation dependency.
+/// Emit a no_std crate for the same first-order subset. Live String layouts and
+/// recursive edges use alloc; scalar-only libraries do not require allocation.
 pub fn emit_rust_no_std(checked: &CheckedProject) -> Result<String, ProjectError> {
     for path in &checked.project.order {
         let source = &checked.project.modules[path];
@@ -419,6 +419,14 @@ impl Generator<'_> {
     }
     fn native_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
         match ty {
+            Type::Named { name, arguments } if name == "@tuple" => Ok(format!(
+                "({})",
+                arguments
+                    .iter()
+                    .map(|ty| self.native_type(ty, span))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ")
+            )),
             Type::Variable(id) => self.variables.get(id).cloned().ok_or_else(|| {
                 error(
                     span,
@@ -518,6 +526,14 @@ impl Generator<'_> {
     ) -> Result<String, Diagnostic> {
         let span = expression.span;
         match &expression.kind {
+            ExprKind::Tuple(elements) => Ok(format!(
+                "({})",
+                elements
+                    .iter()
+                    .map(|element| self.expression(element, environment))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ")
+            )),
             ExprKind::Number(value) => {
                 let Type::Named { name, .. } = &self.expression_types[&span] else {
                     unreachable!("concrete numeric literal")

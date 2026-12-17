@@ -620,7 +620,7 @@ impl Parser {
     }
 
     fn type_expression(&mut self) -> Result<Type, ParseError> {
-        let argument = self.type_atom()?;
+        let argument = self.type_product()?;
         if self.eat(&TokenKind::Arrow) {
             let result = self.type_expression()?;
             let span = Span {
@@ -676,6 +676,25 @@ impl Parser {
                 start,
                 end: self.previous_end(),
             },
+        })
+    }
+
+    fn type_product(&mut self) -> Result<Type, ParseError> {
+        let first = self.type_atom()?;
+        if !self.eat(&TokenKind::Operator("*".into())) {
+            return Ok(first);
+        }
+        let start = first.span.start;
+        let mut elements = vec![first, self.type_atom()?];
+        while self.eat(&TokenKind::Operator("*".into())) {
+            elements.push(self.type_atom()?);
+        }
+        Ok(Type {
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+            kind: TypeKind::Product(elements),
         })
     }
 
@@ -993,6 +1012,19 @@ impl Parser {
                 PatternKind::Literal(PatternLiteral::Unit)
             } else {
                 let mut pattern = self.pattern()?;
+                if self.eat(&TokenKind::Comma) {
+                    let mut elements = vec![pattern, self.pattern()?];
+                    while self.eat(&TokenKind::Comma) {
+                        elements.push(self.pattern()?);
+                    }
+                    pattern = Pattern {
+                        kind: PatternKind::Tuple(elements),
+                        span: Span {
+                            start,
+                            end: self.previous_end(),
+                        },
+                    };
+                }
                 if self.eat(&TokenKind::Colon) {
                     let annotation = self.type_expression()?;
                     pattern = Pattern {
@@ -1164,6 +1196,19 @@ impl Parser {
                 });
             }
             let mut expression = self.expression(0)?;
+            if self.eat(&TokenKind::Comma) {
+                let mut elements = vec![expression, self.expression(0)?];
+                while self.eat(&TokenKind::Comma) {
+                    elements.push(self.expression(0)?);
+                }
+                expression = Expr {
+                    kind: ExprKind::Tuple(elements),
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                };
+            }
             if self.eat(&TokenKind::Colon) {
                 let annotation = self.type_expression()?;
                 let span = Span {
@@ -1456,7 +1501,7 @@ mod tests {
             "Some (Ok x",
             "Some x y",
             "-true",
-            "Some (x, x)",
+            "Some (x, x,)",
             "Some (Ok x) when",
             "Some x | None",
         ] {

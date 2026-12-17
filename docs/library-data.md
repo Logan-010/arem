@@ -37,7 +37,7 @@ wildcard for implementation details. No extra source constructor is introduced.
 ## Matching
 
 Library matches reuse the checker's exhaustiveness, usefulness, and visibility
-checks. They support records, variants, nested nonrecursive patterns, numeric,
+checks. They support records, products, variants, nested recursive patterns, numeric,
 String, character, Bool and Unit literals, wildcards, and guards. A scrutinee is
 evaluated once; only a selected arm body runs. Source guards run once for the
 candidate arm after its pattern tests.
@@ -72,29 +72,30 @@ no_std recursive layouts use alloc and require an allocator in final application
 
 Recursive uses must preserve all declared type parameters, in order. Type-changing
 recursion such as `Bad<'a> = Next of Bad<Bad<'a>>` is rejected. Mutually recursive
-forward declarations are not supported. Initially, patterns across a boxed edge
-must bind or ignore the payload; use a second explicit match to inspect it. Thus
-`Succ tail -> match tail with ...` works; `Succ (Succ _)` is diagnosed by native
-lowering. Recursive traversal and destruction use the native stack; stack-safe
+forward declarations are not supported. Nested boxed-edge patterns, including
+`Succ (Succ _)` and tuple payloads, work in both backends. Pattern/guard tests
+borrow first, and payloads move only into the selected arm. Recursive traversal
+and destruction use the native stack; stack-safe
 execution and tail-call guarantees are not provided.
 
 ## Initial collections
 
-`open Core.List` provides `List<'a>` (`Nil`, `Cons`) and the generic `Node` record,
+`open Core.List` provides `List<'a> = Nil | Cons of 'a * List<'a>`,
 plus `empty`, `singleton`, `cons`, `is_empty`, `length`, and `reverse`.
 
 ```ocaml
 open Core.List
 
 let values : List<String> =
-  cons { head = "first"; tail = singleton "second" }
+  cons ("first", singleton "second")
 let count = length &values
 let reversed = reverse values
 ```
 
-`cons` takes one owned `{ head; tail }` node, avoiding a reusable curry stage that
+`cons` takes one owned `(head, tail)` tuple, avoiding a reusable curry stage that
 would have to clone its head. `length`/`is_empty` borrow; `reverse` moves elements.
 Lists are linked, not vectors, and their traversal/drop currently use the stack.
+The previous Node workaround is removed; see [product types](products.md).
 
 ## Examples and limits
 

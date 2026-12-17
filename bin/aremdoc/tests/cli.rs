@@ -5,6 +5,21 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn inferred_list_documentation_shows_product_payload_without_node_workaround() {
+    let fixture = Fixture::new();
+    let output = fixture.command(&["--infer", "--core", "Core.List", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    assert!(html.contains("Cons of &#39;a * List&lt;&#39;a&gt;"));
+    assert!(!html.contains("Node&lt;"));
+    assert!(!html.contains("@tuple"));
+}
+
 struct Fixture {
     root: PathBuf,
 }

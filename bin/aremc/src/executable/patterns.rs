@@ -4,6 +4,8 @@
 use super::*;
 use crate::syntax::{MatchArm, PatternLiteral};
 
+type BoxPatterns = Vec<(String, CheckedPattern)>;
+
 impl Generator<'_> {
     pub(super) fn match_expression(
         &mut self,
@@ -13,28 +15,34 @@ impl Generator<'_> {
         environment: &Environment,
         substitutions: &Substitutions,
     ) -> Result<String, ProjectError> {
+        let borrowed = matches!(self.ty(module, value.span, substitutions), Type::Named { name, .. } if name == "@ref");
         let value = self.expression(module, value, environment, substitutions)?;
         let subject = self.fresh();
         let result = self.fresh();
         let mut branches = String::new();
         for arm in arms {
             let checked = self.checked.modules[module].checked_patterns[&arm.pattern.span].clone();
-            if !checked.supported_recursive_layout(&self.checked.entry().types) {
-                return Err(self.error(module, arm.pattern.span, "nested patterns across recursive layout edges are not supported yet; bind the recursive payload and match it explicitly"));
-            }
             let mut local = environment.clone();
             let mut conditions = Vec::new();
-            let pattern = self.native_pattern(&checked, &mut local, substitutions, &mut conditions);
-            if let Some(guard) = &arm.guard {
-                let guard = self.expression(module, guard, &local, substitutions)?;
-                conditions.push(format!("{{ {guard} }}"));
-            }
-            let guard = if conditions.is_empty() {
-                String::new()
-            } else {
-                format!(" if {}", conditions.join(" && "))
-            };
-            let body = self.expression(module, &arm.body, &local, substitutions)?;
+            let mut boxes = Vec::new();
+            let pattern = self.native_pattern(
+                &checked,
+                &mut local,
+                substitutions,
+                &mut conditions,
+                &mut boxes,
+                false,
+            );
+            let guard = self.box_guards(
+                module,
+                &boxes,
+                &local,
+                &conditions,
+                arm.guard.as_ref(),
+                substitutions,
+            )?;
+            let guard = format!(" if {{ {guard} }}");
+            let body = self.box_body(module, &boxes, &local, &arm.body, borrowed, substitutions)?;
             branches.push_str(&format!("{pattern}{guard} => {{ {body} }},"));
         }
         // String tests become Rust guards, whose exhaustiveness Rust cannot
@@ -50,8 +58,25 @@ impl Generator<'_> {
         local: &mut Environment,
         substitutions: &Substitutions,
         conditions: &mut Vec<String>,
+        boxes: &mut BoxPatterns,
+        guard_mode: bool,
     ) -> String {
         match pattern {
+            CheckedPattern::Tuple(elements) => format!(
+                "({})",
+                elements
+                    .iter()
+                    .map(|element| self.native_pattern(
+                        element,
+                        local,
+                        substitutions,
+                        conditions,
+                        boxes,
+                        guard_mode
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             CheckedPattern::Record { nominal, fields } => {
                 let index = self.type_index(nominal);
                 let recursive = self.checked.entry().types[nominal]
@@ -66,9 +91,16 @@ impl Generator<'_> {
                     .enumerate()
                     .map(|(index, field)| {
                         let field = if recursive[index] {
-                            self.boxed_native_pattern(field, local, substitutions)
+                            self.boxed_native_pattern(field, boxes)
                         } else {
-                            self.native_pattern(field, local, substitutions, conditions)
+                            self.native_pattern(
+                                field,
+                                local,
+                                substitutions,
+                                conditions,
+                                boxes,
+                                guard_mode,
+                            )
                         };
                         format!("__field{index}: {field}")
                     })
@@ -87,7 +119,13 @@ impl Generator<'_> {
                 local.insert(
                     name.clone(),
                     Symbol::Value {
-                        name: runtime.clone(),
+                        name: if guard_mode
+                            && !matches!(ty, Type::Named { name, .. } if name == "@ref")
+                        {
+                            format!("(*{runtime})")
+                        } else {
+                            runtime.clone()
+                        },
                         ty: substitute(ty, substitutions),
                     },
                 );
@@ -105,9 +143,16 @@ impl Generator<'_> {
                         .as_ref()
                         .is_some_and(|ty| crate::infer::recursive_edge(ty, nominal));
                     let payload = if recursive {
-                        self.boxed_native_pattern(payload, local, substitutions)
+                        self.boxed_native_pattern(payload, boxes)
                     } else {
-                        self.native_pattern(payload, local, substitutions, conditions)
+                        self.native_pattern(
+                            payload,
+                            local,
+                            substitutions,
+                            conditions,
+                            boxes,
+                            guard_mode,
+                        )
                     };
                     format!("__AremType{index}::V{variant} {{ __payload: {payload}, .. }}")
                 } else {
@@ -148,29 +193,91 @@ impl Generator<'_> {
     fn boxed_native_pattern(
         &mut self,
         pattern: &CheckedPattern,
-        local: &mut Environment,
-        substitutions: &Substitutions,
+        boxes: &mut BoxPatterns,
     ) -> String {
-        let CheckedPattern::Binding { name, ty } = pattern else {
-            unreachable!("validated recursive pattern")
-        };
-        if name == "_" {
+        if matches!(pattern, CheckedPattern::Binding { name, .. } if name == "_") {
             return "_".into();
         }
         let runtime = self.fresh();
-        let ty = substitute(ty, substitutions);
-        let borrowed = matches!(&ty, Type::Named { name, .. } if name == "@ref");
-        local.insert(
-            name.clone(),
-            Symbol::Value {
-                name: if borrowed {
-                    format!("(&**{runtime})")
-                } else {
-                    format!("(*{runtime})")
-                },
-                ty,
-            },
-        );
+        boxes.push((runtime.clone(), pattern.clone()));
         runtime
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn box_guards(
+        &mut self,
+        module: &PathBuf,
+        boxes: &[(String, CheckedPattern)],
+        environment: &Environment,
+        conditions: &[String],
+        guard: Option<&Expr>,
+        substitutions: &Substitutions,
+    ) -> Result<String, ProjectError> {
+        let tail = if let Some(((runtime, pattern), rest)) = boxes.split_first() {
+            let mut local = environment.clone();
+            let mut tests = Vec::new();
+            let mut nested = Vec::new();
+            let pattern = self.native_pattern(
+                pattern,
+                &mut local,
+                substitutions,
+                &mut tests,
+                &mut nested,
+                true,
+            );
+            nested.extend_from_slice(rest);
+            let body = self.box_guards(module, &nested, &local, &tests, guard, substitutions)?;
+            format!("match {runtime}.as_ref() {{ {pattern} => {{ {body} }}, _ => false }}")
+        } else if let Some(guard) = guard {
+            self.expression(module, guard, environment, substitutions)?
+        } else {
+            "true".into()
+        };
+        Ok(if conditions.is_empty() {
+            tail
+        } else {
+            format!("({}) && ({tail})", conditions.join(" && "))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn box_body(
+        &mut self,
+        module: &PathBuf,
+        boxes: &[(String, CheckedPattern)],
+        environment: &Environment,
+        body: &Expr,
+        borrowed: bool,
+        substitutions: &Substitutions,
+    ) -> Result<String, ProjectError> {
+        let Some(((runtime, pattern), rest)) = boxes.split_first() else {
+            return self.expression(module, body, environment, substitutions);
+        };
+        let mut local = environment.clone();
+        let mut conditions = Vec::new();
+        let mut nested = Vec::new();
+        let pattern = self.native_pattern(
+            pattern,
+            &mut local,
+            substitutions,
+            &mut conditions,
+            &mut nested,
+            false,
+        );
+        nested.extend_from_slice(rest);
+        let body = self.box_body(module, &nested, &local, body, borrowed, substitutions)?;
+        let guard = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" if {}", conditions.join(" && "))
+        };
+        let subject = if borrowed {
+            format!("&**{runtime}")
+        } else {
+            format!("*{runtime}")
+        };
+        Ok(format!(
+            "#[allow(unreachable_patterns)] {{ match {subject} {{ {pattern}{guard} => {{ {body} }}, _ => unreachable!(\"checked recursive pattern\") }} }}"
+        ))
     }
 }

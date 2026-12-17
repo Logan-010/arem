@@ -4,6 +4,18 @@ fn render(source: &str) -> String {
     aremdoc::render_module("Example", source).unwrap()
 }
 
+#[test]
+fn product_signatures_preserve_nesting_function_precedence_and_borrows() {
+    let html = render(
+        "pub type Packet<'a> = { pub data: ('a * Bool) * Char; pub callback: (I32 -> Bool) * Char; pub borrowed: &(I32 * Bool) }\npub type List<'a> = Nil | Cons of 'a * List<'a>",
+    );
+    assert!(html.contains("(&#39;a * Bool) * Char"));
+    assert!(html.contains("(I32 -&gt; Bool) * Char"));
+    assert!(html.contains("&amp;(I32 * Bool)"));
+    assert!(html.contains("Cons of &#39;a * List&lt;&#39;a&gt;"));
+    assert!(!html.contains("@tuple"));
+}
+
 fn section<'a>(html: &'a str, anchor: &str) -> &'a str {
     html.split_once(&format!("<section id=\"{anchor}\""))
         .unwrap()

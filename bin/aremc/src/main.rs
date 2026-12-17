@@ -22,7 +22,8 @@ Options:
   -V, --version          Print version
 
 The Rust library backend supports unconstrained generic first-order functions,
-records/enums, matching, regular recursive data, and source imports. Nonopaque
+records/enums, OCaml-style products (A * B), matching, regular recursive data,
+and source imports. Nonopaque
 records provide Rust new(...) constructors; only pub fields are public. Recursive
 layout edges use Box. Higher-order exports, trait-constrained library contracts,
 and callable/borrowed field layouts remain unsupported. The checker supports a
