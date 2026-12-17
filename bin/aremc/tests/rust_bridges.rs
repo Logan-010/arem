@@ -5,6 +5,58 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn contextual_consuming_callable_inference_compiles_and_runs() {
+    Fixture::new("open Core.IO\nlet invoke : FnOnce<FnOnce<I32, I32>, I32> = fun once action -> action 41\nlet accept (run : FnOnce<FnOnce<I32, I32>, I32>) = run (fun once value -> value + 1)\nlet main = if accept invoke = 42 then print_line \"contextual\" else pure ()").stdout("contextual\n");
+}
+
+#[test]
+fn imported_trait_signatures_supply_consuming_method_parameter_types() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Runner\nimpl Run for I32 { let run action = action 41 }\nlet main = if Run.run (fun once (value : I32) -> value + 1) = 42 then print_line \"method context\" else pure ()",
+    );
+    fixture.write(
+        "Runner.arem",
+        "pub trait Run { let run : FnOnce<Self, Self> -> Self }",
+    );
+    fixture.stdout("method context\n");
+}
+
+#[test]
+fn contextually_typed_consuming_callables_still_obey_native_moves() {
+    let output = Fixture::new("open Core.IO\nlet invoke : FnOnce<FnOnce<Unit, String>, String> = fun once action -> let first = action () in action ()\nlet main = print_line (invoke (fun once _ -> \"owned\"))").compile();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved"));
+}
+
+#[test]
+fn callable_context_errors_do_not_create_cli_output() {
+    let mut fixture = Fixture::new("let wrong : FnOnce<I32, I32> = fun value -> value");
+    for mode in ["--emit-rust", "--emit-rust-bin"] {
+        let path = fixture.root.join(format!("{mode}.rs"));
+        fixture.files.insert(path.clone());
+        let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
+            .arg(mode)
+            .arg(fixture.root.join("Main.arem"))
+            .arg("-o")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("type mismatch"), "{stderr}");
+        assert!(stderr.contains("Main.arem:"), "{stderr}");
+        assert!(!path.exists());
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn callable_example_compiles_and_runs() {
+    Fixture::new(include_str!("../../../examples/Callables.arem")).stdout("callable context\n");
+}
+
 struct Fixture {
     root: PathBuf,
     files: BTreeSet<PathBuf>,

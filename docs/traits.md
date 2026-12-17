@@ -44,6 +44,9 @@ trait declarations; emitting a native Rust trait API remains future work.
   including universal method type variables. Concrete signature information
   flows into checking the body, including numeric widths. A generic method may
   not silently specialize its declared type variable to `I32`.
+  Callable parameter types also flow from the signature before the body is
+  checked: `let run action = action 41` can implement a method declared as
+  `FnOnce<Self, Self> -> Self` for `I32`, without annotating `action` again.
 - Ordinary implementations currently target concrete, nongeneric named types,
   including primitives and source-defined nongeneric types. Blanket and
   specialized generic targets remain unsupported. The existing

@@ -61,9 +61,10 @@ impl Inferencer {
         arms: &[syntax::MatchArm],
         annotations: &mut AnnotationVariables,
         span: Span,
+        expected: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
         let value_type = self.expression(environment, value, annotations)?;
-        let result = self.fresh();
+        let result = expected.cloned().unwrap_or_else(|| self.fresh());
         let mut checked = Vec::new();
         for arm in arms {
             let mut local = environment.clone();
@@ -79,8 +80,7 @@ impl Inferencer {
                 let ty = self.expression(&local, guard, annotations)?;
                 self.unify(&ty, &Type::named("Bool"), guard.span)?;
             }
-            let body = self.expression(&local, &arm.body, annotations)?;
-            self.unify(&result, &body, arm.body.span)?;
+            self.expression_expected(&local, &arm.body, annotations, &result)?;
             self.checked_patterns
                 .insert(arm.pattern.span, pattern.clone());
             checked.push((arm.span, arm.guard.is_some(), pattern));

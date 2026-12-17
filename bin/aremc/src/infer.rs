@@ -2,7 +2,8 @@
 //! foreign signatures, and source-defined associated action families.
 //!
 //! Ordinary trait predicates and qualified associated projections are inferred.
-//! Rust trait bridges, generic Monad constraints, and automatic Rust imports are deferred.
+//! Pure Rust trait bridges and contextual callable signatures are checked;
+//! generic Monad constraints and automatic Rust imports remain deferred.
 //! In particular, an unknown name never acquires a guessed type.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -800,11 +801,10 @@ impl Inferencer {
         let mut annotations = self.explicit_type_scope.clone();
         let pending_start = self.pending_trait_methods.len();
         let parameters = self.parameters(&mut local, &binding.parameters, &mut annotations)?;
-        let mut ty = self.expression(&local, &binding.value, &mut annotations)?;
-        if let Some(annotation) = &binding.annotation {
-            let expected = self.annotation(annotation, &mut annotations)?;
-            self.unify(&ty, &expected, annotation.span)?;
-        }
+        // Seed parameter and result types before the body commits an unknown
+        // callable to Fn. In particular, trait signatures may require FnOnce.
+        let result = self.fresh();
+        let mut ty = result.clone();
         for parameter in parameters.into_iter().rev() {
             ty = Type::function(parameter, ty);
         }
@@ -814,6 +814,11 @@ impl Inferencer {
         if let Some(recursive_type) = recursive_type {
             self.unify(&recursive_type, &ty, binding.span)?;
         }
+        if let Some(annotation) = &binding.annotation {
+            let expected = self.annotation(annotation, &mut annotations)?;
+            self.unify(&result, &expected, annotation.span)?;
+        }
+        self.expression_expected(&local, &binding.value, &mut annotations, &result)?;
         self.finish_generic_binding(environment, binding, &ty, &annotations, &setup)?;
         self.finish_trait_methods(pending_start)?;
         self.end_generic_binding(setup);
@@ -921,6 +926,33 @@ impl Inferencer {
         expression: &Expr,
         annotations: &mut AnnotationVariables,
     ) -> Result<Type, Diagnostic> {
+        self.expression_in_context(environment, expression, annotations, None)
+    }
+
+    fn expression_expected(
+        &mut self,
+        environment: &Environment,
+        expression: &Expr,
+        annotations: &mut AnnotationVariables,
+        expected: &Type,
+    ) -> Result<Type, Diagnostic> {
+        // Context guides inference, but never coerces reusable/consuming callables
+        // or replaces the final equality check (including for leaf expressions).
+        let ty =
+            self.expression_in_context(environment, expression, annotations, Some(expected))?;
+        self.unify(&ty, expected, expression.span)?;
+        let ty = self.resolve(&ty);
+        self.expression_types.insert(expression.span, ty.clone());
+        Ok(ty)
+    }
+
+    fn expression_in_context(
+        &mut self,
+        environment: &Environment,
+        expression: &Expr,
+        annotations: &mut AnnotationVariables,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
         let span = expression.span;
         let ty = match &expression.kind {
             ExprKind::Number(literal) => self.numeric_literal(literal, span),
@@ -943,18 +975,16 @@ impl Inferencer {
             }
             ExprKind::Apply { function, argument } => {
                 let function_type = self.expression(environment, function, annotations)?;
-                let argument_type = self.expression(environment, argument, annotations)?;
-                let result = self.fresh();
-                let expected = if matches!(self.resolve(&function_type), Type::Named { name, .. } if name == "FnOnce")
+                let argument_type = self.fresh();
+                let result = expected.cloned().unwrap_or_else(|| self.fresh());
+                let callable = if matches!(self.resolve(&function_type), Type::Named { name, .. } if name == "FnOnce")
                 {
-                    Type::Named {
-                        name: "FnOnce".into(),
-                        arguments: vec![argument_type, result.clone()],
-                    }
+                    Type::once(argument_type.clone(), result.clone())
                 } else {
-                    Type::function(argument_type, result.clone())
+                    Type::function(argument_type.clone(), result.clone())
                 };
-                self.unify(&function_type, &expected, span)?;
+                self.unify(&function_type, &callable, span)?;
+                self.expression_expected(environment, argument, annotations, &argument_type)?;
                 Ok(self.resolve(&result))
             }
             ExprKind::Function {
@@ -964,7 +994,8 @@ impl Inferencer {
             } => {
                 let mut local = environment.clone();
                 let parameters = self.parameters(&mut local, parameters, annotations)?;
-                let mut ty = self.expression(&local, body, annotations)?;
+                let result = self.fresh();
+                let mut ty = result.clone();
                 for parameter in parameters.into_iter().rev() {
                     ty = if *once {
                         Type::Named {
@@ -975,6 +1006,10 @@ impl Inferencer {
                         Type::function(parameter, ty)
                     };
                 }
+                if let Some(expected) = expected {
+                    self.unify(&ty, expected, span)?;
+                }
+                self.expression_expected(&local, body, annotations, &result)?;
                 Ok(ty)
             }
             ExprKind::Let { binding, body } => {
@@ -982,7 +1017,7 @@ impl Inferencer {
                 let scheme = self.generalize_binding(environment, &ty, binding.span);
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), scheme);
-                self.expression(&local, body, annotations)
+                self.expression_in_context(&local, body, annotations, expected)
             }
             ExprKind::LetBind {
                 parameter,
@@ -1023,7 +1058,7 @@ impl Inferencer {
                 Ok(self.resolve(&result))
             }
             ExprKind::Match { value, arms } => {
-                self.match_expression(environment, value, arms, annotations, span)
+                self.match_expression(environment, value, arms, annotations, span, expected)
             }
             ExprKind::If {
                 condition,
@@ -1032,9 +1067,10 @@ impl Inferencer {
             } => {
                 let condition_type = self.expression(environment, condition, annotations)?;
                 self.unify(&condition_type, &Type::named("Bool"), condition.span)?;
-                let then_type = self.expression(environment, then_branch, annotations)?;
-                let else_type = self.expression(environment, else_branch, annotations)?;
-                self.unify(&then_type, &else_type, else_branch.span)?;
+                let result = expected.cloned().unwrap_or_else(|| self.fresh());
+                let then_type =
+                    self.expression_expected(environment, then_branch, annotations, &result)?;
+                self.expression_expected(environment, else_branch, annotations, &result)?;
                 Ok(self.resolve(&then_type))
             }
             ExprKind::Unary { operator, operand } => {
@@ -1115,10 +1151,11 @@ impl Inferencer {
                 expression,
                 annotation,
             } => {
-                let ty = self.expression(environment, expression, annotations)?;
-                let expected = self.annotation(annotation, annotations)?;
-                self.unify(&ty, &expected, annotation.span)?;
-                Ok(self.resolve(&ty))
+                let annotation_type = self.annotation(annotation, annotations)?;
+                if let Some(expected) = expected {
+                    self.unify(&annotation_type, expected, annotation.span)?;
+                }
+                self.expression_expected(environment, expression, annotations, &annotation_type)
             }
         }?;
         self.expression_types.insert(span, ty.clone());

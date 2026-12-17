@@ -1,0 +1,8 @@
+open Core.IO
+
+(** The signature supplies action's consuming callable type before its body
+    is checked; no annotation on action is needed. *)
+let run : FnOnce<FnOnce<String, IO<Unit>>, IO<Unit>> =
+  fun once action -> action "callable context"
+
+let main : IO<Unit> = run (fun once text -> print_line text)

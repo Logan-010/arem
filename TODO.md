@@ -186,6 +186,16 @@ exclusive compiler privileges or treat general let operators as a goal.
   `bin/aremc/src/project.rs` differences.
 - [ ] Improve callable inference, explicit lifetime relationships, and controlled projection-normalization diagnostics.
 
+#### Contextual callable inference
+
+- [x] Use binding annotations and trait signatures before checking function bodies.
+- [x] Propagate known callable argument/result types through applications, lambdas, local lets, conditionals, and matches.
+- [x] Preserve the Fn/FnOnce distinction, generic contracts, and rustc ownership validation.
+- [x] Add checking, compiled-execution, imports, and failure regressions; update documentation and validate.
+- [x] Add examples/Callables.arem; validate 368 serial workspace tests, strict
+  Clippy, and `git diff --check`. Workspace rustfmt still reports only pre-existing
+  `bin/aremc/src/project.rs` differences.
+
 #### Associated-type normalization hardening
 
 - [x] Bound associated-alias expansion and report excessive chains at the implementation span.
