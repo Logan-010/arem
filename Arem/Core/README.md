@@ -93,6 +93,10 @@ Add `--infer` to include checked signatures and trait constraints. The selected
 module and its dependencies are checked directly from the bundled sources, with
 canonical `Core.*` type identities; no code is executed.
 
+Declaration documentation includes native traits, Rust bridges, associated types,
+implementations, and foreign functions. Opaque constructors and private fields of
+opaque records remain hidden. See [documentation behavior](../../docs/documentation.md).
+
 New source modules must be added to `bin/aremc/src/stdlib.rs` to be bundled.
 Only registered modules are exposed; unrecognized `Core` imports never fall back
 to user source directories.

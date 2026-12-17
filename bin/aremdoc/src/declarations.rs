@@ -1,0 +1,355 @@
+//! Declaration summaries are reconstructed from syntax, never copied from
+//! implementation bodies. Opaque representations are filtered before rendering.
+
+use aremc::lexer::{LexedSource, Span, TokenKind};
+use aremc::syntax::{Item, Type, TypeKind};
+
+pub(super) struct Declaration {
+    pub kind: &'static str,
+    pub title: String,
+    pub signature: String,
+    pub note: &'static str,
+    pub members: Vec<Member>,
+}
+
+pub(super) struct Member {
+    pub kind: &'static str,
+    pub name: String,
+    pub signature: String,
+    pub span: Span,
+    pub visible: bool,
+    pub checked: bool,
+}
+
+fn visibility(public: bool) -> &'static str {
+    if public { "pub " } else { "" }
+}
+
+fn parameters(parameters: &[String]) -> String {
+    if parameters.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<{}>",
+            parameters
+                .iter()
+                .map(|name| format!("'{name}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+pub(super) fn type_signature(ty: &Type) -> String {
+    match &ty.kind {
+        TypeKind::Variable(name) => format!("'{name}"),
+        TypeKind::Named { path, arguments } => {
+            format!("{}{}", path.join("."), arguments_signature(arguments))
+        }
+        TypeKind::Borrowed(inner) => {
+            let inner_text = type_signature(inner);
+            if matches!(inner.kind, TypeKind::Function { .. }) {
+                format!("&({inner_text})")
+            } else {
+                format!("&{inner_text}")
+            }
+        }
+        TypeKind::Function { argument, result } => {
+            let argument_text = type_signature(argument);
+            let argument = if matches!(argument.kind, TypeKind::Function { .. }) {
+                format!("({argument_text})")
+            } else {
+                argument_text
+            };
+            format!("{argument} -> {}", type_signature(result))
+        }
+    }
+}
+
+fn arguments_signature(arguments: &[Type]) -> String {
+    if arguments.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<{}>",
+            arguments
+                .iter()
+                .map(type_signature)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+}
+
+pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option<Declaration> {
+    let mut members = Vec::new();
+    let (kind, title, signature, note) = match item {
+        Item::Open { .. } | Item::Unopen { .. } => return None,
+        Item::Let(binding) => (
+            "binding",
+            binding.name.clone(),
+            super::signature(binding, source, &lexed.comments),
+            "",
+        ),
+        Item::Type(declaration) => {
+            let head = format!(
+                "{}{}type {}{}",
+                visibility(declaration.public),
+                if declaration.rust.is_some() {
+                    "foreign "
+                } else if declaration.opaque {
+                    "opaque "
+                } else {
+                    ""
+                },
+                declaration.name,
+                parameters(&declaration.parameters)
+            );
+            let (signature, note) = if let Some(rust) = &declaration.rust {
+                (
+                    format!("{head} = rust {rust:?}"),
+                    "Opaque Rust-backed type; the Rust path is a mapping, not a public layout guarantee.",
+                )
+            } else if let Some(fields) = &declaration.fields {
+                for field in fields {
+                    members.push(Member {
+                        kind: "field",
+                        name: field.name.clone(),
+                        span: field.span,
+                        signature: format!(
+                            "{}{}: {}",
+                            visibility(field.public),
+                            field.name,
+                            type_signature(&field.ty)
+                        ),
+                        visible: !declaration.opaque || field.public,
+                        checked: false,
+                    });
+                }
+                let mut visible = members
+                    .iter()
+                    .filter(|member| member.visible)
+                    .map(|member| member.signature.clone())
+                    .collect::<Vec<_>>();
+                if members.iter().any(|member| !member.visible) {
+                    visible.push("...".into());
+                }
+                (
+                    format!("{head} = {{ {} }}", visible.join("; ")),
+                    if declaration.opaque {
+                        "External construction and updates are forbidden. Only public fields are shown and accessible outside the defining module."
+                    } else {
+                        "Fields without pub have private access. Accessible nonopaque records can be constructed and updated using all fields, including private fields."
+                    },
+                )
+            } else {
+                for constructor in &declaration.constructors {
+                    members.push(Member {
+                        kind: "constructor",
+                        name: constructor.name.clone(),
+                        span: constructor.span,
+                        signature: constructor.payload.as_ref().map_or_else(
+                            || constructor.name.clone(),
+                            |ty| format!("{} of {}", constructor.name, type_signature(ty)),
+                        ),
+                        visible: !declaration.opaque,
+                        checked: false,
+                    });
+                }
+                if declaration.opaque {
+                    (
+                        head,
+                        "Opaque representation: constructors and payload types are hidden.",
+                    )
+                } else {
+                    (
+                        format!(
+                            "{head} = {}",
+                            members
+                                .iter()
+                                .map(|member| member.signature.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" | ")
+                        ),
+                        "",
+                    )
+                }
+            };
+            ("type", declaration.name.clone(), signature, note)
+        }
+        Item::Foreign(declaration) => {
+            let throws = declaration
+                .throws
+                .as_ref()
+                .map(|ty| format!(" throws {}", type_signature(ty)))
+                .unwrap_or_default();
+            (
+                "foreign",
+                declaration.name.clone(),
+                format!(
+                    "{}foreign {} : {} = rust {:?}{throws}",
+                    visibility(declaration.public),
+                    declaration.name,
+                    type_signature(&declaration.signature),
+                    declaration.rust
+                ),
+                "Rust calls construct deferred IO actions; throws maps declared Rust Result errors to typed exceptions.",
+            )
+        }
+        Item::Trait(declaration) => {
+            for associated in &declaration.associated {
+                members.push(Member {
+                    kind: "associated",
+                    name: associated.name.clone(),
+                    signature: format!(
+                        "type {}{};",
+                        associated.name,
+                        parameters(&associated.parameters)
+                    ),
+                    span: associated.span,
+                    visible: true,
+                    checked: false,
+                });
+            }
+            for (name, ty) in &declaration.methods {
+                let (span, rust) = trait_method_metadata(ty.span, lexed);
+                let rename = rust
+                    .map(|rust| format!(" = rust {rust:?}"))
+                    .unwrap_or_default();
+                members.push(Member {
+                    kind: "method",
+                    name: name.clone(),
+                    signature: format!("let {name} : {}{rename}", type_signature(ty)),
+                    span,
+                    visible: true,
+                    checked: false,
+                });
+            }
+            members.sort_by_key(|member| member.span.start);
+            let rust = declaration
+                .rust
+                .as_ref()
+                .map(|path| format!(" = rust {path:?}"))
+                .unwrap_or_default();
+            (
+                "trait",
+                declaration.name.clone(),
+                format!(
+                    "{}{}trait {}{}{rust}",
+                    visibility(declaration.public),
+                    if declaration.rust.is_some() {
+                        "pure foreign "
+                    } else {
+                        ""
+                    },
+                    declaration.name,
+                    parameters(&declaration.parameters)
+                ),
+                if declaration.rust.is_some() {
+                    "Pure Rust trait bridge: purity is an explicit promise, not a proof. Rust validates implementation evidence."
+                } else {
+                    ""
+                },
+            )
+        }
+        Item::Impl(implementation) => {
+            for associated in &implementation.associated {
+                members.push(Member {
+                    kind: "associated",
+                    name: associated.name.clone(),
+                    signature: format!(
+                        "type {}{} = {}",
+                        associated.name,
+                        parameters(&associated.parameters),
+                        type_signature(&associated.value)
+                    ),
+                    span: associated.span,
+                    visible: true,
+                    checked: false,
+                });
+            }
+            for method in &implementation.methods {
+                members.push(Member {
+                    kind: "method",
+                    name: method.name.clone(),
+                    signature: super::signature(method, source, &lexed.comments),
+                    span: method.span,
+                    visible: true,
+                    checked: true,
+                });
+            }
+            members.sort_by_key(|member| member.span.start);
+            let title = format!(
+                "{}{} for {}",
+                implementation.trait_path.join("."),
+                arguments_signature(&implementation.trait_arguments),
+                type_signature(&implementation.target)
+            );
+            (
+                "impl",
+                title.clone(),
+                format!(
+                    "{}impl{} {title}",
+                    if implementation.foreign {
+                        "foreign "
+                    } else {
+                        ""
+                    },
+                    parameters(&implementation.parameters)
+                ),
+                if implementation.foreign {
+                    "Explicit Rust implementation evidence; adapters and associated types are validated by rustc, not by aremdoc --infer."
+                } else {
+                    "Implementation signatures are shown without method bodies."
+                },
+            )
+        }
+    };
+    Some(Declaration {
+        kind,
+        title,
+        signature,
+        note,
+        members,
+    })
+}
+
+// Trait syntax currently stores signature spans rather than full method spans.
+// Recover the `let name :` header from the already validated token stream, and
+// include an optional `= rust "method"` mapping so its comments cannot leak.
+fn trait_method_metadata(signature: Span, lexed: &LexedSource) -> (Span, Option<&str>) {
+    let signature_start = lexed
+        .tokens
+        .partition_point(|token| token.span.start < signature.start);
+    let start = lexed.tokens[signature_start - 3].span.start;
+    let following = lexed
+        .tokens
+        .partition_point(|token| token.span.end <= signature.end);
+    let equal = lexed.tokens.get(following).is_some_and(|token| {
+        token.kind == TokenKind::Equal || matches!(&token.kind, TokenKind::Operator(operator)
+            if token.span.start < signature.end && operator.get(signature.end - token.span.start..) == Some("="))
+    });
+    if equal
+        && lexed
+            .tokens
+            .get(following + 1)
+            .is_some_and(|token| token.kind == TokenKind::Rust)
+        && let Some(token) = lexed.tokens.get(following + 2)
+        && let TokenKind::String(rust) = &token.kind
+    {
+        return (
+            Span {
+                start,
+                end: token.span.end,
+            },
+            Some(rust.as_str()),
+        );
+    }
+    (
+        Span {
+            start,
+            end: signature.end,
+        },
+        None,
+    )
+}

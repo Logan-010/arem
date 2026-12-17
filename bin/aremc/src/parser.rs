@@ -276,7 +276,8 @@ impl Parser {
                     },
                 }));
             } else if self.peek() == Some(&TokenKind::Impl) {
-                let start = self.bump()?.span.start;
+                self.bump()?;
+                let start = item_start;
                 let impl_parameters = self.type_parameters()?;
                 let trait_path = self.path()?;
                 let trait_arguments = self.type_arguments()?;

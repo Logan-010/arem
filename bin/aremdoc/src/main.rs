@@ -19,8 +19,10 @@ Options:
 
 Writes DIR/index.html, replacing an earlier generated page.
 Uses leading (** ... *) documentation comments. --infer checks dependencies
-without executing code; syntax-only documentation remains the default. Markdown,
-trait documentation, module discovery, and doctests are not implemented yet.";
+without executing code; syntax-only documentation remains the default. Documents
+bindings, types, fields, traits, implementations, and foreign interfaces.
+Opaque representations stay hidden. Markdown, multi-module pages, cross-links,
+and doctests are not implemented yet.";
 
 fn main() -> ExitCode {
     match run(env::args_os().skip(1)) {

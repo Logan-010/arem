@@ -282,6 +282,17 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 8. Documentation generator (`aremdoc`)
 
+### Declaration documentation
+
+- [x] Render records, algebraic/foreign types, traits, implementations, and foreign functions alongside lets.
+- [x] Preserve binding anchors and add unique declaration/member navigation anchors.
+- [x] Attach leading docs to declarations and visible members without leaking hidden representation comments or implementation bodies.
+- [x] Respect opacity: hide opaque constructors/private record fields while documenting all nonopaque construction fields.
+- [x] Include checked foreign and implementation-method signatures where available.
+- [x] Fix foreign impl source spans to include the prefix, and recover exact trait-method Rust mappings even with adjacent generic closers or duplicate names in syntax-only docs.
+- [x] Add examples/Documentation.arem and docs/documentation.md; test escaping, member ordering, shadowing, Core modules, CLI failures, and source spans.
+- [x] Validate 463 serial workspace tests, strict Clippy, workspace rustfmt, and `git diff --check`.
+
 ### Checked signature documentation
 
 - [x] Add opt-in `--infer` and file-based `--source-root` using the normal project checker.
@@ -301,7 +312,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [ ] Render Markdown and resolve documentation cross-links.
 - [ ] Add project/module discovery and multi-module output.
 - [x] Include inferred signatures once type inference is available (`--infer`).
-- [ ] Document types, native traits, implementations, and foreign interfaces.
+- [x] Document types, native traits, implementations, and foreign interfaces, including visible member documentation.
 - [ ] Implement documentation tests and integrate with `aremgo`.
 
 ## 9. Expand and harden

@@ -402,5 +402,75 @@ fn inferred_docs_accept_generic_records_and_preserve_declaration_doc_boundaries(
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("make : &#39;a -&gt; Example.Record&lt;&#39;a&gt;"));
     assert!(html.contains("Construct a record."));
-    assert!(!html.contains("Record declaration docs."));
+    assert!(html.contains("Record declaration docs."));
+    let function = html.split("<section id=\"binding-1\"").nth(1).unwrap();
+    assert!(!function.contains("Record declaration docs."));
+}
+
+#[test]
+fn checked_declaration_example_includes_foreign_and_impl_signatures_without_hidden_members() {
+    let fixture = Fixture::new();
+    fixture.source(include_str!("../../../examples/Documentation.arem"));
+    let output = fixture.command(&["--infer", "Example.arem", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    assert!(html.contains("describe : Example.Person -&gt; String"));
+    assert!(html.contains("read_text : String -&gt; IO&lt;String&gt;"));
+    assert!(html.contains("throws ReadError"));
+    assert!(html.contains("Explicit Rust implementation evidence."));
+    assert!(html.contains("foreign impl NativeDefault for U8"));
+    assert!(!html.contains("session: String"));
+    assert!(!html.contains("This field and its documentation are hidden"));
+    assert!(!html.contains("person.name"));
+    assert!(String::from_utf8_lossy(&output.stdout).starts_with("Generated docs/index.html"));
+}
+
+#[test]
+fn malformed_declarations_preserve_existing_docs_and_fail_before_new_output() {
+    let fixture = Fixture::new();
+    fixture.source("pub type Valid = { pub value: I32 }");
+    assert!(
+        fixture
+            .command(&["Example.arem", "-o", "docs"])
+            .status
+            .success()
+    );
+    let original = fs::read(fixture.root.join("docs/index.html")).unwrap();
+    for source in [
+        "pub type Broken = { pub value: }",
+        "pub trait Broken { let method : }",
+        "foreign impl Broken for I32 { type Output = }",
+        "pub foreign broken : String -> IO<Unit> = rust",
+    ] {
+        fixture.source(source);
+        let output = fixture.command(&["Example.arem", "-o", "docs"]);
+        assert!(!output.status.success(), "{source}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("Example.arem:1:"));
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            fs::read(fixture.root.join("docs/index.html")).unwrap(),
+            original
+        );
+    }
+}
+
+#[test]
+fn bundled_io_declaration_docs_preserve_opacity_and_document_the_foreign_interface() {
+    let fixture = Fixture::new();
+    let output = fixture.command(&["--infer", "--core", "Core.IO", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    assert!(html.contains("pub opaque type IO&lt;&#39;a&gt;"));
+    assert!(html.contains("Rust calls construct deferred IO actions"));
+    assert!(html.contains("aria-label=\"Inferred signature\""));
+    assert!(!fixture.root.join("Core").exists());
+    assert!(!html.contains("IO of FnOnce"));
 }

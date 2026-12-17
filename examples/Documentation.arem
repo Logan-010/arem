@@ -1,0 +1,58 @@
+open Core.IO
+
+(** A nonopaque record exposes all fields for construction, but name has private
+    access outside this module. *)
+pub type Person = {
+  (** Used by this module's Describe implementation. *)
+  name: String;
+  (** Publicly readable age. *)
+  pub age: U8
+};
+
+(** Public fields remain accessible even though construction is opaque. *)
+pub opaque type Handle = {
+  (** This field and its documentation are hidden by aremdoc. *)
+  session: String;
+  (** Publicly readable age. *)
+  pub age: U8
+};
+
+(** Ordinary generic algebraic variants. *)
+pub type Outcome<'a> =
+  (** A completed value. *)
+  | Complete of 'a
+  (** No result is available. *)
+  | Missing
+
+(** Convert a value into its associated description type. *)
+pub trait Describe {
+  (** The description's type. *)
+  type Output;
+  (** Consume and describe a value. *)
+  let describe : Self -> Output
+}
+
+(** Descriptions of people are Strings. *)
+impl Describe for Person {
+  type Output = String;
+  (** Use the person's private name. The implementation body is not documented. *)
+  let describe person = person.name
+}
+
+(** Errors reported by the Rust filesystem. *)
+pub foreign type ReadError = rust "std::io::Error"
+
+(** Construct a deferred Rust filesystem read, with typed exceptions. *)
+pub foreign read_text : String -> IO<String> = rust "std::fs::read_to_string" throws ReadError
+
+(** A pure Rust default-value bridge. *)
+pub pure foreign trait NativeDefault = rust "core::default::Default" {
+  (** Obtain the default value. *)
+  let default : Unit -> Self
+}
+
+(** Explicit Rust implementation evidence. *)
+foreign impl NativeDefault for U8 {}
+
+let person : Person = { name = "Arem"; age = 1u8 }
+let main : IO<Unit> = print_line (Describe.describe person)

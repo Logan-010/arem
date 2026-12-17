@@ -135,13 +135,17 @@ Open `target/aremdoc/index.html` in a browser. The output directory defaults to
 `target/aremdoc`; generation replaces its `index.html` file. Run
 `cargo run -p aremdoc -- --help` for usage.
 
-Documentation lists one module's top-level bindings (including private bindings),
-explicit source signatures, and plain-text comments. Add `--infer` to include
+Documentation lists one module's top-level declarations (including private ones),
+explicit signatures, and plain-text comments. Records, algebraic and foreign types,
+traits, implementations, and foreign functions are included alongside lets, with
+member navigation for fields, constructors, associated types, and methods.
+Add `--infer` to include
 checked types and trait constraints alongside the source signatures:
 
 ```sh
 cargo run -p aremdoc -- --infer examples/Math.arem --output target/aremdoc-inferred
 cargo run -p aremdoc -- --infer --core Core.Option --output target/aremdoc-option
+cargo run -p aremdoc -- --infer examples/Documentation.arem --output target/aremdoc-declarations
 ```
 
 Inferred documentation checks all reachable dependencies but renders only the
@@ -151,8 +155,12 @@ Bundled Core modules retain their canonical names without a local Core directory
 Checking never executes code, including unsafe IO initializers, and failures leave
 existing documentation unchanged. Like `aremc --check`, this does not run rustc's
 ownership checks or validate Rust bridge evidence. The default syntax-only mode
-can still document incomplete or not-yet-type-correct programs. Markdown, type/trait
-documentation pages, module discovery, and documentation tests remain planned.
+can still document incomplete or not-yet-type-correct programs. Opaque constructors
+and private fields of opaque records stay hidden, including their documentation.
+Nonopaque records show all construction fields, even fields with private access;
+implementation bodies and internal comments are omitted. See [documentation
+behavior](docs/documentation.md). Markdown, multi-module pages, semantic reference
+cross-links, and documentation tests remain planned.
 
 ### Standard library
 
