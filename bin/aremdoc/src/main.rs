@@ -8,9 +8,11 @@ const HELP: &str = "aremdoc — generate HTML documentation for one Arem source 
 
 Usage: aremdoc [OPTIONS] SOURCE.arem
        aremdoc --core MODULE [OPTIONS]
+       aremdoc --std MODULE [OPTIONS]
 
 Options:
       --core MODULE Document a bundled module (for example Core.Cmp)
+      --std MODULE  Document a hosted module (for example Std.IO)
       --infer       Include checked types and trait constraints
       --source-root DIR  Import root for --infer with a source file
   -o, --output DIR  Output directory (default: target/aremdoc)
@@ -85,18 +87,22 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                 output = PathBuf::from(value);
                 continue;
             }
-            if argument == "--core" {
+            if argument == "--core" || argument == "--std" {
+                let prefix = if argument == "--core" { "Core" } else { "Std" };
                 let value = arguments
                     .next()
-                    .ok_or("expected a module name after --core")?;
+                    .ok_or_else(|| format!("expected a module name after {argument:?}"))?;
                 let value = value
                     .into_string()
-                    .map_err(|_| "Core module names must be UTF-8")?;
+                    .map_err(|_| "bundled module names must be UTF-8")?;
                 if value.starts_with('-') {
-                    return Err("expected a module name after --core".into());
+                    return Err(format!("expected a module name after {argument:?}"));
+                }
+                if value.split('.').next() != Some(prefix) {
+                    return Err(format!("unknown {prefix} module `{value}`"));
                 }
                 if core.replace(value).is_some() {
-                    return Err("expected exactly one Core module".into());
+                    return Err("expected exactly one bundled module".into());
                 }
                 continue;
             }
@@ -112,7 +118,9 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         }
     }
     if source_root.is_some() && (!infer || core.is_some()) {
-        return Err("--source-root requires --infer with a source file, not --core".into());
+        return Err(
+            "--source-root requires --infer with a source file, not a bundled module".into(),
+        );
     }
     let mut checked = None;
     let (name, source, label) = match (source, core) {
@@ -123,10 +131,10 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         (None, Some(name)) => {
             let parts: Vec<_> = name.split('.').map(str::to_owned).collect();
             let module = aremc::stdlib::find(&parts)
-                .ok_or_else(|| format!("unknown Core module `{name}`"))?;
+                .ok_or_else(|| format!("unknown bundled module `{name}`"))?;
             if infer {
                 checked =
-                    Some(aremc::project::check_core(&parts).map_err(|error| error.to_string())?);
+                    Some(aremc::project::check_bundled(&parts).map_err(|error| error.to_string())?);
             }
             (name, module.source.to_owned(), module.path.to_owned())
         }

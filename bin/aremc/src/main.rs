@@ -8,13 +8,14 @@ use std::process::ExitCode;
 const HELP: &str = "aremc — Arem compiler (initial native Rust subsets)
 
 Usage: aremc --check [--source-root DIR] SOURCE.arem
-       aremc --emit-rust [--source-root DIR] [-o FILE] SOURCE.arem
+       aremc --emit-rust [--no-std] [--source-root DIR] [-o FILE] SOURCE.arem
        aremc --emit-rust-bin [--source-root DIR] [-o FILE] SOURCE.arem
 
 Options:
       --check            Check reachable modules and print entry binding types
       --emit-rust        Check and emit a native Rust library to stdout
       --emit-rust-bin    Check and emit a native typed IO executable as Rust
+      --no-std           Emit a no_std library; live String code uses alloc
   -o, --output FILE      Write emitted Rust to a new file (never overwrite)
       --source-root DIR  Import root (default: entry file's directory)
   -h, --help             Print help
@@ -22,12 +23,13 @@ Options:
 
 The initial Rust backend supports monomorphic first-order function bindings,
 primitive values, and source imports. The checker supports a broader subset.
-The Core standard library is bundled. Core.Prelude is opened by default;
+Core and Std sources are bundled. Core is portable (alloc is allowed); Std.IO
+provides hosted output/errors. Core.Prelude is opened by default;
 a leading unopen Core.Prelude opts out. Module APIs require pub declarations.
 No code is executed by the compiler. Executable emission supports deferred,
-reusable source-defined IO, Monad.bind let* sugar, explicit Rust foreign
-declarations, and typed catch. Borrowing, blanket Rust imports, inferred trait
-constraints and concurrency are not implemented yet.
+consuming source-defined IO, Monad.bind let* sugar, explicit Rust foreign
+declarations, and typed catch. Blanket Rust imports, explicit lifetimes,
+inferred generic Monad constraints and concurrency are not implemented yet.
 Numeric primitives are U64/U32/U16/U8, I64/I32/I16/I8, F64/F32 (no Int alias).
 Suffixes such as 1u64 and 1.0f64 select a type; contextual literals default to I32/F64.
 Library modules do not need a main binding; executables require IO<Unit> main.";
@@ -50,6 +52,7 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut output = None;
     let mut positional_only = false;
     let mut source_root = None;
+    let mut no_std = false;
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         if !positional_only {
@@ -75,6 +78,10 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             }
             if argument == "--emit-rust-bin" {
                 emit_bin = true;
+                continue;
+            }
+            if argument == "--no-std" {
+                no_std = true;
                 continue;
             }
             if argument == "-o" || argument == "--output" {
@@ -115,6 +122,9 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     if check && output.is_some() {
         return Err("--output requires --emit-rust or --emit-rust-bin".into());
     }
+    if no_std && !emit {
+        return Err("--no-std requires --emit-rust (library emission)".into());
+    }
     let path = path.ok_or("missing source file; use --help for usage")?;
     if path.extension().is_none_or(|extension| extension != "arem") {
         return Err("source file must have an .arem extension".into());
@@ -128,6 +138,8 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     } else {
         let rust = if emit_bin {
             aremc::executable::emit_rust_bin(&checked)
+        } else if no_std {
+            aremc::codegen::emit_rust_no_std(&checked)
         } else {
             aremc::codegen::emit_rust(&checked)
         }

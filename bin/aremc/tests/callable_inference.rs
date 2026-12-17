@@ -120,3 +120,17 @@ fn generic_contextual_callables_remain_polymorphic() {
         "apply : FnOnce<FnOnce<'a, 'b>, FnOnce<'a, 'b>>"
     );
 }
+
+#[test]
+fn arrow_runner_accepts_a_consuming_callback_on_each_invocation() {
+    let checked = aremc::check(include_str!("../../../examples/Callables.arem")).unwrap();
+    let run = checked
+        .bindings
+        .iter()
+        .find(|binding| binding.name == "run")
+        .unwrap();
+    assert_eq!(
+        run.to_string(),
+        "run : FnOnce<String, IO<Unit>> -> IO<Unit>"
+    );
+}

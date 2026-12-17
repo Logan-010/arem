@@ -1,0 +1,45 @@
+// Portable support shared by typed callables and source-defined Core.IO.
+// This portion uses only core + alloc, not hosted IO or process services.
+use alloc::boxed::Box;
+use alloc::string::{String, ToString};
+use core::any::Any;
+use core::fmt;
+
+pub type Outcome<T> = Result<T, Thrown>;
+pub type Function<'env, A, B> = Box<dyn Fn(A) -> Outcome<B> + 'env>;
+pub type Once<'env, A, B> = Box<dyn FnOnce(A) -> Outcome<B> + 'env>;
+
+pub struct Thrown {
+    payload: Box<dyn Any>,
+    message: String,
+    origin: String,
+}
+
+impl fmt::Display for Thrown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.origin, self.message)
+    }
+}
+
+impl Thrown {
+    pub fn foreign<E: Any + fmt::Display>(error: E, origin: &str) -> Self {
+        let message = error.to_string();
+        let payload: Box<dyn Any> = Box::new(error);
+        match payload.downcast::<Thrown>() {
+            Ok(thrown) => *thrown,
+            Err(payload) => Self { message, origin: origin.into(), payload },
+        }
+    }
+}
+
+pub fn catch_typed<'env, A, E: 'static>(
+    action: Once<'env, (), A>, handler: Once<'env, E, A>,
+) -> Outcome<A> {
+    match action(()) {
+        Ok(value) => Ok(value),
+        Err(Thrown { payload, message, origin }) => match payload.downcast::<E>() {
+            Ok(error) => handler(*error),
+            Err(payload) => Err(Thrown { payload, message, origin }),
+        },
+    }
+}

@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Fixture {
@@ -29,7 +30,7 @@ impl Fixture {
     }
     fn write(&mut self, name: &str, source: &str) {
         let path = self.root.join(name);
-        fs::write(&path, source).unwrap();
+        fs::write(&path, support::hosted_source(source).as_bytes()).unwrap();
         self.files.insert(path);
     }
     fn emit(&self) -> Result<String, String> {
@@ -288,4 +289,110 @@ fn staging_reusable_factories_cannot_consume_captured_polymorphic_once_functions
 #[test]
 fn generic_io_bind_partials_keep_actions_deferred_and_consuming() {
     Fixture::new("open Core.IO\nlet next = bind (print_line \"first\")\nlet initialized = unsafe_perform_io (print_line \"initialized\")\nlet main = next (fun once _ -> print_line \"second\")").stdout("initialized\nfirst\nsecond\n");
+}
+
+#[test]
+fn arrow_runner_is_reusable_while_each_callback_can_consume_its_capture() {
+    Fixture::new("open Core.IO\nlet run : FnOnce<String, IO<Unit>> -> IO<Unit> = fun action -> action \"callback\"\nlet first = \"first\"\nlet second = \"second\"\nlet main = let* _ = run (fun once ignored -> print_line first) in run (fun once ignored -> print_line second)").stdout("first\nsecond\n");
+}
+
+#[test]
+fn core_function_reusable_composition_and_application_preserve_polymorphism() {
+    Fixture::new("open Core.IO\nopen Core.Function\nlet composed = compose identity identity\nlet applied = apply identity\nlet main = if composed true && composed 42i32 = 42 && applied true then print_line (applied (composed \"combinators\")) else pure ()").stdout("combinators\n");
+}
+
+#[test]
+fn core_function_composition_reuses_concrete_owned_callable_environments() {
+    Fixture::new("open Core.IO\nopen Core.Function\nlet offset = 1i32\nlet outer = fun (value : I32) -> value + offset\nlet inner = fun (value : I32) -> value * 2\nlet composed : I32 -> I32 = compose outer inner\nlet main = if composed 20 = 41 && composed 21 = 43 then print_line \"reusable composition\" else pure ()").stdout("reusable composition\n");
+}
+
+#[test]
+fn core_function_once_combinators_move_owned_values_without_cloning() {
+    Fixture::new("open Core.IO\nopen Core.Function\nlet text = \"owned combinators\"\nlet outer = fun once ignored -> text\nlet inner = fun once value -> value\nlet composed = compose_once outer inner\nlet main = print_line (apply_once composed true)").stdout("owned combinators\n");
+}
+
+#[test]
+fn core_function_constant_and_flip_accept_owned_saved_arguments() {
+    Fixture::new("open Core.IO\nopen Core.Function\nlet saved = constant \"constant\"\nlet keep (count : I32) (text : String) = text\nlet flipped = flip keep \"flipped\"\nlet main = let* _ = print_line (saved true) in print_line (flipped 42)").stdout("constant\nflipped\n");
+}
+
+#[test]
+fn core_function_borrowed_constants_are_reusable_at_multiple_argument_types() {
+    Fixture::new("open Core.IO\nopen Core.Clone\nopen Core.Function\nlet text = \"borrowed constant\"\nlet saved = constant_ref &text\nlet main = let* _ = print_line (clone (saved true)) in print_line (clone (saved 42i32))").stdout("borrowed constant\nborrowed constant\n");
+}
+
+#[test]
+fn core_function_partial_initialization_preserves_callback_effect_order() {
+    Fixture::new("open Core.IO\nopen Core.Function\nlet mark text = unsafe_perform_io (print_line text)\nlet create text = let effect = mark text in fun value -> value\nlet composed = compose (create \"outer construction\") (create \"inner construction\")\nlet initialized = mark \"initialized\"\nlet main = if composed true then print_line \"called\" else pure ()").stdout("outer construction\ninner construction\ninitialized\ncalled\n");
+}
+
+#[test]
+fn core_function_once_partials_cannot_be_consumed_twice() {
+    for source in [
+        "open Core.IO\nopen Core.Function\nlet saved = constant 42i32\nlet first = saved true\nlet second = saved ()\nlet main = pure ()",
+        "open Core.IO\nopen Core.Function\nlet partial = compose identity\nlet first = partial identity\nlet second = partial identity\nlet main = if first true && second true then pure () else pure ()",
+    ] {
+        let output = Fixture::new(source).compile();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("moved"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn core_function_is_explicitly_opened_and_checks_through_the_normal_pipeline() {
+    let error = aremc::check("let value = identity true").unwrap_err();
+    assert!(error.message.contains("unbound value `identity`"));
+    let checked = aremc::check("open Core.Function (identity, constant)\nlet value = identity true\nlet saved = constant \"owned\"").unwrap();
+    assert_eq!(checked.bindings[0].to_string(), "value : Bool");
+    assert_eq!(
+        checked.bindings[1].to_string(),
+        "saved : FnOnce<'a, String>"
+    );
+}
+
+#[test]
+fn core_function_example_compiles_and_runs() {
+    Fixture::new(include_str!("../../../examples/Function.arem")).stdout("Core.Function\n");
+}
+
+#[test]
+fn core_function_composes_callback_bodies_in_inner_then_outer_order() {
+    Fixture::new("open Core.IO\nopen Core.Function\nlet mark text = unsafe_perform_io (print_line text)\nlet outer value = let effect = mark \"outer\" in value\nlet inner value = let effect = mark \"inner\" in value\nlet composed = compose outer inner\nlet main = if composed true then print_line \"result\" else pure ()").stdout("inner\nouter\nresult\n");
+}
+
+#[test]
+fn core_function_action_building_stays_deferred_and_imported_partials_are_polymorphic() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Library\nlet build = output\nlet first = build (partial \"first\")\nlet second = build \"second\"\nlet initialized = unsafe_perform_io (print_line \"initialized\")\nlet main = if partial true then let* _ = first in second else pure ()",
+    );
+    fixture.write("Library.arem", "open Core.IO\nopen Core.Function\npub let partial = compose identity identity\npub let output = compose identity print_line");
+    fixture.stdout("initialized\nfirst\nsecond\n");
+}
+
+#[test]
+fn core_function_contracts_do_not_coerce_reusable_and_consuming_callbacks() {
+    for source in [
+        "open Core.Function\nlet invalid = compose (fun once value -> value)",
+        "open Core.Function\nlet invalid = compose_once (fun value -> value)",
+        "open Core.Function\nlet invalid = apply (fun once value -> value)",
+    ] {
+        let error = aremc::check(source).unwrap_err();
+        assert!(error.message.contains("type mismatch"), "{source}\n{error}");
+        assert!(error.message.contains("FnOnce"), "{source}\n{error}");
+    }
+}
+
+#[test]
+fn core_function_borrowed_constants_cannot_escape_their_owner() {
+    let output = Fixture::new("open Core.IO\nopen Core.Clone\nopen Core.Function\nlet escape (_ : Unit) : I32 -> &String = let text = \"local\" in constant_ref &text\nlet saved = escape ()\nlet main = print_line (clone (saved 42))").compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("E0515") || stderr.contains("does not live long enough"),
+        "{stderr}"
+    );
 }

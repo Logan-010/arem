@@ -16,21 +16,17 @@ pub let unsafe_perform_io action =
   match action with
   | IO thunk -> thunk ()
 
-(** Sequence an action and a continuation. Neither runs during construction. *)
+(** Sequence an action and a continuation. Neither runs during construction.
+    The partial owns action, so its outer FnOnce cannot be replaced by an arrow. *)
 pub let bind (action : IO<'a>) : FnOnce<FnOnce<'a, IO<'b>>, IO<'b>> =
   fun once (continuation : FnOnce<'a, IO<'b>>) -> IO (fun once _ ->
     unsafe_perform_io (continuation (unsafe_perform_io action)))
 
-pub foreign type IoError = rust "std::io::Error"
 foreign type RuntimeException = rust "__arem::Thrown"
 
-foreign write_line : String -> IO<Unit> = rust "__arem::write_line" throws IoError
-
+-- The second curry stage owns the first thunk; both callbacks may consume captures.
 foreign capture : FnOnce<Unit, 'a> -> FnOnce<FnOnce<'error, 'a>, IO<'a>> =
   rust "__arem::catch_typed" throws RuntimeException
-
-(** Write a string and a newline when the action runs. Output errors are fatal. *)
-pub let print_line message = write_line message
 
 (** Catch the handler's exact exception type. Unmatched exceptions propagate. *)
 pub let catch action = fun once handler ->

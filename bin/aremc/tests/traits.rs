@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 use aremc::{infer, parser, syntax::Item};
 
@@ -47,7 +48,7 @@ impl Fixture {
     }
     fn write(&mut self, name: &str, text: &str) {
         let path = self.root.join(name);
-        fs::write(&path, text).unwrap();
+        fs::write(&path, support::hosted_source(text).as_bytes()).unwrap();
         self.files.insert(path);
     }
     fn check(&self) -> Result<aremc::project::CheckedProject, aremc::project::ProjectError> {

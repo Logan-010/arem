@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 let main : IO<Unit> =
   let* _ = print_line "Hello" in

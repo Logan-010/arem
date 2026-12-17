@@ -1,4 +1,4 @@
-open Core.IO (print_line)
+open Std.IO (print_line)
 open Core.Option (Option, Option (Some, None))
 open Core.Result (Result, Result (Ok, Err))
 

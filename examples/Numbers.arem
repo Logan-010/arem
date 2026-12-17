@@ -1,4 +1,5 @@
-open Core.IO (print_line, pure)
+open Core.IO (pure)
+open Std.IO (print_line)
 
 let maximum : U64 = 18446744073709551615u64
 let minimum : I8 = -128i8

@@ -52,6 +52,7 @@ specialized at its uses. There is no erased runtime value interpreter.
 
 ```ocaml
 open Core.IO
+open Std.IO
 let create f =
   let effect = unsafe_perform_io (print_line "initialize once") in
   fun value -> f value
@@ -115,3 +116,9 @@ existing higher-order backend, these extensions require `--emit-rust-bin`, not
 the separate first-order `--emit-rust` library mode.
 
 See [the runnable example](../examples/HigherOrder.arem).
+
+For bundled, source-defined helpers built on these rules, see
+[`Core.Function`](function.md). It provides reusable and consuming application/
+composition, owned and borrowed constants, and argument flipping without changing
+Prelude contents. Arrow syntax is used where reuse is valid; required consuming
+IO/Monad signatures still use explicit FnOnce layers.

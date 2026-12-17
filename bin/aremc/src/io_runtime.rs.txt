@@ -1,65 +1,19 @@
-// General Rust support: no IO type, IO implementation, or Core-only operations.
-#[allow(dead_code)]
-mod __arem {
-    use std::any::Any;
-    use std::fmt;
-    use std::io::{self, Write};
+// Hosted support used by Std.IO and executable termination only.
+use std::io::{self, Write};
 
-    pub type Outcome<T> = Result<T, Thrown>;
-    pub type Function<'env, A, B> = Box<dyn Fn(A) -> Outcome<B> + 'env>;
-    pub type Once<'env, A, B> = Box<dyn FnOnce(A) -> Outcome<B> + 'env>;
+pub fn write_line(message: String) -> io::Result<()> {
+    let mut output = io::stdout().lock();
+    output.write_all(message.as_bytes())?;
+    output.write_all(b"\n")?;
+    output.flush()
+}
 
-    pub struct Thrown {
-        payload: Box<dyn Any>,
-        message: String,
-        origin: String,
-    }
-
-    impl fmt::Display for Thrown {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "{}: {}", self.origin, self.message)
-        }
-    }
-
-    impl Thrown {
-        pub fn foreign<E: Any + fmt::Display>(error: E, origin: &str) -> Self {
-            // Re-propagating a language exception must preserve its original
-            // payload/type, not wrap it as a new RuntimeException exception.
-            let message = error.to_string();
-            let payload: Box<dyn Any> = Box::new(error);
-            match payload.downcast::<Thrown>() {
-                Ok(thrown) => *thrown,
-                Err(payload) => Self { message, origin: origin.into(), payload },
-            }
-        }
-    }
-
-    pub fn catch_typed<'env, A, E: 'static>(
-        action: Once<'env, (), A>, handler: Once<'env, E, A>,
-    ) -> Outcome<A> {
-        match action(()) {
-            Ok(value) => Ok(value),
-            Err(Thrown { payload, message, origin }) => match payload.downcast::<E>() {
-                Ok(error) => handler(*error),
-                Err(payload) => Err(Thrown { payload, message, origin }),
-            },
-        }
-    }
-
-    pub fn write_line(message: String) -> io::Result<()> {
-        let mut output = io::stdout().lock();
-        output.write_all(message.as_bytes())?;
-        output.write_all(b"\n")?;
-        output.flush()
-    }
-
-    pub fn finish(result: Outcome<()>) -> std::process::ExitCode {
-        match result {
-            Ok(()) => std::process::ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("arem: unhandled exception: {error}");
-                std::process::ExitCode::FAILURE
-            }
+pub fn finish(result: Outcome<()>) -> std::process::ExitCode {
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("arem: unhandled exception: {error}");
+            std::process::ExitCode::FAILURE
         }
     }
 }

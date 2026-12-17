@@ -7,6 +7,7 @@ compiler's parser and retained documentation comments:
 cargo run -p aremdoc -- examples/Documentation.arem --output target/aremdoc
 cargo run -p aremdoc -- --infer examples/Documentation.arem --output target/aremdoc-checked
 cargo run -p aremdoc -- --infer --core Core.IO --output target/aremdoc-io
+cargo run -p aremdoc -- --infer --std Std.IO --output target/aremdoc-std-io
 ```
 
 All top-level declarations are listed, including private declarations. This is a

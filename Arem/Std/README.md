@@ -3,11 +3,23 @@
 Standard library for Arem designed to be full. Includes a number of utilities
 mainly linking external Rust crates into Arem via direct Rust FFI.
 
-Currently, this remains a stub.
+Currently implemented:
+
+| Import | Available bindings |
+| --- | --- |
+| `Std` | Empty hosted namespace root |
+| `Std.IO` | `print_line`, `IoError` (Rust `std::io::Error`) |
+
+Open `Core.IO` for portable IO types/combinators and `Std.IO` for hosted output.
+Printing is deferred until its IO action runs. Std is bundled but never opened
+implicitly; it is rejected by `--emit-rust --no-std`. See
+[portability and backend limits](../../docs/no-std.md).
+
+The modules below are future plans, not implemented APIs.
 
 ## TO-DO
 
-Rust's standard library `std` crate has yet to be integrated into this library.
+Extend hosted Rust standard-library integrations beyond `Std.IO`.
 
 ## Modules
 

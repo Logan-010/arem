@@ -116,10 +116,12 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
 - IO actions are consuming: execute each action once, and construct fresh actions
   to repeat effects. Construction never executes effects. Values use native Rust
   ownership and references, not automatic sharing or cloning.
-- `Core.IO` supplies ordinary `defer`, `pure`, `bind`, `catch`, `print_line`, and
+- `Core.IO` supplies ordinary `defer`, `pure`, `bind`, `catch`, and
   `unsafe_perform_io : IO<'a> -> 'a`. The explicit runner name is sufficient to
   acknowledge unsafe execution; no extra block is required. Mutable cells and
   concurrency remain deferred.
+- Hosted `print_line` and `IoError` live in `Std.IO`, imported explicitly.
+  Core uses Rust core + alloc, not std; see [no_std library emission](no-std.md).
 - `let* value = action in body` is dedicated sugar for the standard
   `Core.Monad.Monad.bind` method selected by the action family. It is not an
   extensible operator or lexical `bind` lookup. Ordinary source traits and
@@ -186,11 +188,13 @@ they are cached, not re-exported, and can be shadowed by later bindings/opens.
 Core's bootstrap sources opt out explicitly to avoid cycles; there is no special
 Core exemption. `open Core` itself still loads an empty root module, and other
 child modules require explicit opens.
+The Prelude internally opens portable `Core.IO`, but does not re-export its
+names. Open `Core.IO` for IO types/combinators and `Std.IO` for hosted output.
 Builtin types remain compiler-known independently of value imports, with their
 arities/native mappings in the shared standard-library type catalog.
 
 Bundle registered `.arem` sources into the compiler. The reserved PascalCase
-`Core` prefix resolves only through this registry, independently of project roots
+`Core` and `Std` prefixes resolve only through this registry, independently of project roots
 and the compiler executable's location. Unknown modules are errors; local files
 must not replace standard modules. Bundled modules use virtual source IDs such
 as `Core/Cmp.arem` and carry source text for diagnostics. Core sources pass

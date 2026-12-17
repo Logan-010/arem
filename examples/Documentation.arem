@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 (** A nonopaque record exposes all fields for construction, but name has private
     access outside this module. *)

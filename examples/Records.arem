@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 (** Record fields are immutable. pub controls access outside this module, not
     construction: callers can supply both name and data for this nonopaque type. *)

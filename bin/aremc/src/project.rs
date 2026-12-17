@@ -98,10 +98,21 @@ pub fn check_file(
 /// Check a bundled Core module and its dependencies under their canonical names,
 /// without reading project sources or requiring a standard-library installation.
 pub fn check_core(name: &[String]) -> Result<CheckedProject, ProjectError> {
+    if name.first().is_none_or(|name| name != "Core") || crate::stdlib::find(name).is_none() {
+        return Err(file_error(
+            Path::new(&name.join(".")),
+            format!("unknown Core module `{}`", name.join(".")),
+        ));
+    }
+    check_bundled(name)
+}
+
+/// Check a registered Core or Std module under its canonical identity.
+pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
     let core = crate::stdlib::find(name).ok_or_else(|| {
         file_error(
             Path::new(&name.join(".")),
-            format!("unknown Core module `{}`", name.join(".")),
+            format!("unknown bundled module `{}`", name.join(".")),
         )
     })?;
     let entry = PathBuf::from(core.path);
@@ -241,6 +252,22 @@ impl Loader {
             syntax,
             dependencies: BTreeMap::new(),
         };
+        if bundled.is_some_and(|module| module.name.first() == Some(&"Core")) {
+            for item in &module.syntax.items {
+                let rust = match item {
+                    Item::Type(declaration) => declaration.rust.as_deref(),
+                    Item::Trait(declaration) => declaration.rust.as_deref(),
+                    Item::Foreign(declaration) => Some(declaration.rust.as_str()),
+                    _ => None,
+                };
+                if rust.is_some_and(|path| {
+                    path.starts_with("std::")
+                        || matches!(path, "__arem::write_line" | "__arem::finish")
+                }) {
+                    return Err(module.error(Diagnostic { span: item.span(), message: "portable Core declarations cannot use hosted Rust paths; use core/alloc or move the declaration to Std".into() }));
+                }
+            }
+        }
         self.stack.push(path.into());
         for item in &module.syntax.items {
             let Item::Open {
@@ -252,11 +279,26 @@ impl Loader {
             else {
                 continue;
             };
-            let canonical = if logical_path.first().is_some_and(|name| name == "Core") {
+            let canonical = if logical_path
+                .first()
+                .is_some_and(|name| name == "Core" || name == "Std")
+            {
+                if logical_path[0] == "Std"
+                    && bundled.is_some_and(|module| module.name.first() == Some(&"Core"))
+                {
+                    return Err(module.error(Diagnostic {
+                        span: *span,
+                        message: "portable Core modules cannot import Std".into(),
+                    }));
+                }
                 let core = crate::stdlib::find(logical_path).ok_or_else(|| {
                     module.error(Diagnostic {
                         span: *span,
-                        message: format!("unknown Core module `{}`", logical_path.join(".")),
+                        message: format!(
+                            "unknown {} module `{}`",
+                            logical_path[0],
+                            logical_path.join(".")
+                        ),
                     })
                 })?;
                 PathBuf::from(core.path)
@@ -323,5 +365,35 @@ impl Loader {
             .unwrap_or(path)
             .display()
             .to_string()
+    }
+}
+
+#[cfg(test)]
+mod portability_tests {
+    use super::*;
+
+    #[test]
+    fn core_rejects_hosted_imports_and_rust_paths() {
+        for source in [
+            "unopen Core.Prelude\nopen Std.IO",
+            "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
+            "unopen Core.Prelude\nforeign write : String -> Unit = rust \"__arem::write_line\"",
+        ] {
+            let mut loader = Loader {
+                root: PathBuf::new(),
+                modules: BTreeMap::new(),
+                order: Vec::new(),
+                stack: Vec::new(),
+                in_memory: true,
+            };
+            let syntax = crate::parser::parse(source).unwrap();
+            let error = loader
+                .load_parsed(Path::new("Core/IO.arem"), source.into(), syntax)
+                .unwrap_err();
+            assert!(
+                error.diagnostic.message.contains("portable Core"),
+                "{error}"
+            );
+        }
     }
 }

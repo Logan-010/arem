@@ -3,8 +3,98 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn no_std_cli_validates_modes_and_protects_output_files() {
+    let mut fixture = Fixture::new("pub let identity (value : I32) : I32 = value");
+    for mode in ["--check", "--emit-rust-bin"] {
+        let output = fixture.command(&[mode, "--no-std", "Example.arem", "-o", "generated.rs"]);
+        assert!(!output.status.success());
+        assert!(!fixture.root.join("generated.rs").exists());
+    }
+    let output = fixture.command(&[
+        "--emit-rust",
+        "--no-std",
+        "Example.arem",
+        "-o",
+        "generated.rs",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    fixture.extra_files.push(fixture.root.join("generated.rs"));
+    let original = fs::read_to_string(fixture.root.join("generated.rs")).unwrap();
+    assert!(original.contains("#![no_std]"));
+    let output = fixture.command(&[
+        "--emit-rust",
+        "--no-std",
+        "Example.arem",
+        "-o",
+        "generated.rs",
+    ]);
+    assert!(!output.status.success());
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("generated.rs")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn no_std_cli_errors_do_not_create_output() {
+    let fixture = Fixture::new("open Std.IO\npub let identity (value : I32) : I32 = value");
+    let output = fixture.command(&[
+        "--emit-rust",
+        "--no-std",
+        "Example.arem",
+        "-o",
+        "generated.rs",
+    ]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--no-std"));
+    assert!(!fixture.root.join("generated.rs").exists());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn library_cli_accepts_unused_io_declarations_without_emitting_io_runtime() {
+    let mut fixture =
+        Fixture::new("open Shared\npub let answer (value : I32) : I32 = Shared.answer value");
+    fixture.write("Shared.arem", "open Core.IO\npub type Box = Box of I32\npub foreign unused : String -> IO<Unit> = rust \"__arem::write_line\"\npub let answer (value : I32) : I32 = value + 1");
+    fixture.extra_files.push(fixture.root.join("generated.rs"));
+    let output = fixture.command(&["--emit-rust", "Example.arem", "-o", "generated.rs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rust = fs::read_to_string(fixture.root.join("generated.rs")).unwrap();
+    assert!(!rust.contains("__arem::"));
+    assert!(!rust.contains("__AremType"));
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn reachable_foreign_library_errors_create_no_output_and_report_the_declaration() {
+    let mut fixture = Fixture::new(
+        "open Shared\npub let answer (value : I32) : I32 = let ignored = Shared.call value in value",
+    );
+    fixture.write(
+        "Shared.arem",
+        "open Core.IO\npub foreign call : I32 -> IO<I32> = rust \"std::convert::identity\"",
+    );
+    let output = fixture.command(&["--emit-rust", "Example.arem", "-o", "generated.rs"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Shared.arem:2:"), "{stderr}");
+    assert!(stderr.contains("requires --emit-rust-bin"), "{stderr}");
+    assert!(!fixture.root.join("generated.rs").exists());
+    assert!(output.stdout.is_empty());
+}
 
 #[test]
 fn unknown_trait_bounds_fail_before_creating_emitted_output() {
@@ -38,7 +128,11 @@ impl Fixture {
             NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&root).unwrap();
-        fs::write(root.join("Example.arem"), source).unwrap();
+        fs::write(
+            root.join("Example.arem"),
+            support::hosted_source(source).as_bytes(),
+        )
+        .unwrap();
         Self {
             root,
             extra_files: Vec::new(),
@@ -54,7 +148,7 @@ impl Fixture {
             parent = parent.parent().unwrap();
         }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, source).unwrap();
+        fs::write(&path, support::hosted_source(source).as_bytes()).unwrap();
         self.extra_files.push(path);
     }
 

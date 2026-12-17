@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 trait Combine {
   type Output;

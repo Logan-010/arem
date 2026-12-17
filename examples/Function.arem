@@ -1,0 +1,15 @@
+open Core.IO
+open Std.IO
+open Core.Function
+
+(** Reusable callbacks produce a reusable composition. The intermediate partial
+    owns its first callback and is consumed when the second callback is supplied. *)
+let transformed = compose identity identity
+
+(** Capturing an owned String requires a consuming result function, not an arrow. *)
+let saved = constant "Core.Function"
+
+let main : IO<Unit> =
+  if transformed true && apply identity 42i32 = 42 then
+    print_line (saved ())
+  else pure ()

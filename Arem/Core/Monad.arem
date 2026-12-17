@@ -5,5 +5,7 @@ unopen Core.Prelude
 pub trait Monad {
   type Action<'a>;
   let pure : 'a -> Action<'a>;
+  (** The partial owns the first action and the continuation may consume captures.
+      Both FnOnce layers are required; ordinary arrows would promise reuse. *)
   let bind : Action<'a> -> FnOnce<FnOnce<'a, Action<'b>>, Action<'b>>
 }

@@ -5,6 +5,11 @@ The compiler uses its public `defer` and `unsafe_perform_io` functions as the
 standard foreign-call construction and executable-entry contracts. These functions
 are checked and specialized normally, not replaced by intrinsic implementations.
 
+Portable Core.IO uses core + alloc. Hosted output and Rust IO errors are defined
+in `Std.IO`; programs using them open both modules. Prelude's internal Core.IO
+import does not re-export its names. See [no_std support](no-std.md) for the
+current first-order library backend's portability and ABI limits.
+
 ## Types and abstraction
 
 ```ocaml
@@ -91,6 +96,7 @@ lowering specializes source method bodies, not a public Rust trait ABI.
 
 ```ocaml
 open Core.IO
+open Std.IO
 
 pub foreign type IoError = rust "std::io::Error"
 pub foreign write_file : String -> FnOnce<String, IO<Unit>> =

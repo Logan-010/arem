@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 (** Each application supplies one argument; partial bindings remain polymorphic. *)
 let compose f g value = f (g value)

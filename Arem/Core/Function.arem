@@ -1,0 +1,37 @@
+unopen Core.Prelude
+
+(** Return a value unchanged. Each invocation owns its argument. *)
+pub let identity value = value
+
+(** Apply a reusable function. Supplying the function returns a reusable partial;
+    the function argument itself is passed by value, not implicitly cloned. *)
+pub let apply (function : 'a -> 'b) value = function value
+
+(** Apply a consuming function. The returned partial consumes its captured function. *)
+pub let apply_once (function : FnOnce<'a, 'b>) =
+  fun once value -> function value
+
+(** Compose reusable callbacks, inner first. Supplying inner consumes the partial
+    that owns outer; the completed composition is reusable. *)
+pub let compose (outer : 'b -> 'c) =
+  fun once (inner : 'a -> 'b) ->
+    fun value -> outer (inner value)
+
+(** Compose consuming callbacks. Supplying inner consumes the partial that owns
+    outer; the completed composition consumes both callbacks when invoked. *)
+pub let compose_once (outer : FnOnce<'b, 'c>) =
+  fun once (inner : FnOnce<'a, 'b>) ->
+    fun once value -> outer (inner value)
+
+(** Capture a value and return it when the ignored argument is supplied.
+    The partial is consuming so owned values such as String work without Clone. *)
+pub let constant value = fun once ignored -> value
+
+(** A reusable constant function over a shared reference. The returned reference
+    borrows the original value; Rust validates the owner's lifetime. *)
+pub let constant_ref (value : &'a) ignored = value
+
+(** Reverse the arguments of a reusable curried function. The two returned curry
+    stages consume their captures so the saved second argument may be owned. *)
+pub let flip (function : 'a -> 'b -> 'c) =
+  fun once second first -> function first second

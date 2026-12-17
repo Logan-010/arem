@@ -280,6 +280,61 @@ fn types(checked: &CheckedProject) -> Vec<String> {
         .collect()
 }
 
+fn source_module_count(checked: &CheckedProject) -> usize {
+    checked
+        .project
+        .modules
+        .keys()
+        .filter(|path| path.is_absolute())
+        .count()
+}
+
+#[test]
+fn bundled_std_is_reserved_and_does_not_leak_hosted_names_into_core() {
+    let fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Std.IO\nlet output = print_line \"hosted\"",
+        ),
+        ("Std/IO.arem", "this is not valid Arem"),
+    ]);
+    let checked = fixture.check().unwrap();
+    assert!(
+        checked
+            .project
+            .modules
+            .contains_key(&PathBuf::from("Std/IO.arem"))
+    );
+    for source in [
+        "open Core.IO\nlet output = print_line \"not portable\"",
+        "open Core.IO\nlet error (value : IoError) = value",
+    ] {
+        assert!(aremc::check(source).is_err());
+    }
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Std.Unknown"),
+        ("Std/Unknown.arem", "pub let value = true"),
+    ]);
+    assert!(
+        fixture
+            .check()
+            .unwrap_err()
+            .diagnostic
+            .message
+            .contains("unknown Std module")
+    );
+    for module in aremc::stdlib::STD_MODULES {
+        let name = module
+            .name
+            .iter()
+            .map(|part| (*part).to_owned())
+            .collect::<Vec<_>>();
+        let checked = aremc::project::check_bundled(&name).unwrap();
+        assert_eq!(checked.project.entry, PathBuf::from(module.path));
+        assert!(aremc::project::check_core(&name).is_err());
+    }
+}
+
 #[test]
 fn imports_values_and_full_qualified_names() {
     let fixture = Fixture::new(&[
@@ -294,7 +349,7 @@ fn imports_values_and_full_qualified_names() {
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["I32"]);
-    assert_eq!(checked.project.modules.len(), 6);
+    assert_eq!(source_module_count(&checked), 2);
     assert_eq!(checked.project.order.last(), Some(&checked.project.entry));
 }
 
@@ -310,7 +365,7 @@ fn child_imports_use_directory_paths_without_loading_parent_files() {
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["Bool", "Bool"]);
-    assert_eq!(checked.project.modules.len(), 6);
+    assert_eq!(source_module_count(&checked), 2);
     assert!(
         !checked
             .project
@@ -333,7 +388,7 @@ fn nested_imports_resolve_from_the_fixed_source_root() {
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["I32"]);
-    assert_eq!(checked.project.modules.len(), 7);
+    assert_eq!(source_module_count(&checked), 3);
 }
 
 #[test]
@@ -374,6 +429,8 @@ fn diamond_imports_are_loaded_once_in_deterministic_dependency_order() {
             "Bool.arem",
             "Cmp.arem",
             "Num.arem",
+            "Monad.arem",
+            "IO.arem",
             "Prelude.arem",
             "Shared.arem",
             "Left.arem",
@@ -602,8 +659,10 @@ fn rust_imports_do_not_load_arem_files_or_acquire_guessed_types() {
         load(&fixture.path("Main.arem"), None)
             .unwrap()
             .modules
-            .len(),
-        5
+            .keys()
+            .filter(|path| path.is_absolute())
+            .count(),
+        1
     );
     assert!(
         fixture
@@ -628,7 +687,7 @@ fn aliases_to_the_same_file_are_loaded_once() {
     fixture.symlink("Original.arem", "Alias.arem");
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["I32", "Bool"]);
-    assert_eq!(checked.project.modules.len(), 6);
+    assert_eq!(source_module_count(&checked), 2);
 }
 
 #[cfg(unix)]
@@ -652,7 +711,7 @@ fn bundled_core_modules_load_without_a_local_standard_library() {
     )]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["I32", "Bool", "I32"]);
-    assert_eq!(checked.project.modules.len(), 5);
+    assert_eq!(source_module_count(&checked), 1);
     assert!(!fixture.path("Core").exists());
     assert!(
         checked
@@ -703,7 +762,7 @@ fn project_files_cannot_shadow_the_reserved_core_namespace() {
     ]);
     let checked = fixture.check().unwrap();
     assert_eq!(types(&checked), ["I32"]);
-    assert_eq!(checked.project.modules.len(), 5);
+    assert_eq!(source_module_count(&checked), 1);
     assert!(
         !checked
             .project
@@ -804,7 +863,7 @@ fn renaming_arem_core_does_not_rewrite_rusts_core_crate_name() {
             .unwrap()
             .modules
             .len(),
-        5
+        7
     );
     assert!(
         fixture

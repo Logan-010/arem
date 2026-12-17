@@ -3,6 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -41,7 +42,7 @@ impl Fixture {
     }
     fn write(&mut self, name: &str, source: &str) {
         let path = self.root.join(name);
-        fs::write(&path, source).unwrap();
+        fs::write(&path, support::hosted_source(source).as_bytes()).unwrap();
         self.files.insert(path);
     }
     fn command(&self, arguments: &[&str]) -> Output {

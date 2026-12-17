@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 foreign write_file : String -> FnOnce<String, IO<Unit>> =
   rust "std::fs::write" throws IoError

@@ -309,7 +309,7 @@ fn inferred_core_docs_use_canonical_names_without_local_core_sources() {
 #[test]
 fn checked_docs_never_execute_actions_or_unsafe_initializers() {
     let fixture = Fixture::new();
-    fixture.source("open Core.IO\nlet danger = unsafe_perform_io (print_line \"DO NOT EXECUTE\")\nlet rec loop value = loop value\nlet main : IO<Unit> = print_line \"ALSO DEFERRED\"");
+    fixture.source("open Core.IO\nopen Std.IO\nlet danger = unsafe_perform_io (print_line \"DO NOT EXECUTE\")\nlet rec loop value = loop value\nlet main : IO<Unit> = print_line \"ALSO DEFERRED\"");
     let output = fixture.command(&["--infer", "Example.arem", "-o", "docs"]);
     assert!(
         output.status.success(),
@@ -473,4 +473,55 @@ fn bundled_io_declaration_docs_preserve_opacity_and_document_the_foreign_interfa
     assert!(html.contains("aria-label=\"Inferred signature\""));
     assert!(!fixture.root.join("Core").exists());
     assert!(!html.contains("IO of FnOnce"));
+}
+
+#[test]
+fn bundled_function_documentation_shows_reusable_and_consuming_contracts() {
+    let fixture = Fixture::new();
+    let output = fixture.command(&["--infer", "--core", "Core.Function", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    for name in [
+        "identity",
+        "apply",
+        "apply_once",
+        "compose",
+        "compose_once",
+        "constant",
+        "constant_ref",
+        "flip",
+    ] {
+        assert!(html.contains(&format!("<h2>{name}</h2>")));
+    }
+    assert!(html.contains("Each invocation owns its argument"));
+    assert!(html.contains("the completed composition is reusable"));
+    assert!(html.contains("FnOnce&lt;"));
+    assert!(!fixture.root.join("Core").exists());
+}
+
+#[test]
+fn bundled_std_io_documentation_is_available_without_local_sources() {
+    let fixture = Fixture::new();
+    let output = fixture.command(&["--infer", "--std", "Std.IO", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    assert!(html.contains("print_line"));
+    assert!(html.contains("IoError"));
+    assert!(html.contains("std::io::Error"));
+    for args in [
+        vec!["--std", "Core.IO"],
+        vec!["--core", "Std.IO"],
+        vec!["--std", "Std.Unknown"],
+    ] {
+        assert!(!fixture.command(&args).status.success());
+    }
+    assert!(!fixture.root.join("Std").exists());
 }

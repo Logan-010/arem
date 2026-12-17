@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 use aremc::executable::emit_rust_bin;
 use aremc::project::check_file;
@@ -11,9 +12,9 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 #[test]
 fn selective_imports_and_unopen_compile_with_definition_site_scopes() {
     let mut fixture = Fixture::new(
-        "open Core.IO (print_line)\nopen Library (Box, Box (Box), render)\nlet first = Box \"selected\"\nlet captured value = render value\nunopen Library (Box, Box (Box), render)\nlet second = Library.Box \"qualified\"\nlet render value = print_line \"local\"\nunopen Library\nlet main = let* _ = captured first in let* _ = Library.render second in render ()",
+        "open Std.IO (print_line)\nopen Library (Box, Box (Box), render)\nlet first = Box \"selected\"\nlet captured value = render value\nunopen Library (Box, Box (Box), render)\nlet second = Library.Box \"qualified\"\nlet render value = print_line \"local\"\nunopen Library\nlet main = let* _ = captured first in let* _ = Library.render second in render ()",
     );
-    fixture.write("Library.arem", "open Core.IO (print_line)\npub type Box<'a> = Box of 'a\npub let render action = match action with | Box value -> print_line value");
+    fixture.write("Library.arem", "open Std.IO (print_line)\npub type Box<'a> = Box of 'a\npub let render action = match action with | Box value -> print_line value");
     fixture.stdout("selected\nqualified\nlocal\n");
 }
 
@@ -318,7 +319,7 @@ impl Fixture {
 
     fn write(&mut self, name: &str, source: &str) {
         let path = self.root.join(name);
-        fs::write(&path, source).unwrap();
+        fs::write(&path, support::hosted_source(source).as_bytes()).unwrap();
         self.files.push(path);
     }
 

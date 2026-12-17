@@ -73,6 +73,7 @@ consuming, deferred console-output actions and Monad-dispatched `let*`. See
 
 ```ocaml
 open Core.IO
+open Std.IO
 
 let main : IO<Unit> =
   let* _ = print_line "Hello" in
@@ -114,6 +115,29 @@ used at multiple types. Strict initializer prefixes run once, not once per type
 specialization. `fun once` and nested `FnOnce` types support consuming curry stages
 without hidden cloning. See [higher-order semantics](docs/higher-order.md) and
 [the runnable example](examples/HigherOrder.arem).
+
+`open Core.Function` now provides `identity`, `apply`, `apply_once`, `compose`,
+`compose_once`, `constant`, `constant_ref`, and `flip` as ordinary bundled Arem
+source. Reusable callbacks use arrows; saved stages that move owned captures use
+FnOnce explicitly. Function helpers require an explicit import. See [the combinator contracts](docs/function.md)
+and [the runnable library example](examples/Function.arem).
+
+### Portable Core and hosted Std
+
+`Core` uses Rust `core` plus optional `alloc`, not hosted `std`. `Core.Prelude`
+opens portable `Core.IO` internally; opens do not re-export names, so explicitly
+open `Core.IO` for IO operations and `Std.IO` for `print_line`/`IoError`.
+
+Emit a portable first-order Rust library with:
+
+```sh
+cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
+rustc --edition=2024 --crate-type=rlib library.rs
+```
+
+Live String code uses `alloc`; scalar-only output does not. This does not extend
+the existing library ABI to higher-order functions, records, or IO. Hosted
+executables still use `--emit-rust-bin`. See [no_std support](docs/no-std.md).
 
 ### Documentation
 
@@ -271,7 +295,7 @@ updates, but their public fields remain accessible. Record fields may contain
 private named types without exporting those names. See [record semantics](docs/records.md)
 and [the runnable example](examples/Records.arem), emitted with `--emit-rust-bin`.
 
-Imports support selectors: `open Core.IO (IO, print_line)` imports a type and a
+Imports support selectors: `open Core.IO (IO, pure)` imports a type and a
 function; `open Library (Box (Box))` imports only the wrapper constructor.
 `unopen` uses the same syntax to hide selected unqualified imports, for example
 `unopen Core.Prelude (abs)`. Qualified access remains available.

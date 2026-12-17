@@ -1,4 +1,4 @@
-open Core.IO (print_line)
+open Std.IO (print_line)
 open Core.Result (Result, Result (Ok, Err), map)
 
 let describe number = if number = 42 then "the answer" else "another number"

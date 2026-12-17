@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 use aremc::project::check_file;
 
@@ -33,7 +34,7 @@ impl Fixture {
 
     fn write(&mut self, name: &str, source: &str) {
         let path = self.root.join(name);
-        fs::write(&path, source).unwrap();
+        fs::write(&path, support::hosted_source(source).as_bytes()).unwrap();
         self.files.push(path);
     }
 

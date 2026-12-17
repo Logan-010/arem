@@ -1,0 +1,3 @@
+unopen Core.Prelude
+
+-- Hosted standard-library namespace. Open child modules explicitly.

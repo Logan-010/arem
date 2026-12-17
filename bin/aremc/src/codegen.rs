@@ -33,10 +33,20 @@ impl Function {
 enum Symbol {
     Function(Function),
     Local(String),
+    Unsupported(UnsupportedDeclaration),
 }
 
+#[derive(Clone)]
+struct UnsupportedDeclaration {
+    module: PathBuf,
+    span: Span,
+}
+
+const DECLARATION_LIMIT: &str =
+    "type, trait, and foreign declaration emission currently requires --emit-rust-bin";
+
 type Environment = BTreeMap<String, Symbol>;
-type Exports = BTreeMap<String, Function>;
+type Exports = BTreeMap<String, Symbol>;
 
 struct Definition<'a> {
     source: &'a SourceModule,
@@ -51,6 +61,36 @@ struct Definition<'a> {
 /// lowered. Checking still precedes reachability, and top-level values remain
 /// unsupported rather than being discarded as if initialization were effect-free.
 pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
+    emit_library(checked, false)
+}
+
+/// Emit a no_std crate for the same first-order subset. Live String code uses
+/// alloc; scalar-only libraries do not introduce an allocation dependency.
+pub fn emit_rust_no_std(checked: &CheckedProject) -> Result<String, ProjectError> {
+    for path in &checked.project.order {
+        let source = &checked.project.modules[path];
+        if crate::stdlib::by_path(path).is_some_and(|module| module.name.first() == Some(&"Std")) {
+            return Err(source.error(error(
+                Span { start: 0, end: 0 },
+                "Std modules are unavailable in --no-std mode",
+            )));
+        }
+        for item in &source.syntax.items {
+            let rust = match item {
+                Item::Type(declaration) => declaration.rust.as_deref(),
+                Item::Trait(declaration) => declaration.rust.as_deref(),
+                Item::Foreign(declaration) => Some(declaration.rust.as_str()),
+                _ => None,
+            };
+            if rust.is_some_and(|path| path.starts_with("std::")) {
+                return Err(source.error(error(item.span(), "Rust std paths are unavailable in --no-std mode; use core/alloc or hosted emission")));
+            }
+        }
+    }
+    emit_library(checked, true)
+}
+
+fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
     let mut exports_by_file: BTreeMap<PathBuf, Exports> = BTreeMap::new();
     let mut definitions = BTreeMap::new();
     // Collect resolved definition-site environments first. Using source names
@@ -59,7 +99,11 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
         let source = &checked.project.modules[path];
         let mut environment = Environment::new();
         let mut exports = Exports::new();
-        let mut signatures = checked.modules[path].bindings.iter();
+        let signatures: BTreeMap<_, _> = checked.modules[path]
+            .bindings
+            .iter()
+            .map(|binding| (binding.span, binding))
+            .collect();
         let collected = (|| -> Result<(), Diagnostic> {
             for (binding_id, item) in source.syntax.items.iter().enumerate() {
                 match item {
@@ -75,29 +119,61 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
                         ..
                     } => {
                         let dependency = &source.dependencies[import_path];
-                        for (name, function) in &exports_by_file[dependency] {
+                        for (name, symbol) in &exports_by_file[dependency] {
                             if checked.modules[path].import_values[span].contains(name) {
-                                environment.insert(name.clone(), Symbol::Function(*function));
+                                environment.insert(name.clone(), symbol.clone());
                             }
                             environment.insert(
                                 format!("{}.{name}", import_path.join(".")),
-                                Symbol::Function(*function),
+                                symbol.clone(),
                             );
                         }
                     }
                     Item::Open { span, .. } => {
                         return Err(error(*span, "Rust import emission is not implemented yet"));
                     }
-                    Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_) => {
+                    Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_)
+                        if path == &checked.project.entry =>
+                    {
+                        return Err(error(item.span(), DECLARATION_LIMIT));
+                    }
+                    Item::Impl(implementation) if implementation.foreign => {
+                        // Evidence must be validated by Rust even if unused. The
+                        // library backend cannot currently emit those adapters.
                         return Err(error(
                             item.span(),
-                            "type, trait, and foreign declaration emission currently requires --emit-rust-bin",
+                            "foreign implementation evidence requires --emit-rust-bin even when unused; Rust validation cannot be silently discarded",
                         ));
                     }
+                    Item::Type(declaration) => {
+                        for constructor in &declaration.constructors {
+                            let symbol = Symbol::Unsupported(UnsupportedDeclaration {
+                                module: path.clone(),
+                                span: declaration.span,
+                            });
+                            environment.insert(constructor.name.clone(), symbol.clone());
+                            if declaration.public && !declaration.opaque {
+                                exports.insert(constructor.name.clone(), symbol);
+                            } else {
+                                exports.remove(&constructor.name);
+                            }
+                        }
+                    }
+                    Item::Foreign(declaration) => {
+                        let symbol = Symbol::Unsupported(UnsupportedDeclaration {
+                            module: path.clone(),
+                            span: declaration.span,
+                        });
+                        environment.insert(declaration.name.clone(), symbol.clone());
+                        if declaration.public {
+                            exports.insert(declaration.name.clone(), symbol);
+                        } else {
+                            exports.remove(&declaration.name);
+                        }
+                    }
+                    Item::Trait(_) | Item::Impl(_) => (),
                     Item::Let(binding) => {
-                        let signature = signatures
-                            .next()
-                            .expect("checked binding for each source binding");
+                        let signature = signatures[&binding.span];
                         if path == &checked.project.entry && binding.name == "main" {
                             return Err(error(
                                 binding.span,
@@ -129,7 +205,7 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
                         );
                         environment.insert(binding.name.clone(), Symbol::Function(function));
                         if binding.public {
-                            exports.insert(binding.name.clone(), function);
+                            exports.insert(binding.name.clone(), Symbol::Function(function));
                         } else {
                             exports.remove(&binding.name);
                         }
@@ -142,9 +218,18 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
         exports_by_file.insert(path.clone(), exports);
     }
 
-    let roots = &exports_by_file[&checked.project.entry];
+    let roots: BTreeMap<_, _> = exports_by_file[&checked.project.entry]
+        .iter()
+        .filter_map(|(name, symbol)| {
+            if let Symbol::Function(function) = symbol {
+                Some((name.clone(), *function))
+            } else {
+                None
+            }
+        })
+        .collect();
     let mut public_exports = Vec::new();
-    for (name, function) in roots {
+    for (name, function) in &roots {
         let definition = &definitions[function];
         let rust_name = export_name(name, definition.binding.span)
             .map_err(|diagnostic| definition.source.error(diagnostic))?;
@@ -152,6 +237,7 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
     }
     let mut pending: BTreeSet<_> = roots.values().copied().collect();
     let mut compiled = BTreeMap::new();
+    let mut uses_alloc = false;
     while let Some(function) = pending.pop_first() {
         if compiled.contains_key(&function) {
             continue;
@@ -161,15 +247,22 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
             next_local: 0,
             calls: BTreeSet::new(),
             expression_types: &checked.modules[&definition.source.path].expression_types,
+            unsupported: None,
+            no_std,
+            uses_alloc: false,
         };
-        let code = generator
-            .function(
-                definition.binding,
-                definition.ty,
-                &function,
-                &definition.environment,
-            )
-            .map_err(|diagnostic| definition.source.error(diagnostic))?;
+        let generated = generator.function(
+            definition.binding,
+            definition.ty,
+            &function,
+            &definition.environment,
+        );
+        if let Some(declaration) = &generator.unsupported {
+            return Err(checked.project.modules[&declaration.module]
+                .error(error(declaration.span, DECLARATION_LIMIT)));
+        }
+        let code = generated.map_err(|diagnostic| definition.source.error(diagnostic))?;
+        uses_alloc |= generator.uses_alloc;
         compiled.insert(function, code);
         for callee in generator.calls {
             if !compiled.contains_key(&callee) {
@@ -179,6 +272,13 @@ pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
     }
 
     let mut output = "// Generated by aremc. Do not edit.\n\n".to_owned();
+    if no_std {
+        output.push_str("#![no_std]\n");
+        if uses_alloc {
+            output.push_str("extern crate alloc;\n");
+        }
+        output.push('\n');
+    }
     let mut current_module = None;
     // Stable source order, not traversal order, makes output deterministic and
     // keeps one Rust module per live source module. Entire dead modules disappear.
@@ -229,7 +329,7 @@ fn export_name(name: &str, span: Span) -> Result<String, Diagnostic> {
     Ok(format!("r#{name}"))
 }
 
-fn native_type(ty: &Type, span: Span) -> Result<String, Diagnostic> {
+fn native_type(ty: &Type, span: Span, no_std: bool) -> Result<String, Diagnostic> {
     match ty {
         Type::Variable(_) => Err(error(
             span,
@@ -240,8 +340,9 @@ fn native_type(ty: &Type, span: Span) -> Result<String, Diagnostic> {
             "higher-order function types are not supported by the initial Rust backend",
         )),
         Type::Named { name, arguments } if name == "@ref" => {
-            Ok(format!("&{}", native_type(&arguments[0], span)?))
+            Ok(format!("&{}", native_type(&arguments[0], span, no_std)?))
         }
+        Type::Named { name, arguments } if no_std && name == "String" && arguments.is_empty() => Ok("::alloc::string::String".into()),
         Type::Named { name, arguments } if arguments.is_empty() => {
             crate::stdlib::builtin_type(name)
                 .and_then(|ty| ty.native_rust)
@@ -249,13 +350,13 @@ fn native_type(ty: &Type, span: Span) -> Result<String, Diagnostic> {
                 .ok_or_else(|| {
                     error(
                         span,
-                        format!("type `{ty}` is not supported by the initial Rust backend"),
+                        format!("type `{ty}` is not supported by the initial Rust backend; source-defined types require --emit-rust-bin"),
                     )
                 })
         }
         _ => Err(error(
             span,
-            format!("type `{ty}` is not supported by the initial Rust backend"),
+            format!("type `{ty}` is not supported by the initial Rust backend; source-defined types require --emit-rust-bin"),
         )),
     }
 }
@@ -264,9 +365,29 @@ struct Generator<'a> {
     next_local: usize,
     calls: BTreeSet<Function>,
     expression_types: &'a BTreeMap<Span, Type>,
+    unsupported: Option<UnsupportedDeclaration>,
+    no_std: bool,
+    uses_alloc: bool,
 }
 
 impl Generator<'_> {
+    fn native_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
+        fn allocated(ty: &Type) -> bool {
+            match ty {
+                Type::Named { name, arguments } => {
+                    name == "String" || arguments.iter().any(allocated)
+                }
+                Type::Function(a, b) => allocated(a) || allocated(b),
+                Type::Variable(_) => false,
+            }
+        }
+        self.uses_alloc |= allocated(ty);
+        native_type(ty, span, self.no_std)
+    }
+    fn unsupported(&mut self, declaration: &UnsupportedDeclaration) -> Diagnostic {
+        self.unsupported = Some(declaration.clone());
+        error(declaration.span, DECLARATION_LIMIT)
+    }
     fn local(&mut self) -> String {
         let name = format!("__arem_local_{}", self.next_local);
         self.next_local += 1;
@@ -290,7 +411,7 @@ impl Generator<'_> {
                     "expected an inferred function signature",
                 ));
             };
-            let rust_type = native_type(argument, parameter.span)?;
+            let rust_type = self.native_type(argument, parameter.span)?;
             let name = self.local();
             parameters.push(format!("{name}: {rust_type}"));
             if parameter.name != "_" {
@@ -298,7 +419,7 @@ impl Generator<'_> {
             }
             result_type = result;
         }
-        let result_type = native_type(result_type, binding.span)?;
+        let result_type = self.native_type(result_type, binding.span)?;
         let body = self.expression(&binding.value, &local)?;
         Ok(format!(
             "    pub fn __arem_binding_{}({}) -> {result_type} {{\n        {body}\n    }}\n",
@@ -323,7 +444,13 @@ impl Generator<'_> {
                     .map_err(|message| error(span, message))
             }
             ExprKind::Boolean(value) => Ok(value.to_string()),
-            ExprKind::String(value) => Ok(format!("::std::string::String::from({value:?})")),
+            ExprKind::String(value) => {
+                self.uses_alloc = true;
+                Ok(format!(
+                    "::{}::string::String::from({value:?})",
+                    if self.no_std { "alloc" } else { "std" }
+                ))
+            }
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
@@ -332,9 +459,13 @@ impl Generator<'_> {
                     span,
                     "first-class function values and partial applications are not supported by the initial Rust backend",
                 )),
+                Some(Symbol::Unsupported(declaration)) => Err(self.unsupported(declaration)),
                 None => Err(error(
                     span,
-                    format!("cannot lower value `{}`", path.join(".")),
+                    format!(
+                        "cannot lower trait or imported value `{}`; use --emit-rust-bin",
+                        path.join(".")
+                    ),
                 )),
             },
             ExprKind::Apply { .. } => self.application(expression, environment),
@@ -356,7 +487,7 @@ impl Generator<'_> {
             | ExprKind::LetBind { .. }
             | ExprKind::Match { .. } => Err(error(
                 expression.span,
-                "let* bind sugar and matching require the executable backend (--emit-rust-bin)",
+                "records, let* bind sugar, and matching require the executable backend (--emit-rust-bin)",
             )),
             ExprKind::Function { .. } => Err(error(
                 span,
@@ -457,11 +588,21 @@ impl Generator<'_> {
                 "only named, fully applied function calls are supported by the initial Rust backend",
             ));
         };
-        let Some(Symbol::Function(function)) = environment.get(&path.join(".")) else {
-            return Err(error(
-                callee.span,
-                "higher-order calls are not supported by the initial Rust backend",
-            ));
+        let function = match environment.get(&path.join(".")) {
+            Some(Symbol::Function(function)) => function,
+            Some(Symbol::Unsupported(declaration)) => return Err(self.unsupported(declaration)),
+            Some(Symbol::Local(_)) => {
+                return Err(error(
+                    callee.span,
+                    "higher-order calls are not supported by the initial Rust backend",
+                ));
+            }
+            None => {
+                return Err(error(
+                    callee.span,
+                    "trait method calls require the executable backend (--emit-rust-bin)",
+                ));
+            }
         };
         if arguments.len() != function.arity {
             return Err(error(

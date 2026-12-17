@@ -3,11 +3,302 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 use aremc::codegen::emit_rust;
 use aremc::project::{ProjectError, check_file};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+
+#[test]
+fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
+    for (source, assertions, allocated) in [
+        (
+            "pub let magnitude (value : I32) : I32 = abs value",
+            "assert_eq!(arem_sample::magnitude(-42), 42);",
+            false,
+        ),
+        (
+            "pub let text (_ : Unit) : String = \"portable\"\npub let identity (value : String) : String = value",
+            "assert_eq!(arem_sample::identity(arem_sample::text(())), \"portable\");",
+            true,
+        ),
+        (
+            "let dead (_ : Unit) : String = \"unused\"\npub let identity (value : I32) : I32 = value",
+            "assert_eq!(arem_sample::identity(42), 42);",
+            false,
+        ),
+        (
+            "pub let identity (value : String) : String = value",
+            "assert_eq!(arem_sample::identity(String::from(\"owned\")), \"owned\");",
+            true,
+        ),
+    ] {
+        let mut fixture = Fixture::new(&[("Main.arem", source)]);
+        let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+        let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+        assert!(rust.contains("#![no_std]"));
+        assert_eq!(rust.contains("extern crate alloc;"), allocated, "{rust}");
+        assert!(!rust.contains("std::"));
+        fixture.write("generated.rs", &rust);
+        fixture.rustc(
+            "generated.rs",
+            &["--crate-type=rlib", "--crate-name=arem_sample"],
+            "libarem_sample.rlib",
+        );
+        fixture.write("consumer.rs", &format!("fn main() {{ {assertions} }}"));
+        fixture.rustc(
+            "consumer.rs",
+            &["--extern", "arem_sample=libarem_sample.rlib"],
+            "consumer",
+        );
+        succeeds(
+            Command::new(fixture.root.join("consumer"))
+                .output()
+                .unwrap(),
+        );
+    }
+}
+
+#[test]
+fn portable_callable_and_exception_runtime_compiles_without_std() {
+    let mut fixture =
+        Fixture::new(&[("Main.arem", "pub let identity (value : I32) : I32 = value")]);
+    fixture.write(
+        "portable.rs",
+        &format!(
+            "#![no_std]\nextern crate alloc;\n{}",
+            include_str!("../src/core_runtime.rs.txt")
+        ),
+    );
+    fixture.rustc(
+        "portable.rs",
+        &["--crate-type=rlib", "--crate-name=portable"],
+        "libportable.rlib",
+    );
+    fixture.write("consumer.rs", "fn main() { let action: portable::Once<'_, (), i32> = Box::new(|()| Err(portable::Thrown::foreign(42i32, \"test\"))); let handler = Box::new(|value: i32| Ok(value + 1)); assert_eq!(portable::catch_typed(action, handler).ok(), Some(43)); }");
+    fixture.rustc(
+        "consumer.rs",
+        &["--extern", "portable=libportable.rlib"],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn no_std_rejects_loaded_hosted_modules_and_explicit_std_mappings_even_if_unused() {
+    for source in [
+        "open Std\npub let identity (value : I32) : I32 = value",
+        "open Std.IO\npub let identity (value : I32) : I32 = value",
+        "foreign type Error = rust \"std::io::Error\"\npub let identity (value : I32) : I32 = value",
+        "open Core.IO\nforeign output : String -> IO<Unit> = rust \"std::mem::drop\"\npub let identity (value : I32) : I32 = value",
+    ] {
+        let fixture = Fixture::new(&[("Main.arem", source)]);
+        let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+        let error = aremc::codegen::emit_rust_no_std(&checked).unwrap_err();
+        assert!(error.diagnostic.message.contains("--no-std"), "{error}");
+    }
+}
+
+#[test]
+fn default_prelude_io_dependencies_do_not_force_io_into_pure_rust_libraries() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        "pub let answer (value : I32) : I32 = value + 1",
+    )]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    assert!(
+        checked
+            .project
+            .modules
+            .contains_key(&PathBuf::from("Core/IO.arem"))
+    );
+    let rust = fixture.emit().unwrap();
+    assert_eq!(rust.matches("mod __arem_module_").count(), 1);
+    assert!(!rust.contains("__AremType"));
+    assert!(!rust.contains("__arem::Outcome"));
+    succeeds(fixture.run("assert_eq!(generated::answer(41), 42);", true));
+}
+
+#[test]
+fn pure_functions_in_mixed_dependencies_do_not_need_unused_declarations() {
+    let mut fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let answer (value : I32) : I32 = Shared.after value",
+        ),
+        (
+            "Shared.arem",
+            "open Core.IO\npub type Box<'a> = Box of 'a\npub trait Marker {}\nimpl Marker for I32 {}\npub let before (value : I32) : I32 = value + 1\npub foreign read : String -> IO<String> = rust \"std::fs::read_to_string\" throws IoError\npub let after (value : I32) : I32 = before value + 1",
+        ),
+    ]);
+    succeeds(fixture.run("assert_eq!(generated::answer(40), 42);", true));
+}
+
+#[test]
+fn unused_mixed_dependencies_cannot_hide_strict_top_level_initializers() {
+    for initializer in [
+        "let strict = unsafe_perform_io (print_line \"do not discard\")",
+        "let action = print_line \"deferred but still initialized\"",
+        "let value = 42i32",
+    ] {
+        let source = format!("open Core.IO\npub type Record = {{ value: I32 }}\n{initializer}");
+        let fixture = Fixture::new(&[
+            (
+                "Main.arem",
+                "open Shared\npub let answer (value : I32) : I32 = value + 1",
+            ),
+            ("Shared.arem", &source),
+        ]);
+        let error = fixture.emit().unwrap_err();
+        assert!(error.path.ends_with("Shared.arem"));
+        assert!(
+            error.diagnostic.message.contains("top-level values"),
+            "{error}"
+        );
+        assert!(
+            error.source.as_ref().unwrap()[error.diagnostic.span.start..].starts_with(initializer)
+        );
+    }
+}
+
+#[test]
+fn unused_foreign_implementation_evidence_is_never_silently_discarded() {
+    for target in ["Error", "I32"] {
+        let source = format!(
+            "unopen Core.Prelude\npub pure foreign trait Clone = rust \"core::clone::Clone\" {{ let clone : &Self -> Self }}\nforeign type Error = rust \"std::io::Error\"\nforeign impl Clone for {target} {{}}"
+        );
+        let fixture = Fixture::new(&[
+            (
+                "Main.arem",
+                "open Shared\npub let answer (value : I32) : I32 = value + 1",
+            ),
+            ("Shared.arem", &source),
+        ]);
+        let error = fixture.emit().unwrap_err();
+        assert!(error.path.ends_with("Shared.arem"));
+        assert!(
+            error.diagnostic.message.contains("even when unused"),
+            "{error}"
+        );
+        assert!(error.diagnostic.message.contains("--emit-rust-bin"));
+        assert!(
+            error.source.as_ref().unwrap()[error.diagnostic.span.start..]
+                .starts_with("foreign impl")
+        );
+    }
+}
+
+#[test]
+fn reachable_unsupported_foreign_values_cannot_resolve_to_shadowed_old_functions() {
+    let fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let answer (value : I32) : I32 = let ignored = Shared.operation value in value",
+        ),
+        (
+            "Shared.arem",
+            "open Core.IO\npub let operation (value : I32) : I32 = value + 100\npub foreign operation : I32 -> IO<I32> = rust \"std::convert::identity\"",
+        ),
+    ]);
+    let error = fixture.emit().unwrap_err();
+    assert!(error.path.ends_with("Shared.arem"));
+    assert!(
+        error
+            .diagnostic
+            .message
+            .contains("requires --emit-rust-bin")
+    );
+    assert!(
+        error.source.as_ref().unwrap()[error.diagnostic.span.start..]
+            .starts_with("pub foreign operation")
+    );
+}
+
+#[test]
+fn reachable_unsupported_constructors_cannot_resolve_to_shadowed_old_functions() {
+    let fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let answer (value : I32) : I32 = let ignored = Shared.Build value in value",
+        ),
+        (
+            "Shared.arem",
+            "pub let Build (value : I32) : I32 = value + 100\npub type Box = Build of I32",
+        ),
+    ]);
+    let error = fixture.emit().unwrap_err();
+    assert!(error.path.ends_with("Shared.arem"));
+    assert!(
+        error
+            .diagnostic
+            .message
+            .contains("requires --emit-rust-bin")
+    );
+    assert!(
+        error.source.as_ref().unwrap()[error.diagnostic.span.start..].starts_with("pub type Box")
+    );
+}
+
+#[test]
+fn earlier_function_captures_survive_later_foreign_or_constructor_shadowing() {
+    for source in [
+        "open Core.IO\npub let operation (value : I32) : I32 = value + 1\npub let before (value : I32) : I32 = operation value\npub foreign operation : I32 -> IO<I32> = rust \"std::convert::identity\"",
+        "pub let operation (value : I32) : I32 = value + 1\npub let before (value : I32) : I32 = operation value\npub type Box = operation of I32",
+    ] {
+        let mut fixture = Fixture::new(&[
+            (
+                "Main.arem",
+                "open Shared\npub let answer (value : I32) : I32 = Shared.before value",
+            ),
+            ("Shared.arem", source),
+        ]);
+        succeeds(fixture.run("assert_eq!(generated::answer(41), 42);", true));
+    }
+}
+
+#[test]
+fn reachable_trait_calls_in_dependencies_are_diagnosed_at_the_calling_source() {
+    let fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let answer (value : I32) : I32 = Shared.call value",
+        ),
+        (
+            "Shared.arem",
+            "pub trait Step { let step : Self -> Self }\nimpl Step for I32 { let step value = value + 1 }\npub let call (value : I32) : I32 = Step.step value",
+        ),
+    ]);
+    let error = fixture.emit().unwrap_err();
+    assert!(error.path.ends_with("Shared.arem"));
+    assert!(
+        error.diagnostic.message.contains("trait method calls"),
+        "{error}"
+    );
+    assert!(error.diagnostic.message.contains("--emit-rust-bin"));
+}
+
+#[test]
+fn reachable_dependency_record_construction_still_requires_executable_emission() {
+    let fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let answer (value : I32) : I32 = Shared.call value",
+        ),
+        (
+            "Shared.arem",
+            "pub type Record = { value: I32 }\npub let call (value : I32) : I32 = let ignored = { value = value } in value",
+        ),
+    ]);
+    let error = fixture.emit().unwrap_err();
+    assert!(error.path.ends_with("Shared.arem"));
+    assert!(error.diagnostic.message.contains("records"), "{error}");
+    assert!(error.diagnostic.message.contains("--emit-rust-bin"));
+}
 
 #[test]
 fn selective_opens_and_unopens_preserve_native_library_resolution() {
@@ -64,7 +355,7 @@ impl Fixture {
             parent = parent.parent().unwrap();
         }
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, contents).unwrap();
+        fs::write(&path, support::hosted_source(contents).as_bytes()).unwrap();
         self.files.insert(path);
     }
 

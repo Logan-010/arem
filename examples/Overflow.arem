@@ -1,4 +1,5 @@
 open Core.IO
+open Std.IO
 
 -- Compile the generated Rust with -C overflow-checks=on or off.
 -- This function panics at 255u8 with checks on, and returns 0u8 with checks off.

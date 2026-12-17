@@ -1,0 +1,56 @@
+# Portable Core and hosted Std
+
+Arem `Core` sources depend on Rust `core` and, where needed, `alloc`, never
+hosted `std`. These are bundled Arem modules, not a separately built Rust core
+crate. The compiler itself remains a hosted program.
+
+`Core.IO` retains the opaque IO type, `defer`, `pure`, `bind`, `catch`, and
+`unsafe_perform_io`. Its boxed callable and typed exception support uses core +
+alloc. Hosted `print_line` and `IoError` now live in `Std.IO`:
+
+```ocaml
+open Core.IO
+open Std.IO
+
+let main : IO<Unit> = print_line "hosted output"
+```
+
+`Core.Prelude` opens `Core.IO` internally. Ordinary opens do not re-export names,
+so the Prelude's forwarding values remain `not`, `min`, `max`, `abs`, and
+`signum`; programs still open IO explicitly. Std is not implicitly imported.
+Both PascalCase namespaces are reserved for bundled modules. Core-to-Std imports
+and hosted Rust declaration paths in Core are rejected.
+
+## Emit a no_std library
+
+```sh
+cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
+rustc --edition=2024 --crate-type=rlib library.rs
+```
+
+The generated crate has `#![no_std]`. Live String signatures or literals add
+`extern crate alloc` and use `alloc::string::String`. Scalar-only libraries and
+unreachable String helpers do not introduce alloc. Final applications using
+allocation-backed code must provide an allocator; final no_std binaries also
+need appropriate target and panic handling.
+
+This is the existing monomorphic first-order library backend, not a new general
+library ABI. Higher-order functions, records, IO, and other source-defined types
+retain their unsupported-feature diagnostics. Portable boxed callable/exception
+runtime support is separately compiled and tested as no_std + alloc; it does not
+imply that those Arem APIs can yet be exported by this library backend.
+
+Unused declarations in dependencies can be omitted, allowing Prelude's portable
+IO dependencies in scalar libraries. Strict top-level initializers and foreign
+implementation evidence are never silently discarded. Unsupported entry-module
+declarations or reachable operations still fail.
+
+Any loaded Std module or explicit Rust `std::` mapping is rejected in no_std mode,
+even if unused. This is a source-level boundary, not a verifier for arbitrary
+external Rust crates: foreign declarations remain explicit trust promises.
+`--no-std` requires `--emit-rust`; it cannot be combined with checking or hosted
+executable emission. Output files are never overwritten.
+
+Generate bundled hosted API documentation with
+`aremdoc --infer --std Std.IO -o docs-std-io`; `--core Core.IO` documents the
+portable API instead.

@@ -115,6 +115,11 @@ pub struct CoreModule {
 
 pub static CORE_MODULES: &[CoreModule] = &[
     CoreModule {
+        name: &["Core", "Function"],
+        path: "Core/Function.arem",
+        source: include_str!("../../../Arem/Core/Function.arem"),
+    },
+    CoreModule {
         name: &["Core", "Clone"],
         path: "Core/Clone.arem",
         source: include_str!("../../../Arem/Core/Clone.arem"),
@@ -181,8 +186,22 @@ pub static CORE_MODULES: &[CoreModule] = &[
     },
 ];
 
+/// Hosted modules are kept separate from the portable Core catalog.
+pub static STD_MODULES: &[CoreModule] = &[
+    CoreModule {
+        name: &["Std"],
+        path: "Std/Std.arem",
+        source: include_str!("../../../Arem/Std/Std.arem"),
+    },
+    CoreModule {
+        name: &["Std", "IO"],
+        path: "Std/IO.arem",
+        source: include_str!("../../../Arem/Std/IO.arem"),
+    },
+];
+
 pub fn find(name: &[String]) -> Option<&'static CoreModule> {
-    CORE_MODULES.iter().find(|module| {
+    CORE_MODULES.iter().chain(STD_MODULES).find(|module| {
         name.iter()
             .map(String::as_str)
             .eq(module.name.iter().copied())
@@ -192,6 +211,7 @@ pub fn find(name: &[String]) -> Option<&'static CoreModule> {
 pub(crate) fn by_path(path: &Path) -> Option<&'static CoreModule> {
     CORE_MODULES
         .iter()
+        .chain(STD_MODULES)
         .find(|module| path == Path::new(module.path))
 }
 

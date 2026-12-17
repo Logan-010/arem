@@ -5,6 +5,7 @@ unopen Core.Prelude
 open Core.Bool
 open Core.Cmp
 open Core.Num
+open Core.IO
 
 (** Negates a boolean. See Core.Bool.not. *)
 pub let not (value : Bool) : Bool = Core.Bool.not value

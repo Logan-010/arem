@@ -122,6 +122,36 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 3. Standard library (`Core`)
 
+### Callable signature cleanup and function combinators
+
+- [x] Audit nested FnOnce annotations in .arem files; change Callables.run to an outer arrow while retaining required consuming IO/Monad, operator, ordering, and foreign-call stages.
+- [x] Verify the rewritten reusable callback runner still accepts consuming callbacks.
+- [x] Add ordinary source-defined Core.Function combinators with explicit reusable versus consuming stages; keep Function out of Prelude and preserve the user's IO import.
+- [x] Test polymorphic partials, owned captures, effect order, imports, ownership failures, and bundled documentation.
+- [x] Add examples and document callable contracts; validate the workspace.
+
+### IO dependency tolerance in Rust-library emission
+
+- [x] Preserve the user's new Core.IO import in Core.Prelude; do not implicitly re-export IO names.
+- [x] Allow unused declarations in dependency modules while retaining unsupported entry-module API diagnostics.
+- [x] Preserve unsupported constructor/foreign value identities and lexical shadowing until reachability diagnoses actual uses.
+- [x] Keep every strict top-level initializer and foreign implementation-evidence check from being silently pruned.
+- [x] Test default-Prelude libraries, mixed modules, source locations, shadowing, initializer errors, and CLI output protection.
+
+### Portable Core and hosted Std
+
+- [x] Keep portable Core.IO and allow alloc; move std-dependent output/errors into Std.IO while preserving the Prelude's Core.IO import.
+- [x] Bundle/reserve Std modules, prohibit Core-to-Std imports and hosted Rust paths, and add Std documentation selection.
+- [x] Separate portable exception/callable runtime definitions from hosted console/process support.
+- [x] Add no_std Rust-library emission for the implemented first-order subset, with alloc only for live String types/literals.
+- [x] Reject Std imports and std Rust mappings in no_std mode; preserve existing unsupported library-ABI diagnostics.
+- [x] Migrate hosted examples/tests/docs, update Prelude dependency expectations, and validate compiled no_std libraries plus the full workspace.
+
+Validation: 498 workspace tests pass, including compiled no_std rlibs, separate
+Rust consumers, and the portable boxed-callable/exception runtime with alloc.
+Higher-order/record/IO Rust-library ABI support remains future work; this milestone
+does not enable no_std executable emission.
+
 ### Selective imports and Rust-style implementation headers
 
 - [x] Define selective open/unopen scope rules and confirm the ADT scope (wrappers now; ADTs deferred).

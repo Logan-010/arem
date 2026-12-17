@@ -1,0 +1,12 @@
+unopen Core.Prelude
+
+open Core.IO
+
+(** Hosted Rust IO errors. Portable Core.IO does not depend on std::io. *)
+pub foreign type IoError = rust "std::io::Error"
+
+foreign write_line : String -> IO<Unit> = rust "__arem::write_line" throws IoError
+
+(** Construct a deferred stdout write. The string and newline are written and
+    flushed only when the action runs. Errors are catchable as IoError. *)
+pub let print_line message = write_line message

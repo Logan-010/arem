@@ -1,6 +1,6 @@
 # Arem Core
 
-`Core` is Arem's standard library, with a Rust-inspired organization. These are
+`Core` is Arem's portable core+alloc library, with a Rust-inspired organization. These are
 Arem source modules, not a Rust crate named `core`. The compiler bundles them at
 build time, so `open Core.Cmp` does not depend on the current directory or an
 installed copy of this source tree. Rebuild `aremc` after editing these files.
@@ -11,9 +11,10 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | --- | --- |
 | `Core` | Root module; no values yet |
 | `Core.Bool` | `not`, `and_`, `or_` |
+| `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
 | `Core.Cmp` | `min`, `max` (currently `I32`-specific) |
 | `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
-| `Core.IO` | Opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io`, output |
+| `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io` |
 | `Core.Clone` | Explicit cloning through Rust Clone evidence |
 | `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
 | `Core.Cmp.PartialOrd` | Borrowed partial comparisons, including floats |
@@ -37,6 +38,13 @@ files cannot replace it, and unknown standard modules are errors rather than
 fallbacks to project files. `open rust core...` remains a separate foreign import
 and is not implemented.
 
+Prelude opens `Core.IO` internally. Opens do not re-export names: programs still
+use `open Core.IO` for IO types and operations. Hosted printing and `IoError`
+now require `open Std.IO`; Core never imports Std or maps declarations to Rust
+`std`. `--emit-rust --no-std` supports the current first-order library subset,
+using alloc only for live String code. Higher-order/IO library ABI support remains
+unfinished; see [no_std support](../../docs/no-std.md).
+
 The old lowercase Arem paths are not aliases. Use `Core.Cmp`, not `core.cmp` or
 `Core.cmp`. Rust's own crate name `core` is unchanged. The documentation option
 remains spelled `--core`, with PascalCase module names as its argument.
@@ -58,6 +66,14 @@ automatic Rust standard-type mappings. They require explicit opens and the
 executable backend for emission. Select their type and constructors independently:
 `open Core.Result (Result, Result (Ok, Err))`. Their `unwrap_or` helpers evaluate
 both arguments strictly, even if the fallback is not selected.
+
+`Core.Function` is explicitly opened, not implicitly added to Prelude. It provides
+ordinary source-defined higher-order combinators with reusable arrow callbacks
+and explicit consuming stages where captures must move. `compose` produces a
+reusable composition, but its intermediate partial is consuming; `constant`
+returns an owned value once, while `constant_ref` is reusable over a shared
+reference. See [function combinators](../../docs/function.md) and
+[the runnable example](../../examples/Function.arem).
 
 Module declarations are private unless marked `pub`. A public nonopaque type
 exports all its constructors; a public opaque type does not. This policy applies to
