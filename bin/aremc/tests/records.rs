@@ -155,7 +155,10 @@ fn record_diagnostics_cover_fields_generics_and_recursive_definitions() {
             "duplicate record field declaration",
         ),
         ("type Bad = { value: 'a }", "undeclared type variable"),
-        ("type Bad = { value: Bad }", "recursive type"),
+        (
+            "type Bad<'a> = { value: Bad<Bad<'a>> }",
+            "type-changing recursive arguments",
+        ),
         (
             "type R = { value: I32 }\nlet x : R = { value = 1; value = 2 }",
             "duplicate record field",
@@ -391,10 +394,8 @@ fn malformed_record_syntax_and_field_assignment_are_rejected() {
 }
 
 #[test]
-fn library_backend_reports_its_record_limit_before_creating_output() {
-    let fixture = Fixture::new(
-        "unopen Core.Prelude\npub type R = { value: I32 }\npub let get (record : R) = record.value",
-    );
+fn library_backend_reports_its_borrowed_field_limit_before_creating_output() {
+    let fixture = Fixture::new("unopen Core.Prelude\npub type R = { value: &String }");
     fixture.check().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
         .arg("--emit-rust")
@@ -404,7 +405,7 @@ fn library_backend_reports_its_record_limit_before_creating_output() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("requires --emit-rust-bin"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("borrowed record fields"));
     assert!(!fixture.root.join("output.rs").exists());
     assert!(output.stdout.is_empty());
 }

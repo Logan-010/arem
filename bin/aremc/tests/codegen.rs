@@ -220,8 +220,8 @@ fn reachable_unsupported_foreign_values_cannot_resolve_to_shadowed_old_functions
 }
 
 #[test]
-fn reachable_unsupported_constructors_cannot_resolve_to_shadowed_old_functions() {
-    let fixture = Fixture::new(&[
+fn constructors_cannot_resolve_to_shadowed_old_functions() {
+    let mut fixture = Fixture::new(&[
         (
             "Main.arem",
             "open Shared\npub let answer (value : I32) : I32 = let ignored = Shared.Build value in value",
@@ -231,17 +231,8 @@ fn reachable_unsupported_constructors_cannot_resolve_to_shadowed_old_functions()
             "pub let Build (value : I32) : I32 = value + 100\npub type Box = Build of I32",
         ),
     ]);
-    let error = fixture.emit().unwrap_err();
-    assert!(error.path.ends_with("Shared.arem"));
-    assert!(
-        error
-            .diagnostic
-            .message
-            .contains("requires --emit-rust-bin")
-    );
-    assert!(
-        error.source.as_ref().unwrap()[error.diagnostic.span.start..].starts_with("pub type Box")
-    );
+    succeeds(fixture.run("assert_eq!(generated::answer(42), 42);", true));
+    assert!(!fixture.emit().unwrap().contains("100i32"));
 }
 
 #[test]
@@ -283,8 +274,8 @@ fn reachable_trait_calls_in_dependencies_are_diagnosed_at_the_calling_source() {
 }
 
 #[test]
-fn reachable_dependency_record_construction_still_requires_executable_emission() {
-    let fixture = Fixture::new(&[
+fn reachable_dependency_record_construction_is_lowered_in_libraries() {
+    let mut fixture = Fixture::new(&[
         (
             "Main.arem",
             "open Shared\npub let answer (value : I32) : I32 = Shared.call value",
@@ -294,10 +285,8 @@ fn reachable_dependency_record_construction_still_requires_executable_emission()
             "pub type Record = { value: I32 }\npub let call (value : I32) : I32 = let ignored = { value = value } in value",
         ),
     ]);
-    let error = fixture.emit().unwrap_err();
-    assert!(error.path.ends_with("Shared.arem"));
-    assert!(error.diagnostic.message.contains("records"), "{error}");
-    assert!(error.diagnostic.message.contains("--emit-rust-bin"));
+    succeeds(fixture.run("assert_eq!(generated::answer(42), 42);", true));
+    succeeds(fixture.run("assert_eq!(generated::answer(42), 42);", false));
 }
 
 #[test]
@@ -584,7 +573,6 @@ fn separately_compiled_library_and_consumer_respect_the_overflow_configuration()
 #[test]
 fn unsupported_checked_features_get_backend_diagnostics() {
     for (source, message) in [
-        ("pub let id x = x", "polymorphic functions"),
         (
             "pub let apply (f : I32 -> I32) x = f x",
             "higher-order function types",
@@ -612,7 +600,7 @@ fn unsupported_checked_features_get_backend_diagnostics() {
         ),
         (
             "pub type IO<'a> = IO of (Unit -> 'a)\npub let rec action (x : Unit) : IO<Unit> = action x",
-            "requires --emit-rust-bin",
+            "higher-order function types",
         ),
         (
             "pub let main = let rec loop x = loop x in loop ()",
@@ -651,11 +639,14 @@ fn dependency_backend_errors_keep_the_original_source_location() {
             "Main.arem",
             "open Shared\npub let use x = Shared.id (x + 1)",
         ),
-        ("Shared.arem", "pub let id x = x"),
+        (
+            "Shared.arem",
+            "pub let id (x : I32) : I32 = let local = fun value -> value in local x",
+        ),
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Shared.arem"));
-    assert!(error.diagnostic.message.contains("polymorphic"));
+    assert!(error.diagnostic.message.contains("anonymous functions"));
 }
 
 #[test]

@@ -63,7 +63,8 @@ The workspace contains five binary crates under `bin/`:
 - `aremdoc`: HTML API documentation generator.
 
 The compiler can parse and type-check a pure subset across source modules and
-emit native Rust libraries for monomorphic, first-order functions. `aremdoc` can
+emit native Rust libraries with generic first-order functions, records, enums,
+matching, and regular recursive data types. `aremdoc` can
 generate documentation for the supported syntax subset; `aremgo`, `aremfmt`, and
 `aremlsp` are currently placeholders. An initial typed executable backend supports
 consuming, deferred console-output actions and Monad-dispatched `let*`. See
@@ -135,8 +136,11 @@ cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
 rustc --edition=2024 --crate-type=rlib library.rs
 ```
 
-Live String code uses `alloc`; scalar-only output does not. This does not extend
-the existing library ABI to higher-order functions, records, or IO. Hosted
+Live String code and record field layouts use `alloc`; scalar-only output does
+not. Generic records and enums support a [public Rust API](docs/library-data.md),
+including matching, nonopaque constructors, public fields, and consuming updates.
+Recursive layout edges use Box and alloc. Higher-order exports, trait-constrained
+library contracts, callable/borrowed field layouts, and IO exports remain unsupported. Hosted
 executables still use `--emit-rust-bin`. See [no_std support](docs/no-std.md).
 
 ### Documentation
@@ -317,7 +321,9 @@ Constructors may be nullary or carry one payload. Nested patterns such as
 `Some (Ok value)`, primitive literals, binding/wildcard catch-alls, and Bool
 `when` guards are supported. Guarded arms never establish exhaustive coverage.
 See [the richer-pattern example](examples/Patterns.arem). Alternative patterns
-and recursive types remain deferred.
+remain deferred. Direct regular recursive types now use automatically boxed
+layout edges; see [generic libraries and recursive data](docs/library-data.md)
+and [the linked-list example](examples/Lists.arem).
 See [the runnable Result example](examples/Result.arem), emitted with
 `--emit-rust-bin`, and [the language guide](docs/language.md#algebraic-types-and-matching).
 
@@ -342,21 +348,27 @@ The program prints `42`. Omit `-o` to write Rust to stdout. The compiler refuses
 to overwrite an existing output file, including the input source; use a new
 filename when repeating the example.
 
-The first backend supports monomorphic function bindings, fully applied calls,
-source imports, recursion, local values, conditionals, and primitive types. Arem
+The library backend supports generic first-order function bindings, fully applied
+calls, source imports, recursion, local values, conditionals, matching, records,
+enums, and primitive types. Arem
 Numeric types map to the matching native Rust types, and strings use owned Rust
 `String` values with native moves rather than hidden clones. The Rust API exposes only the entry module's
-own `pub let` functions under their source names; private helpers stay internal.
+own `pub let` functions and public type declarations under their source names;
+private helpers stay internal.
 
 An initial tree-shaking pass preserves every public entry export and emits only
 the functions they transitively call. Unused imported functions and entire dead
 implementation modules are omitted, including unused `Core` helpers. All loaded
 source is still type-checked, and strict initializers are never silently discarded.
 
-Polymorphic/higher-order emission, partial applications, top-level values, traits,
+Higher-order emission, partial applications, top-level values, trait-bound lowering,
 and IO entry points are not implemented. This produces a **Rust library**, not an
 Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.
+
+For generic records/enums and recursive trees, see
+[DataLibrary.arem](examples/DataLibrary.arem). `Core.List` supplies an initial
+immutable linked list with borrowed length/emptiness checks and consuming reverse.
 
 Long-term goals include broader tree shaking, alternative/alias patterns, and a
 Rust macro bridge. These are tracked in [the roadmap](docs/roadmap.md). Exhaustive

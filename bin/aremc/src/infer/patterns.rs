@@ -33,6 +33,40 @@ pub(super) struct PendingMatch {
 }
 
 impl CheckedPattern {
+    pub(crate) fn supported_recursive_layout(&self, types: &BTreeMap<String, DefinedType>) -> bool {
+        match self {
+            Self::Record { nominal, fields } => types[nominal]
+                .fields
+                .as_ref()
+                .unwrap()
+                .iter()
+                .zip(fields)
+                .all(|(field, pattern)| {
+                    if declarations::contains_named(&field.ty, nominal) {
+                        matches!(pattern, Self::Binding { .. })
+                    } else {
+                        pattern.supported_recursive_layout(types)
+                    }
+                }),
+            Self::Constructor {
+                nominal,
+                variant,
+                payload: Some(pattern),
+            } => {
+                if types[nominal].constructors[*variant]
+                    .payload
+                    .as_ref()
+                    .is_some_and(|ty| declarations::contains_named(ty, nominal))
+                {
+                    matches!(pattern.as_ref(), Self::Binding { .. })
+                } else {
+                    pattern.supported_recursive_layout(types)
+                }
+            }
+            _ => true,
+        }
+    }
+
     pub(super) fn resolve(self, inferencer: &Inferencer) -> Self {
         match self {
             Self::Record { nominal, fields } => Self::Record {

@@ -19,6 +19,9 @@ impl Generator<'_> {
         let mut branches = String::new();
         for arm in arms {
             let checked = self.checked.modules[module].checked_patterns[&arm.pattern.span].clone();
+            if !checked.supported_recursive_layout(&self.checked.entry().types) {
+                return Err(self.error(module, arm.pattern.span, "nested patterns across recursive layout edges are not supported yet; bind the recursive payload and match it explicitly"));
+            }
             let mut local = environment.clone();
             let mut conditions = Vec::new();
             let pattern = self.native_pattern(&checked, &mut local, substitutions, &mut conditions);
@@ -51,11 +54,22 @@ impl Generator<'_> {
         match pattern {
             CheckedPattern::Record { nominal, fields } => {
                 let index = self.type_index(nominal);
+                let recursive = self.checked.entry().types[nominal]
+                    .fields
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .map(|field| crate::infer::recursive_edge(&field.ty, nominal))
+                    .collect::<Vec<_>>();
                 let fields = fields
                     .iter()
                     .enumerate()
                     .map(|(index, field)| {
-                        let field = self.native_pattern(field, local, substitutions, conditions);
+                        let field = if recursive[index] {
+                            self.boxed_native_pattern(field, local, substitutions)
+                        } else {
+                            self.native_pattern(field, local, substitutions, conditions)
+                        };
                         format!("__field{index}: {field}")
                     })
                     .collect::<Vec<_>>()
@@ -86,7 +100,15 @@ impl Generator<'_> {
             } => {
                 let index = self.type_index(nominal);
                 if let Some(payload) = payload {
-                    let payload = self.native_pattern(payload, local, substitutions, conditions);
+                    let recursive = self.checked.entry().types[nominal].constructors[*variant]
+                        .payload
+                        .as_ref()
+                        .is_some_and(|ty| crate::infer::recursive_edge(ty, nominal));
+                    let payload = if recursive {
+                        self.boxed_native_pattern(payload, local, substitutions)
+                    } else {
+                        self.native_pattern(payload, local, substitutions, conditions)
+                    };
                     format!("__AremType{index}::V{variant} {{ __payload: {payload}, .. }}")
                 } else {
                     format!("__AremType{index}::V{variant} {{ .. }}")
@@ -121,5 +143,34 @@ impl Generator<'_> {
                 }
             }
         }
+    }
+
+    fn boxed_native_pattern(
+        &mut self,
+        pattern: &CheckedPattern,
+        local: &mut Environment,
+        substitutions: &Substitutions,
+    ) -> String {
+        let CheckedPattern::Binding { name, ty } = pattern else {
+            unreachable!("validated recursive pattern")
+        };
+        if name == "_" {
+            return "_".into();
+        }
+        let runtime = self.fresh();
+        let ty = substitute(ty, substitutions);
+        let borrowed = matches!(&ty, Type::Named { name, .. } if name == "@ref");
+        local.insert(
+            name.clone(),
+            Symbol::Value {
+                name: if borrowed {
+                    format!("(&**{runtime})")
+                } else {
+                    format!("(*{runtime})")
+                },
+                ty,
+            },
+        );
+        runtime
     }
 }

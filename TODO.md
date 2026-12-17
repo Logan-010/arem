@@ -38,6 +38,26 @@ user before treating a proposed syntax or semantic rule as settled.
 
 ## 2. Compiler vertical slice (`aremc`)
 
+### Active goal: backend parity, generics, and recursive data
+
+- [ ] Add library matching for concrete records and algebraic types, preserving guards, borrowing, opacity, and exhaustiveness.
+- [ ] Emit public generic library types/functions with explicit Rust-facing contracts and compiled Rust-consumer tests.
+- [ ] Support recursive data types with finite native layouts and terminating coverage checks; add initial collections.
+- [ ] Document supported APIs and remaining limits, run workspace tests, strict Clippy, formatting, and diff checks at each stage.
+
+### Concrete records in Rust libraries
+
+- [x] Confirm public Rust record API: exported type aliases, individually public fields, nonopaque `new(...)`, no opaque constructor or automatic Clone/Copy.
+- [x] Lower concrete record declarations, construction, projection, and consuming updates in library emission, including no_std + alloc.
+- [x] Preserve nominal identities, field visibility, opacity, evaluation order, and reachability across module imports.
+- [x] Diagnose unsupported generic/callable/borrowed field layouts without partial output; keep pattern matching deferred.
+- [x] Test separate Rust consumers, ownership failures, privacy, no_std output, dead declarations, and CLI safety.
+- [x] Document the Rust API and remaining limitations; validate workspace tests and linting.
+
+Validation: 514 serial workspace tests pass, plus strict Clippy, workspace
+formatting, and `git diff --check`. See docs/records.md and
+examples/RecordLibrary.arem for the concrete Rust-library record API.
+
 - [x] Reuse the `aremc` compiler library from the documentation app.
 - [x] Add UTF-8 byte spans and lexical error diagnostics.
 - [x] Implement and test the initial OCaml-style lexical subset.
@@ -149,7 +169,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 Validation: 498 workspace tests pass, including compiled no_std rlibs, separate
 Rust consumers, and the portable boxed-callable/exception runtime with alloc.
-Higher-order/record/IO Rust-library ABI support remains future work; this milestone
+Higher-order/IO Rust-library ABI support remains future work; this milestone
 does not enable no_std executable emission.
 
 ### Selective imports and Rust-style implementation headers
@@ -374,7 +394,8 @@ does not enable no_std executable emission.
 - [x] Generalize match coverage to product patterns, preserving cross-field correlations and guard rules; exhaustively test boolean record coverage.
 - [x] Document supported syntax in docs/records.md and add examples/Records.arem.
 - [x] Validate 411 serial workspace tests, strict Clippy, workspace rustfmt, and `git diff --check`.
-- [ ] Extend record support to the public Rust-library ABI, recursive records, field punning, and type-changing updates after the corresponding designs are settled.
+- [x] Extend concrete record support to the public Rust-library source API with approved constructor/field visibility.
+- [ ] Extend library records to generics/matching; design recursive records, field punning, and type-changing updates separately.
 
 ### Concrete numeric types and literals
 

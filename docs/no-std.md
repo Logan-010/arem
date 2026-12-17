@@ -29,20 +29,25 @@ rustc --edition=2024 --crate-type=rlib library.rs
 ```
 
 The generated crate has `#![no_std]`. Live String signatures or literals add
-`extern crate alloc` and use `alloc::string::String`. Scalar-only libraries and
-unreachable String helpers do not introduce alloc. Final applications using
+`extern crate alloc` and use `alloc::string::String`. Live record fields count,
+including nested/private String fields. Recursive layout edges also use alloc.
+Scalar-only libraries and unreachable
+String helpers or record layouts do not introduce alloc. Final applications using
 allocation-backed code must provide an allocator; final no_std binaries also
 need appropriate target and panic handling.
 
-This is the existing monomorphic first-order library backend, not a new general
-library ABI. Higher-order functions, records, IO, and other source-defined types
-retain their unsupported-feature diagnostics. Portable boxed callable/exception
+The first-order library backend supports unconstrained generic functions,
+generic records/enums, matching, and regular recursive data types; see
+[library data](library-data.md). Callable/borrowed field layouts, higher-order
+exports, trait-constrained library contracts, and IO retain unsupported-feature
+diagnostics. Portable boxed callable/exception
 runtime support is separately compiled and tested as no_std + alloc; it does not
 imply that those Arem APIs can yet be exported by this library backend.
 
 Unused declarations in dependencies can be omitted, allowing Prelude's portable
 IO dependencies in scalar libraries. Strict top-level initializers and foreign
-implementation evidence are never silently discarded. Unsupported entry-module
+implementation evidence are never silently discarded. Public entry records are
+also emission roots. Unsupported entry-module
 declarations or reachable operations still fail.
 
 Any loaded Std module or explicit Rust `std::` mapping is rejected in no_std mode,

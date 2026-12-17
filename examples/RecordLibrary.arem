@@ -1,0 +1,19 @@
+(** A nonopaque record: Rust callers may construct it with Point::new(x, y).
+    Individual pub fields are exposed; no Copy or Clone is derived. *)
+pub type Point = { pub x: I32; pub y: I32 }
+
+pub let create (x : I32) (y : I32) : Point = { x = x; y = y }
+
+(** Borrow the record without consuming it. Shared projection returns a reference. *)
+pub let x (point : &Point) : &I32 = point.x
+
+(** Consume the old record, preserving y without cloning. *)
+pub let with_x (point : Point) (x : I32) : Point = { point with x = x }
+
+(** Opaque records have no public Rust constructor. *)
+pub opaque type Label = { text: String; pub position: Point }
+
+pub let label (text : String) (position : Point) : Label =
+  { text = text; position = position }
+
+pub let into_text (label : Label) : String = label.text

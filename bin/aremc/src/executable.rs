@@ -245,7 +245,7 @@ impl Generator<'_> {
     fn type_definitions(&mut self) -> Result<String, ProjectError> {
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
         let mut output = String::new();
-        for (index, (_, definition)) in self.checked.entry().types.iter().enumerate() {
+        for (index, (nominal, definition)) in self.checked.entry().types.iter().enumerate() {
             if definition.rust.is_some()
                 || (definition.constructors.is_empty() && definition.fields.is_none())
             {
@@ -287,6 +287,11 @@ impl Generator<'_> {
                         Span { start: 0, end: 0 },
                         &substitute(&definition.ty, &substitutions),
                     )?;
+                    let native = if crate::infer::recursive_edge(&definition.ty, nominal) {
+                        format!("::alloc::boxed::Box<{native}>")
+                    } else {
+                        native
+                    };
                     members.push_str(&format!("__field{field}: {native},"));
                 }
                 output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic} {{ {members} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
@@ -295,14 +300,17 @@ impl Generator<'_> {
             let mut variants = String::new();
             for (variant, constructor) in definition.constructors.iter().enumerate() {
                 let field = if let Some(payload) = &constructor.payload {
-                    format!(
-                        "__payload: {},",
-                        self.native(
-                            &self.checked.project.entry,
-                            Span { start: 0, end: 0 },
-                            &substitute(payload, &substitutions)
-                        )?
-                    )
+                    let native = self.native(
+                        &self.checked.project.entry,
+                        Span { start: 0, end: 0 },
+                        &substitute(payload, &substitutions),
+                    )?;
+                    let native = if crate::infer::recursive_edge(payload, nominal) {
+                        format!("::alloc::boxed::Box<{native}>")
+                    } else {
+                        native
+                    };
+                    format!("__payload: {native},")
                 } else {
                     String::new()
                 };
@@ -555,8 +563,17 @@ impl Generator<'_> {
                 if let Type::Function(argument, _) = ty {
                     let native = self.native(module, span, ty)?;
                     let argument = self.native(module, span, argument)?;
+                    let recursive = self.checked.entry().types[name].constructors[*variant]
+                        .payload
+                        .as_ref()
+                        .is_some_and(|ty| crate::infer::recursive_edge(ty, name));
+                    let payload = if recursive {
+                        "::alloc::boxed::Box::new(__payload)"
+                    } else {
+                        "__payload"
+                    };
                     Ok(format!(
-                        "{{ let __constructor: {native} = ::std::boxed::Box::new(|__payload: {argument}| Ok(__AremType{index}::V{variant} {{ __payload, __marker: ::std::marker::PhantomData }})); __constructor }}"
+                        "{{ let __constructor: {native} = ::std::boxed::Box::new(|__payload: {argument}| Ok(__AremType{index}::V{variant} {{ __payload: {payload}, __marker: ::std::marker::PhantomData }})); __constructor }}"
                     ))
                 } else {
                     Ok(format!(
@@ -811,10 +828,19 @@ impl Generator<'_> {
                     .iter()
                     .position(|field| field.name == *name)
                     .unwrap();
+                let recursive = crate::infer::recursive_edge(
+                    &self.checked.entry().types[&nominal]
+                        .fields
+                        .as_ref()
+                        .unwrap()[field]
+                        .ty,
+                    &nominal,
+                );
                 let value = self.expression(module, value, environment, substitutions)?;
                 Ok(format!(
-                    "{}({value}).__field{field}",
-                    if borrowed { "&" } else { "" }
+                    "{}{}({value}).__field{field}",
+                    if borrowed { "&" } else { "" },
+                    if recursive { "*" } else { "" }
                 ))
             }
             ExprKind::Name(path) => {

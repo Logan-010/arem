@@ -1,0 +1,347 @@
+//! Concrete nominal record layout and first-order record expressions.
+
+use super::*;
+use crate::infer::DefinedType;
+use crate::syntax::{RecordField, TypeDeclaration};
+
+pub(super) struct Record<'a> {
+    pub index: usize,
+    pub definition: &'a DefinedType,
+    pub declaration: &'a TypeDeclaration,
+    source: &'a SourceModule,
+}
+
+impl Record<'_> {
+    pub fn path(&self) -> String {
+        format!("super::__arem_records::__arem_record_{}", self.index)
+    }
+
+    pub fn variant_path(&self) -> String {
+        if self.definition.opaque {
+            format!("super::__arem_records::__arem_variants_{}", self.index)
+        } else {
+            self.path()
+        }
+    }
+
+    // Prevent external struct literals, including for empty opaque records.
+    fn marker(&self) -> String {
+        let mut marker = "__arem_private".to_owned();
+        while self
+            .definition
+            .fields
+            .as_ref()
+            .is_some_and(|fields| fields.iter().any(|field| field.name == marker))
+            || self
+                .definition
+                .constructors
+                .iter()
+                .any(|constructor| constructor.name == marker)
+        {
+            marker.push('_');
+        }
+        marker
+    }
+}
+
+pub(super) fn catalog(checked: &CheckedProject) -> BTreeMap<String, Record<'_>> {
+    let mut records = BTreeMap::new();
+    for path in &checked.project.order {
+        let source = &checked.project.modules[path];
+        for item in &source.syntax.items {
+            if let Item::Type(declaration) = item
+                && declaration.rust.is_none()
+            {
+                let nominal = &checked.modules[path].type_names[&declaration.span];
+                records.insert(
+                    nominal.clone(),
+                    Record {
+                        index: records.len(),
+                        definition: &checked.entry().types[nominal],
+                        declaration,
+                        source,
+                    },
+                );
+            }
+        }
+    }
+    records
+}
+
+pub(super) fn emit(
+    checked: &CheckedProject,
+    records: &BTreeMap<String, Record<'_>>,
+    mut pending: BTreeSet<String>,
+    no_std: bool,
+) -> Result<(String, bool), ProjectError> {
+    let mut emitted = BTreeMap::new();
+    let mut allocated = false;
+    while let Some(nominal) = pending.pop_first() {
+        if emitted.contains_key(&nominal) {
+            continue;
+        }
+        let record = &records[&nominal];
+        let mut generator = Generator {
+            next_local: 0,
+            calls: BTreeSet::new(),
+            expression_types: &checked.entry().expression_types,
+            unsupported: None,
+            no_std,
+            uses_alloc: false,
+            records,
+            used_records: BTreeSet::new(),
+            checked_patterns: &checked.entry().checked_patterns,
+            variables: record
+                .definition
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(index, id)| (*id, format!("T{index}")))
+                .collect(),
+        };
+        let generated = (|| -> Result<String, Diagnostic> {
+            let parameters = record
+                .definition
+                .parameters
+                .iter()
+                .enumerate()
+                .map(|(index, _)| format!("T{index}"))
+                .collect::<Vec<_>>();
+            let generics = generic_arguments(&parameters);
+            let phantom = format!(
+                "::core::marker::PhantomData<({})>",
+                parameters
+                    .iter()
+                    .map(|name| format!("{name},"))
+                    .collect::<String>()
+            );
+            if record.definition.fields.is_none() {
+                let mut variants = Vec::new();
+                for (index, constructor) in record.definition.constructors.iter().enumerate() {
+                    let span = record.declaration.constructors[index].span;
+                    let name = export_name(&constructor.name, span)?;
+                    variants.push(if let Some(payload) = &constructor.payload {
+                        let native = generator.native_type(payload, span)?;
+                        let native = if crate::infer::recursive_edge(payload, &nominal) {
+                            generator.uses_alloc = true;
+                            format!("::{}::boxed::Box<{native}>", generator.allocation_crate())
+                        } else {
+                            native
+                        };
+                        format!("{name}({native})")
+                    } else {
+                        name
+                    });
+                }
+                if !parameters.is_empty() {
+                    variants.push(format!(
+                        "{}(::core::convert::Infallible, {phantom})",
+                        record.marker()
+                    ));
+                }
+                return Ok(if record.definition.opaque {
+                    format!(
+                        "pub struct __arem_record_{}{generics} {{ pub(crate) __value: __arem_variants_{}{generics} }}\npub(crate) enum __arem_variants_{}{generics} {{ {} }}\n",
+                        record.index,
+                        record.index,
+                        record.index,
+                        variants.join(", ")
+                    )
+                } else {
+                    format!(
+                        "pub enum __arem_record_{}{generics} {{ {} }}\n",
+                        record.index,
+                        variants.join(", ")
+                    )
+                });
+            }
+            let mut fields = Vec::new();
+            let mut parameters = Vec::new();
+            let mut values = Vec::new();
+            for (index, field) in record
+                .definition
+                .fields
+                .as_ref()
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                let span = record.declaration.fields.as_ref().unwrap()[index].span;
+                if matches!(&field.ty, Type::Named { name, .. } if name == "@ref") {
+                    return Err(error(
+                        span,
+                        "borrowed record fields require explicit lifetimes and are not supported by the Rust library backend",
+                    ));
+                }
+                let ty = generator.native_type(&field.ty, span)?;
+                let recursive = crate::infer::recursive_edge(&field.ty, &nominal);
+                let ty = if recursive {
+                    generator.uses_alloc = true;
+                    format!("::{}::boxed::Box<{ty}>", generator.allocation_crate())
+                } else {
+                    ty
+                };
+                let name = export_name(&field.name, span)?;
+                let visibility = if field.public { "pub" } else { "pub(crate)" };
+                fields.push(format!("{visibility} {name}: {ty}"));
+                let parameter_type = generator.native_type(&field.ty, span)?;
+                parameters.push(format!("__field{index}: {parameter_type}"));
+                values.push(format!(
+                    "{name}: {}",
+                    if recursive {
+                        format!(
+                            "::{}::boxed::Box::new(__field{index})",
+                            generator.allocation_crate()
+                        )
+                    } else {
+                        format!("__field{index}")
+                    }
+                ));
+            }
+            let marker = record.marker();
+            fields.push(format!("pub(crate) {marker}: {phantom}"));
+            values.push(format!("{marker}: ::core::marker::PhantomData"));
+            let mut code = format!(
+                "pub struct __arem_record_{}{generics} {{ {} }}\n",
+                record.index,
+                fields.join(", ")
+            );
+            if !record.definition.opaque {
+                writeln!(
+                    code,
+                    "impl{generics} __arem_record_{}{generics} {{ pub fn new({}) -> Self {{ Self {{ {} }} }} }}",
+                    record.index,
+                    parameters.join(", "),
+                    values.join(", ")
+                )
+                .unwrap();
+            }
+            Ok(code)
+        })();
+        let code = generated.map_err(|diagnostic| record.source.error(diagnostic))?;
+        allocated |= generator.uses_alloc;
+        pending.extend(generator.used_records);
+        emitted.insert(nominal, code);
+    }
+    if emitted.is_empty() {
+        return Ok((String::new(), allocated));
+    }
+    let code = emitted.into_values().collect::<String>();
+    Ok((
+        format!("#[allow(dead_code, non_camel_case_types)]\nmod __arem_records {{\n{code}}}\n\n"),
+        allocated,
+    ))
+}
+
+impl Generator<'_> {
+    pub(super) fn constructor(
+        &mut self,
+        expression: &Expr,
+        nominal: &str,
+        variant: usize,
+        argument: Option<&Expr>,
+        environment: &Environment,
+    ) -> Result<String, Diagnostic> {
+        let record = &self.records[nominal];
+        let constructor = &record.definition.constructors[variant];
+        if argument.is_some() != constructor.payload.is_some() {
+            return Err(error(
+                expression.span,
+                "first-class constructors require full application in Rust libraries",
+            ));
+        }
+        let native = self.native_type(
+            &self.expression_types[&expression.span].clone(),
+            expression.span,
+        )?;
+        let record = &self.records[nominal];
+        let name = export_name(&constructor.name, expression.span)?;
+        let path = record.variant_path();
+        let opaque = record.definition.opaque;
+        let recursive = constructor
+            .payload
+            .as_ref()
+            .is_some_and(|ty| crate::infer::recursive_edge(ty, nominal));
+        let value = if let Some(argument) = argument {
+            let value = self.expression(argument, environment)?;
+            let value = if recursive {
+                self.uses_alloc = true;
+                format!("::{}::boxed::Box::new({value})", self.allocation_crate())
+            } else {
+                value
+            };
+            format!("{path}::{name}({value})")
+        } else {
+            format!("{path}::{name}")
+        };
+        let value = if opaque {
+            format!("{} {{ __value: {value} }}", self.records[nominal].path())
+        } else {
+            value
+        };
+        let result = self.local();
+        Ok(format!("{{ let {result}: {native} = {value}; {result} }}"))
+    }
+
+    pub(super) fn record_expression(
+        &mut self,
+        expression: &Expr,
+        base: Option<&Expr>,
+        fields: &[RecordField<Expr>],
+        environment: &Environment,
+    ) -> Result<String, Diagnostic> {
+        let ty = self.expression_types[&expression.span].clone();
+        let native = self.native_type(&ty, expression.span)?;
+        let Type::Named { name, .. } = &ty else {
+            unreachable!("checked record")
+        };
+        let record = &self.records[name];
+        let definition = record.definition;
+        let marker = record.marker();
+        let mut statements = String::new();
+        let base = if let Some(base) = base {
+            let value = self.expression(base, environment)?;
+            let local = self.local();
+            write!(statements, "let {local} = {value};").unwrap();
+            Some(local)
+        } else {
+            None
+        };
+        let mut values = BTreeMap::new();
+        for field in fields {
+            let value = self.expression(&field.value, environment)?;
+            let local = self.local();
+            write!(statements, "let {local} = {value};").unwrap();
+            values.insert(&field.name, local);
+        }
+        let mut members = Vec::new();
+        for field in definition.fields.as_ref().unwrap() {
+            let field_name = export_name(&field.name, expression.span)?;
+            let value = values
+                .get(&field.name)
+                .cloned()
+                .map(|value| {
+                    if crate::infer::recursive_edge(&field.ty, name) {
+                        self.uses_alloc = true;
+                        format!("::{}::boxed::Box::new({value})", self.allocation_crate())
+                    } else {
+                        value
+                    }
+                })
+                .unwrap_or_else(|| {
+                    format!(
+                        "{}.{field_name}",
+                        base.as_ref().expect("complete checked record")
+                    )
+                });
+            members.push(format!("{field_name}: {value}"));
+        }
+        members.push(format!("{marker}: ::core::marker::PhantomData"));
+        let path = self.records[name].path();
+        let result = self.local();
+        Ok(format!(
+            "{{ {statements} let {result}: {native} = {path} {{ {} }}; {result} }}",
+            members.join(", ")
+        ))
+    }
+}

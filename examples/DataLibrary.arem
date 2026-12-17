@@ -1,0 +1,28 @@
+(** Generic immutable data exported as Rust source APIs. *)
+pub type Pair<'left, 'right> = { pub left: 'left; pub right: 'right }
+
+(** Regular recursion keeps the same type arguments. Branch payloads are boxed
+    automatically; Leaf payloads remain unboxed. *)
+pub type Tree<'a> = Leaf of 'a | Branch of Pair<Tree<'a>, Tree<'a>>
+
+pub let identity value = value
+
+pub let swap (pair : Pair<'a, 'b>) : Pair<'b, 'a> =
+  match pair with
+  | { left = left; right = right } -> { left = right; right = left }
+
+pub let leaf (value : 'a) : Tree<'a> = Leaf value
+
+pub let branch (children : Pair<Tree<'a>, Tree<'a>>) : Tree<'a> = Branch children
+
+(** Count leaves through shared references, without consuming the tree. *)
+pub let rec leaves (tree : &Tree<'a>) : U64 =
+  match tree with
+  | Leaf _ -> 1u64
+  | Branch children -> leaves children.left + leaves children.right
+
+(** Consume the tree and return its leftmost payload, without cloning. *)
+pub let rec leftmost (tree : Tree<'a>) : 'a =
+  match tree with
+  | Leaf value -> value
+  | Branch children -> leftmost children.left

@@ -184,6 +184,15 @@ fn witness_columns(
         ty = &arguments[0];
     }
     if *first == Pattern::Any {
+        // Do not unfold a recursive column that every remaining row ignores.
+        // Otherwise correlations in later columns can cause infinite expansion.
+        if rows.iter().all(|row| row[0] == Pattern::Any) {
+            let defaults = rows.iter().map(|row| row[1..].to_vec()).collect::<Vec<_>>();
+            return witness_columns(inferencer, &defaults, rest, &types[1..]).map(|mut row| {
+                row.insert(0, Pattern::Any);
+                row
+            });
+        }
         if let Some(heads) = heads(inferencer, ty) {
             return heads.into_iter().find_map(|head| {
                 let mut specialized = vec![head];

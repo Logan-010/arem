@@ -8,6 +8,48 @@ mod support;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn library_record_cli_emits_portable_types_and_refuses_to_overwrite() {
+    let mut fixture = Fixture::new(include_str!("../../../examples/RecordLibrary.arem"));
+    fixture.extra_files.push(fixture.root.join("generated.rs"));
+    let args = [
+        "--emit-rust",
+        "--no-std",
+        "Example.arem",
+        "-o",
+        "generated.rs",
+    ];
+    let output = fixture.command(&args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stdout.is_empty());
+    let rust = fs::read_to_string(fixture.root.join("generated.rs")).unwrap();
+    assert!(rust.contains("#![no_std]"));
+    assert!(rust.contains("as r#Point;"));
+    assert!(!fixture.command(&args).status.success());
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("generated.rs")).unwrap(),
+        rust
+    );
+}
+
+#[test]
+fn unsupported_record_layouts_do_not_write_library_output() {
+    for source in [
+        "pub type Callback = { pub function: I32 -> I32 }",
+        "pub type Borrowed = { pub value: &String }",
+    ] {
+        let fixture = Fixture::new(source);
+        let output = fixture.command(&["--emit-rust", "Example.arem", "-o", "generated.rs"]);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!fixture.root.join("generated.rs").exists());
+    }
+}
+
+#[test]
 fn no_std_cli_validates_modes_and_protects_output_files() {
     let mut fixture = Fixture::new("pub let identity (value : I32) : I32 = value");
     for mode in ["--check", "--emit-rust-bin"] {
@@ -399,7 +441,10 @@ fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
 
 #[test]
 fn frontend_and_backend_errors_do_not_create_output_or_print_partial_rust() {
-    for source in ["let bad x = x + true", "pub let id x = x"] {
+    for source in [
+        "let bad x = x + true",
+        "pub let apply (function : I32 -> I32) value = function value",
+    ] {
         let mut fixture = Fixture::new(source);
         fixture.extra_files.push(fixture.root.join("generated.rs"));
         let output = fixture.command(&["--emit-rust", "-o", "generated.rs", "Example.arem"]);

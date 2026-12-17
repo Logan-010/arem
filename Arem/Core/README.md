@@ -12,6 +12,7 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core` | Root module; no values yet |
 | `Core.Bool` | `not`, `and_`, `or_` |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
+| `Core.List` | Generic linked `List`/`Node`, `empty`, `singleton`, `cons`, `is_empty`, `length`, `reverse` |
 | `Core.Cmp` | `min`, `max` (currently `I32`-specific) |
 | `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
 | `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io` |
@@ -62,8 +63,9 @@ to every project library. IO requires `--emit-rust-bin` for execution.
 Its implementation is `impl<'a> Monad for IO<'a>`, with no separate marker type.
 
 Option and Result are ordinary generic algebraic types, not special builtins or
-automatic Rust standard-type mappings. They require explicit opens and the
-executable backend for emission. Select their type and constructors independently:
+automatic Rust standard-type mappings. They require explicit opens. Their types
+and first-order helpers support library emission; higher-order helpers still need
+the executable backend. Select their type and constructors independently:
 `open Core.Result (Result, Result (Ok, Err))`. Their `unwrap_or` helpers evaluate
 both arguments strictly, even if the fallback is not selected.
 
@@ -128,8 +130,8 @@ This is the standard-library foundation, not Rust API parity. Native traits and
 generic lowering are needed before trait-based `Clone`, `Copy`, `Eq`, `Ord`,
 operators, conversions, and iterators can be implemented faithfully. Algebraic
 types and structural exhaustive matching (including nested patterns, literals,
-and guards) now support `Option` and `Result`; recursive types are still needed
-for collections.
+and guards) support `Option` and `Result`. Direct regular recursive types and a first linked-list
+module are now supported; see [generic and recursive data](../../docs/library-data.md).
 Formatting, strings, concurrency, and broader `IO`, `IOVar`, and `MVar` APIs will
 follow their compiler/runtime support. No mutable or foreign effects are exposed
 as trusted pure wrappers in the meantime.

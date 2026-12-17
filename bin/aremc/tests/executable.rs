@@ -719,8 +719,8 @@ fn declaration_errors_are_diagnosed_before_output() {
             "undeclared type variable",
         ),
         (
-            "open Core.IO\ntype Bad<'a> = Bad of Bad<'a>\nlet main = pure ()",
-            "recursive type",
+            "open Core.IO\ntype Bad<'a> = Bad of Bad<Bad<'a>>\nlet main = pure ()",
+            "type-changing recursive arguments",
         ),
         (
             "open Core.IO\ntype Pair<'a, 'a> = Pair of 'a\nlet main = pure ()",

@@ -21,8 +21,12 @@ Options:
   -h, --help             Print help
   -V, --version          Print version
 
-The initial Rust backend supports monomorphic first-order function bindings,
-primitive values, and source imports. The checker supports a broader subset.
+The Rust library backend supports unconstrained generic first-order functions,
+records/enums, matching, regular recursive data, and source imports. Nonopaque
+records provide Rust new(...) constructors; only pub fields are public. Recursive
+layout edges use Box. Higher-order exports, trait-constrained library contracts,
+and callable/borrowed field layouts remain unsupported. The checker supports a
+broader subset.
 Core and Std sources are bundled. Core is portable (alloc is allowed); Std.IO
 provides hosted output/errors. Core.Prelude is opened by default;
 a leading unopen Core.Prelude opts out. Module APIs require pub declarations.

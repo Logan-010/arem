@@ -119,12 +119,8 @@ impl Inferencer {
                         self.error(field.span, "undeclared type variable in record definition")
                     );
                 }
-                if contains_named(&ty, &name) {
-                    return Err(self.error(
-                        field.span,
-                        "recursive type declarations are not implemented yet",
-                    ));
-                }
+                validate_regular_recursion(&ty, &name, &parameters)
+                    .map_err(|message| self.error(field.span, message))?;
                 defined.push(DefinedField {
                     public: field.public,
                     name: field.name.clone(),
@@ -160,14 +156,9 @@ impl Inferencer {
                     "undeclared type variable in type definition",
                 ));
             }
-            if payload
-                .as_ref()
-                .is_some_and(|payload| contains_named(payload, &name))
-            {
-                return Err(self.error(
-                    constructor.span,
-                    "recursive type declarations are not implemented yet",
-                ));
+            if let Some(payload) = &payload {
+                validate_regular_recursion(payload, &name, &parameters)
+                    .map_err(|message| self.error(constructor.span, message))?;
             }
             constructors.push(DefinedConstructor {
                 name: constructor.name.clone(),
@@ -501,6 +492,37 @@ pub(super) fn contains_named(ty: &Type, target: &str) -> bool {
         Type::Function(a, b) => contains_named(a, target) || contains_named(b, target),
         _ => false,
     }
+}
+
+fn validate_regular_recursion(
+    ty: &Type,
+    target: &str,
+    parameters: &[u32],
+) -> Result<(), &'static str> {
+    match ty {
+        Type::Named { name, arguments } => {
+            if name == target
+                && arguments
+                    != &parameters
+                        .iter()
+                        .map(|id| Type::Variable(*id))
+                        .collect::<Vec<_>>()
+            {
+                return Err(
+                    "type-changing recursive arguments are not supported; recursive uses must preserve the declared type parameters",
+                );
+            }
+            for argument in arguments {
+                validate_regular_recursion(argument, target, parameters)?;
+            }
+        }
+        Type::Function(a, b) => {
+            validate_regular_recursion(a, target, parameters)?;
+            validate_regular_recursion(b, target, parameters)?;
+        }
+        _ => (),
+    }
+    Ok(())
 }
 
 pub(super) fn has_rigid(ty: &Type) -> bool {

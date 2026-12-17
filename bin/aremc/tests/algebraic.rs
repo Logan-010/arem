@@ -236,8 +236,8 @@ fn declarations_reject_duplicate_recursive_and_undeclared_variants() {
             "duplicate constructor",
         ),
         (
-            "type Bad<'a> = Fine of 'a | Bad of Bad<'a>",
-            "recursive type",
+            "type Bad<'a> = Fine of 'a | Bad of Bad<Bad<'a>>",
+            "type-changing recursive arguments",
         ),
         (
             "type Bad<'a> = Fine of 'a | Bad of 'b",

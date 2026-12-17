@@ -13,6 +13,9 @@ use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError, SourceModule};
 use crate::syntax::{Binding, Expr, ExprKind, Item};
 
+mod patterns;
+mod records;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Function {
     module: usize,
@@ -34,6 +37,7 @@ enum Symbol {
     Function(Function),
     Local(String),
     Unsupported(UnsupportedDeclaration),
+    Constructor { nominal: String, variant: usize },
 }
 
 #[derive(Clone)]
@@ -52,6 +56,7 @@ struct Definition<'a> {
     source: &'a SourceModule,
     binding: &'a Binding,
     ty: &'a Type,
+    predicates: &'a [crate::infer::Predicate],
     environment: Environment,
 }
 
@@ -91,6 +96,9 @@ pub fn emit_rust_no_std(checked: &CheckedProject) -> Result<String, ProjectError
 }
 
 fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
+    let records = records::catalog(checked);
+    let mut used_records = BTreeSet::new();
+    let mut public_records = Vec::new();
     let mut exports_by_file: BTreeMap<PathBuf, Exports> = BTreeMap::new();
     let mut definitions = BTreeMap::new();
     // Collect resolved definition-site environments first. Using source names
@@ -131,6 +139,29 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                     }
                     Item::Open { span, .. } => {
                         return Err(error(*span, "Rust import emission is not implemented yet"));
+                    }
+                    Item::Type(declaration) if declaration.rust.is_none() => {
+                        if path == &checked.project.entry && declaration.public {
+                            let nominal = &checked.modules[path].type_names[&declaration.span];
+                            used_records.insert(nominal.clone());
+                            public_records.push((
+                                export_name(&declaration.name, declaration.span)?,
+                                nominal.clone(),
+                            ));
+                        }
+                        let nominal = &checked.modules[path].type_names[&declaration.span];
+                        for (variant, constructor) in declaration.constructors.iter().enumerate() {
+                            let symbol = Symbol::Constructor {
+                                nominal: nominal.clone(),
+                                variant,
+                            };
+                            environment.insert(constructor.name.clone(), symbol.clone());
+                            if declaration.public && !declaration.opaque {
+                                exports.insert(constructor.name.clone(), symbol);
+                            } else {
+                                exports.remove(&constructor.name);
+                            }
+                        }
                     }
                     Item::Type(_) | Item::Foreign(_) | Item::Trait(_) | Item::Impl(_)
                         if path == &checked.project.entry =>
@@ -200,6 +231,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                                 source,
                                 binding,
                                 ty: &signature.ty,
+                                predicates: &signature.predicates,
                                 environment: environment.clone(),
                             },
                         );
@@ -243,6 +275,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             continue;
         }
         let definition = &definitions[&function];
+        if !definition.predicates.is_empty() {
+            return Err(definition.source.error(error(definition.binding.span, "trait-constrained library functions require Rust trait lowering, which is not implemented yet; use --emit-rust-bin")));
+        }
         let mut generator = Generator {
             next_local: 0,
             calls: BTreeSet::new(),
@@ -250,6 +285,10 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             unsupported: None,
             no_std,
             uses_alloc: false,
+            records: &records,
+            used_records: BTreeSet::new(),
+            checked_patterns: &checked.modules[&definition.source.path].checked_patterns,
+            variables: BTreeMap::new(),
         };
         let generated = generator.function(
             definition.binding,
@@ -263,6 +302,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
         let code = generated.map_err(|diagnostic| definition.source.error(diagnostic))?;
         uses_alloc |= generator.uses_alloc;
+        used_records.extend(generator.used_records);
         compiled.insert(function, code);
         for callee in generator.calls {
             if !compiled.contains_key(&callee) {
@@ -271,15 +311,18 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
     }
 
+    let (record_code, record_alloc) = records::emit(checked, &records, used_records, no_std)?;
+    uses_alloc |= record_alloc;
     let mut output = "// Generated by aremc. Do not edit.\n\n".to_owned();
     if no_std {
         output.push_str("#![no_std]\n");
-        if uses_alloc {
-            output.push_str("extern crate alloc;\n");
-        }
         output.push('\n');
     }
+    if no_std && uses_alloc {
+        output.push_str("extern crate alloc;\n");
+    }
     let mut current_module = None;
+    output.push_str(&record_code);
     // Stable source order, not traversal order, makes output deterministic and
     // keeps one Rust module per live source module. Entire dead modules disappear.
     for (function, code) in compiled {
@@ -287,7 +330,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             if current_module.is_some() {
                 output.push_str("}\n\n");
             }
-            writeln!(output, "#[allow(dead_code, unused_parens, unconditional_recursion)]\nmod __arem_module_{} {{", function.module).unwrap();
+            writeln!(output, "#[allow(dead_code, unused_parens, unused_braces, unconditional_recursion)]\nmod __arem_module_{} {{", function.module).unwrap();
             current_module = Some(function.module);
         }
         output.push_str(&code);
@@ -298,6 +341,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     for (rust_name, function) in public_exports {
         writeln!(output, "#[allow(unused_imports)]\npub use self::__arem_module_{}::__arem_binding_{} as {rust_name};", function.module, function.binding).unwrap();
     }
+    for (rust_name, nominal) in public_records {
+        writeln!(output, "#[allow(unused_imports)]\npub use self::__arem_records::__arem_record_{} as {rust_name};", records[&nominal].index).unwrap();
+    }
     Ok(output)
 }
 
@@ -305,6 +351,31 @@ fn error(span: Span, message: impl Into<String>) -> Diagnostic {
     Diagnostic {
         span,
         message: message.into(),
+    }
+}
+
+fn type_variables(ty: &Type, variables: &mut BTreeSet<u32>) {
+    match ty {
+        Type::Variable(id) => {
+            variables.insert(*id);
+        }
+        Type::Named { arguments, .. } => {
+            for ty in arguments {
+                type_variables(ty, variables);
+            }
+        }
+        Type::Function(a, b) => {
+            type_variables(a, variables);
+            type_variables(b, variables);
+        }
+    }
+}
+
+fn generic_arguments(arguments: &[String]) -> String {
+    if arguments.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", arguments.join(", "))
     }
 }
 
@@ -329,38 +400,6 @@ fn export_name(name: &str, span: Span) -> Result<String, Diagnostic> {
     Ok(format!("r#{name}"))
 }
 
-fn native_type(ty: &Type, span: Span, no_std: bool) -> Result<String, Diagnostic> {
-    match ty {
-        Type::Variable(_) => Err(error(
-            span,
-            "polymorphic functions are not supported by the initial Rust backend; use concrete annotations",
-        )),
-        Type::Function(..) => Err(error(
-            span,
-            "higher-order function types are not supported by the initial Rust backend",
-        )),
-        Type::Named { name, arguments } if name == "@ref" => {
-            Ok(format!("&{}", native_type(&arguments[0], span, no_std)?))
-        }
-        Type::Named { name, arguments } if no_std && name == "String" && arguments.is_empty() => Ok("::alloc::string::String".into()),
-        Type::Named { name, arguments } if arguments.is_empty() => {
-            crate::stdlib::builtin_type(name)
-                .and_then(|ty| ty.native_rust)
-                .map(str::to_owned)
-                .ok_or_else(|| {
-                    error(
-                        span,
-                        format!("type `{ty}` is not supported by the initial Rust backend; source-defined types require --emit-rust-bin"),
-                    )
-                })
-        }
-        _ => Err(error(
-            span,
-            format!("type `{ty}` is not supported by the initial Rust backend; source-defined types require --emit-rust-bin"),
-        )),
-    }
-}
-
 struct Generator<'a> {
     next_local: usize,
     calls: BTreeSet<Function>,
@@ -368,21 +407,57 @@ struct Generator<'a> {
     unsupported: Option<UnsupportedDeclaration>,
     no_std: bool,
     uses_alloc: bool,
+    records: &'a BTreeMap<String, records::Record<'a>>,
+    used_records: BTreeSet<String>,
+    checked_patterns: &'a BTreeMap<Span, crate::infer::CheckedPattern>,
+    variables: BTreeMap<u32, String>,
 }
 
 impl Generator<'_> {
+    fn allocation_crate(&self) -> &'static str {
+        if self.no_std { "alloc" } else { "std" }
+    }
     fn native_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
-        fn allocated(ty: &Type) -> bool {
-            match ty {
-                Type::Named { name, arguments } => {
-                    name == "String" || arguments.iter().any(allocated)
-                }
-                Type::Function(a, b) => allocated(a) || allocated(b),
-                Type::Variable(_) => false,
+        match ty {
+            Type::Variable(id) => self.variables.get(id).cloned().ok_or_else(|| {
+                error(
+                    span,
+                    "polymorphic local values need concrete annotations in Rust libraries",
+                )
+            }),
+            Type::Function(..) => Err(error(
+                span,
+                "higher-order function types are not supported by the initial Rust backend",
+            )),
+            Type::Named { name, arguments } if name == "@ref" => {
+                Ok(format!("&{}", self.native_type(&arguments[0], span)?))
             }
+            Type::Named { name, arguments } if self.records.contains_key(name) => {
+                let record = &self.records[name];
+                let path = record.path();
+                self.used_records.insert(name.clone());
+                let arguments = arguments
+                    .iter()
+                    .map(|ty| self.native_type(ty, span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(format!("{path}{}", generic_arguments(&arguments)))
+            }
+            Type::Named { name, arguments } if arguments.is_empty() => {
+                if name == "String" {
+                    self.uses_alloc = true;
+                    if self.no_std {
+                        return Ok("::alloc::string::String".into());
+                    }
+                }
+                crate::stdlib::builtin_type(name).and_then(|ty| ty.native_rust).map(str::to_owned).ok_or_else(|| error(span, format!("type `{ty}` is not supported by the initial Rust backend; source-defined types require --emit-rust-bin")))
+            }
+            _ => Err(error(
+                span,
+                format!(
+                    "type `{ty}` is not supported by the initial Rust backend; source-defined types require --emit-rust-bin"
+                ),
+            )),
         }
-        self.uses_alloc |= allocated(ty);
-        native_type(ty, span, self.no_std)
     }
     fn unsupported(&mut self, declaration: &UnsupportedDeclaration) -> Diagnostic {
         self.unsupported = Some(declaration.clone());
@@ -401,6 +476,14 @@ impl Generator<'_> {
         function: &Function,
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
+        let mut variables = BTreeSet::new();
+        type_variables(ty, &mut variables);
+        self.variables = variables
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| (id, format!("T{index}")))
+            .collect();
+        let generics = generic_arguments(&self.variables.values().cloned().collect::<Vec<_>>());
         let mut result_type = ty;
         let mut parameters = Vec::new();
         let mut local = environment.clone();
@@ -422,7 +505,7 @@ impl Generator<'_> {
         let result_type = self.native_type(result_type, binding.span)?;
         let body = self.expression(&binding.value, &local)?;
         Ok(format!(
-            "    pub fn __arem_binding_{}({}) -> {result_type} {{\n        {body}\n    }}\n",
+            "    pub fn __arem_binding_{}{generics}({}) -> {result_type} {{\n        {body}\n    }}\n",
             function.binding,
             parameters.join(", ")
         ))
@@ -460,6 +543,9 @@ impl Generator<'_> {
                     "first-class function values and partial applications are not supported by the initial Rust backend",
                 )),
                 Some(Symbol::Unsupported(declaration)) => Err(self.unsupported(declaration)),
+                Some(Symbol::Constructor { nominal, variant }) => {
+                    self.constructor(expression, nominal, *variant, None, environment)
+                }
                 None => Err(error(
                     span,
                     format!(
@@ -482,12 +568,43 @@ impl Generator<'_> {
                     environment,
                 )
             }
-            ExprKind::Record { .. }
-            | ExprKind::Field { .. }
-            | ExprKind::LetBind { .. }
-            | ExprKind::Match { .. } => Err(error(
+            ExprKind::Record { base, fields } => {
+                self.record_expression(expression, base.as_deref(), fields, environment)
+            }
+            ExprKind::Field { value, name } => {
+                let borrowed = matches!(&self.expression_types[&value.span], Type::Named { name, .. } if name == "@ref");
+                let mut ty = &self.expression_types[&value.span];
+                while let Type::Named { name, arguments } = ty {
+                    if name != "@ref" {
+                        break;
+                    }
+                    ty = &arguments[0];
+                }
+                let Type::Named { name: nominal, .. } = ty else {
+                    unreachable!("checked record field")
+                };
+                let field_ty = &self.records[nominal]
+                    .definition
+                    .fields
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .find(|field| field.name == *name)
+                    .unwrap()
+                    .ty;
+                let recursive = crate::infer::recursive_edge(field_ty, nominal);
+                let value = self.expression(value, environment)?;
+                let field = export_name(name, span)?;
+                Ok(format!(
+                    "{}{}({value}).{field}",
+                    if borrowed { "&" } else { "" },
+                    if recursive { "*" } else { "" }
+                ))
+            }
+            ExprKind::Match { value, arms } => self.match_expression(value, arms, environment),
+            ExprKind::LetBind { .. } => Err(error(
                 expression.span,
-                "records, let* bind sugar, and matching require the executable backend (--emit-rust-bin)",
+                "let* bind sugar and matching require the executable backend (--emit-rust-bin)",
             )),
             ExprKind::Function { .. } => Err(error(
                 span,
@@ -589,6 +706,21 @@ impl Generator<'_> {
             ));
         };
         let function = match environment.get(&path.join(".")) {
+            Some(Symbol::Constructor { nominal, variant }) => {
+                if arguments.len() != 1 {
+                    return Err(error(
+                        expression.span,
+                        "constructors must be fully applied in Rust libraries",
+                    ));
+                }
+                return self.constructor(
+                    expression,
+                    nominal,
+                    *variant,
+                    Some(arguments[0]),
+                    environment,
+                );
+            }
             Some(Symbol::Function(function)) => function,
             Some(Symbol::Unsupported(declaration)) => return Err(self.unsupported(declaration)),
             Some(Symbol::Local(_)) => {

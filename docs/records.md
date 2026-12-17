@@ -128,8 +128,56 @@ internal names and named fields. It does not use an erased record map or boxed
 value interpreter. Generic functions specialize as before, including record
 fields containing callables and actions. See [the runnable example](../examples/Records.arem).
 
-Recursive record types, field punning, mutable fields, automatic trait derivation,
-and a stable public Rust record ABI are not implemented. Like other source-defined
-types, record declarations require executable emission; the existing first-order
-`--emit-rust` library backend diagnoses them rather than silently dropping them.
-Unconstrained polymorphic **value** initializers still need concrete annotations.
+The library backend (`--emit-rust`, optionally `--no-std`) supports generic records,
+construction, field projection, consuming updates, and record-pattern matching.
+See [the Rust record API](#rust-library-api) below and
+[generic/recursive library data](library-data.md). Callable and borrowed field
+layouts still require broader library ABI/lifetime support.
+
+Direct regular recursive fields use automatic boxing in both backends. Mutual or
+type-changing recursion, field punning, mutable fields, automatic trait derivation,
+and a stable binary/layout ABI are not implemented. Unconstrained polymorphic
+**value** initializers still need concrete annotations.
+
+## Rust-library API
+
+```sh
+cargo run -p aremc -- --emit-rust --no-std examples/RecordLibrary.arem -o target/record_library.rs
+rustc --edition=2024 --crate-type=rlib --crate-name=record_library target/record_library.rs -o target/librecord_library.rlib
+```
+
+Public record declarations in the entry module are exported under their Arem
+names, alongside the module's public functions. Nonopaque records provide
+`Type::new(...)`, taking **all** fields in declaration order, including private
+fields. Only individually `pub` fields are public to external Rust callers.
+Opaque records have no public constructor; create them through exported Arem
+functions. A hidden internal field prevents external struct literals, even for
+empty records or opaque records whose named fields are all public.
+
+```rust
+let point = record_library::Point::new(1, 2);
+assert_eq!(*record_library::x(&point), 1);
+let updated = record_library::with_x(point, 42);
+assert_eq!(updated.x, 42);
+```
+
+Records have distinct nominal Rust types, even when fields match. Dependency
+records needed by live functions or fields are emitted transitively; dependency
+type names are not automatically re-exported at the crate root. Private named
+record fields may still be passed around through inferred Rust types without
+exporting their names. Public entry records are roots even if no function uses
+them; dead private/dependency layouts do not introduce allocation requirements.
+
+There is no implicit Clone/Copy implementation. Owned projections move non-Copy
+fields, shared projections return shared references, and updates consume the
+base even when replacing every field. Field expressions evaluate once in written
+order, after the update base. rustc remains responsible for ownership/lifetimes.
+Raw identifiers accommodate Rust keywords in supported Arem names.
+
+This is a Rust source API, not `repr(C)`, a stable layout/ABI promise, or a
+Rust-side enforcement of functional purity. Rust callers can mutate public fields
+on mutable Rust values. no_std records use core and, when live field layouts
+contain String, alloc. See [no_std support](no-std.md).
+Generic parameters become ordinary Rust type parameters, with PhantomData for
+unused parameters. Recursive public fields expose Box in Rust; `new(...)` accepts
+the source-level value and boxes recursive edges internally.

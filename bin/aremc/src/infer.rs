@@ -159,6 +159,11 @@ impl fmt::Display for Type {
     }
 }
 
+/// Recursive layout edges are boxed by both native backends.
+pub(crate) fn recursive_edge(ty: &Type, nominal: &str) -> bool {
+    declarations::contains_named(ty, nominal)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedBinding {
     pub public: bool,

@@ -426,14 +426,15 @@ Coverage is structural: all possible nested shapes must be covered, potentially
 by several arms (for example, `Some true` and `Some false`). Guarded arms never
 establish coverage, even with `when true`. Missing shapes and unreachable arms
 subsumed by preceding unguarded patterns are errors. Guards are not constant-folded
-for these diagnostics. Alternative (`p | q`) patterns, aliases, and recursive ADTs
+for these diagnostics. Alternative (`p | q`) patterns and aliases
 remain deferred. Nested **match expressions** work; parenthesize an inner match
 to distinguish its arms from the outer match's arms. See `examples/Patterns.arem`.
 
 `Core.Option` and `Core.Result` provide ordinary source-defined types and pure
 helpers; neither is implicitly opened by Prelude. Use constructor selectors to
-control visibility independently of the type name. They currently require the
-executable backend (`--emit-rust-bin`) for Rust emission. Unconstrained polymorphic
+control visibility independently of the type name. Their types and first-order
+helpers can be emitted in libraries; higher-order helpers still require executable
+emission (`--emit-rust-bin`). Unconstrained polymorphic
 value initializers still need concrete annotations. Native representation is an
 Arem-specific Rust enum, not an automatic mapping to Rust's standard Option/Result.
 
@@ -517,11 +518,15 @@ The initial supported subset is deliberately narrower than the checker:
 
 - Loaded top-level bindings must be function declarations: strict top-level value
   initialization is not implemented. Only call-reachable functions are lowered;
-  those functions must be monomorphic with positional primitive parameters/results.
+  those functions may have unconstrained type parameters and positional primitive,
+  record, or algebraic parameters/results. Public type declarations are also roots.
 - Support literals, unary/binary operators, conditionals, local non-function
   values, optional annotations, fully applied named calls, recursion, and source
   imports. Rust signatures use ordinary multi-argument native functions for
   fully applied curried Arem calls.
+- Support generic records/enums and checked matches with guards; regular direct
+  recursive layout edges are boxed. See [library data](library-data.md) for the
+  Rust-facing API, collection support, and remaining recursion/pattern limits.
 - Lower each live source file into a private generated Rust module. Use unique
   internal identifiers to preserve lexical scopes and shadowing. The entry
   file's final own `pub let` functions are re-exported as the public Rust API. Dependency
@@ -544,9 +549,9 @@ The initial supported subset is deliberately narrower than the checker:
   configuration. Integer division traps remain panics with checks disabled.
   Floats use native IEEE arithmetic and partial comparisons.
 
-Reachable polymorphic functions, higher-order signatures, anonymous/local functions,
+Higher-order signatures, anonymous/local functions,
 first-class function values, partial applications, top-level value initialization,
-traits, Rust imports, foreign calls, and IO entry points are rejected by the
+trait-constrained library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
 
 The first tree-shaking pass resolves calls using definition-site environments,

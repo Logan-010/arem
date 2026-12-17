@@ -111,7 +111,8 @@ native specialization remain supported. Staging/specialization depth is bounded
 at 128 with diagnostics before output creation.
 
 Generic non-callable values, polymorphic containers of functions, higher-rank
-parameters, and a generic public Rust-library ABI remain deferred. As with the
+parameters, and a higher-order public Rust-library ABI remain deferred. Generic
+first-order libraries are now supported; see [library data](library-data.md). As with the
 existing higher-order backend, these extensions require `--emit-rust-bin`, not
 the separate first-order `--emit-rust` library mode.
 

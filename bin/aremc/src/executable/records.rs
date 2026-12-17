@@ -45,12 +45,22 @@ impl Generator<'_> {
             .iter()
             .enumerate()
             .map(|(index, field)| {
-                let value = values.get(&field.name).cloned().unwrap_or_else(|| {
-                    format!(
-                        "{}.__field{index}",
-                        base.as_ref().expect("checked complete record")
-                    )
-                });
+                let value = values
+                    .get(&field.name)
+                    .cloned()
+                    .map(|value| {
+                        if crate::infer::recursive_edge(&field.ty, name) {
+                            format!("::alloc::boxed::Box::new({value})")
+                        } else {
+                            value
+                        }
+                    })
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{}.__field{index}",
+                            base.as_ref().expect("checked complete record")
+                        )
+                    });
                 format!("__field{index}: {value}")
             })
             .collect::<Vec<_>>()

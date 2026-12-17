@@ -115,6 +115,11 @@ pub struct CoreModule {
 
 pub static CORE_MODULES: &[CoreModule] = &[
     CoreModule {
+        name: &["Core", "List"],
+        path: "Core/List.arem",
+        source: include_str!("../../../Arem/Core/List.arem"),
+    },
+    CoreModule {
         name: &["Core", "Function"],
         path: "Core/Function.arem",
         source: include_str!("../../../Arem/Core/Function.arem"),

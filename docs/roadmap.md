@@ -105,7 +105,9 @@ Bool `when` guards, whole-value binding/wildcard catch-alls, and structural
 unreachable-arm diagnostics. Guarded arms do not establish coverage.
 `Core.Option` and `Core.Result` use these ordinary language facilities. The
 executable backend emits typed Rust enums and match expressions. Alternative
-patterns, aliases, recursive types, and stack-safe execution remain deferred.
+patterns, aliases, mutual/type-changing recursion, and stack-safe execution remain
+deferred. Direct regular recursive data types and an initial `Core.List` are
+implemented; see [library data](library-data.md).
 
 ## Calling Rust macros
 
