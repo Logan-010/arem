@@ -56,6 +56,13 @@ checking, not callable-kind polymorphism: an unconstrained `let apply f x = f x`
 still infers a reusable function parameter. Add a signature when no consuming
 context is available. `fun` and `fun once` remain distinct; neither is implicitly
 coerced to the other, and generic signatures remain universal contracts.
+
+Polymorphic callable aliases and eligible partial applications now specialize in
+executables without concrete annotations. Their strict initializer prefixes and
+captured arguments run once. Generic `fun once` bindings remain single consuming
+values across type instantiations, not newly created actions at every use. See
+[currying and higher-order polymorphism](higher-order.md) for ownership examples
+and the remaining staging limits.
 Returning reusable closures that borrow definition-site owned locals is subject
 to rustc lifetime rejection; move owned payloads into `fun once` when appropriate.
 

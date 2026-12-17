@@ -1,0 +1,117 @@
+# Currying and higher-order polymorphic bindings
+
+Functions remain curried. A multi-argument declaration is shorthand for nested
+functions, and application is left-associative:
+
+```ocaml
+let compose f g value = f (g value)
+let identity value = value
+let composed = compose identity identity
+
+let number = composed 42i32
+let truth = composed true
+let text = composed "different types"
+```
+
+`f x y` means `(f x) y`. Types use `A -> B -> R`, which means
+`A -> (B -> R)`. There is no new variadic callable type, tupled call syntax, or
+uncurried calling convention. `FnOnce<A, FnOnce<B, R>>` describes two consuming
+stages; `fun once first second -> ...` builds those nested stages.
+
+## Let-polymorphism
+
+The checker already generalizes eligible let-bound variables and constraints.
+Executable lowering now also supports polymorphic function aliases, partial
+applications, and statically known returned functions, including local and
+imported bindings. Each use selects concrete native argument/result types:
+
+```ocaml
+let alias = identity
+let apply f value = f value
+let returned = apply alias
+```
+
+Constructor aliases and generic trait-method aliases likewise specialize using
+their checked identities and predicates. Source-order scopes and definition-site
+captures are retained; caller shadowing does not change a function's dependencies.
+Recursive aliases and partial applications over remaining declared parameters
+can specialize at multiple types, using the existing recursive native factories.
+
+Function **parameters** still have one monomorphic type per invocation. The same
+let-bound `identity` may be called at different types, but `let invalid f = let
+first = f true in f 42i32` is a type error. Higher-rank `forall` arguments,
+callable-kind polymorphism, and implicit generic numeric operators are not added.
+Explicit generic headers remain complete universal contracts.
+
+## Strict initialization, not re-evaluation
+
+Polymorphic callable values use typed compile-time staging: concrete initializer
+arguments and leading local bindings are emitted **once**, at the original
+binding, in source/dependency order. Only the remaining callable recipe is
+specialized at its uses. There is no erased runtime value interpreter.
+
+```ocaml
+open Core.IO
+let create f =
+  let effect = unsafe_perform_io (print_line "initialize once") in
+  fun value -> f value
+let reusable = create identity
+```
+
+The message is printed during strict initialization, even if `reusable` is unused.
+Calling it at several types never repeats that prefix. Effectful argument
+expressions are also evaluated once, before the corresponding factory body.
+Checking or emitting Rust does not itself execute these expressions.
+
+Owned partial-application arguments are captured at initialization, not copied
+or deferred until the first call. Lexically shadowed names are not captured just
+because their spelling appears in a nested function or match pattern.
+
+## Explicit ownership of curry stages
+
+Ordinary arrows and `fun` promise reusable `Fn`; `FnOnce` and `fun once` consume.
+Stages can be mixed explicitly:
+
+```ocaml
+let keep message = fun once ignored -> message
+let saved = keep "owned"
+let result = saved true
+```
+
+The `keep` function is reusable with fresh arguments. Its returned function owns
+and consumes `message`. The argument of `saved` remains polymorphic until use,
+without requiring an explicit concrete function annotation.
+
+In contrast, `let choose first second = first` returns a reusable function.
+Instantiating it with an owned String that it would move out on every call is
+rejected by rustc; use an explicit consuming stage, references, or explicit Clone.
+Staging does not bypass reusable functions' restrictions on moving definition-site
+owned captures.
+
+A polymorphic consuming **binding** is still a single consumable value, not a
+factory recreated at every type. Even a capture-free `let once = fun once value
+-> value` cannot be consumed twice at different types. Native non-Copy ownership
+witnesses enforce this across aliases, partial applications, and higher-order
+argument passing. These are implementation details, not extra source-level effects.
+Captured owned values are likewise moved at binding time. Rust validates moves
+and lifetimes; `aremc --check` remains a front-end type/constraint check.
+
+## Eligibility and current limits
+
+Staging supports statically known source functions/lambdas, aliases, constructor
+and trait-method aliases, applications of known source factories, and leading
+local lets with concretely representable runtime initializers.
+
+Runtime selection of a still-polymorphic function (for example, `let selected =
+if condition then identity else identity`) needs a concrete annotation for native
+emission. Recursive execution **during** a still-polymorphic initializer is also
+diagnosed rather than evaluated by the compiler; ordinary recursive calls after
+native specialization remain supported. Staging/specialization depth is bounded
+at 128 with diagnostics before output creation.
+
+Generic non-callable values, polymorphic containers of functions, higher-rank
+parameters, and a generic public Rust-library ABI remain deferred. As with the
+existing higher-order backend, these extensions require `--emit-rust-bin`, not
+the separate first-order `--emit-rust` library mode.
+
+See [the runnable example](../examples/HigherOrder.arem).

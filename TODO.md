@@ -306,6 +306,20 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 9. Expand and harden
 
+### Currying and broader higher-order polymorphism
+
+- [x] Inspect existing curried declarations, partial application, specialization, and FnOnce support.
+- [x] Keep curried arrow syntax and nested binary FnOnce types; prioritize let-polymorphic bindings, aliases, returned functions, and partial applications.
+- [x] Keep explicit fun/Fn versus fun once/FnOnce ownership without hidden clones, callable-kind polymorphism, or higher-rank parameters.
+- [x] Reuse checked let-polymorphism and universal contracts without adding implicit owned-value cloning or changing callable kinds.
+- [x] Stage eligible callable aliases, returned functions, and generic partial applications while evaluating strict prefixes and arguments once.
+- [x] Preserve consuming binding ownership across type instantiations, aliases, and higher-order passing with native non-Copy witnesses.
+- [x] Extend native executable specialization, including trait/constructor aliases and recursive partial applications over remaining declared parameters.
+- [x] Test multiple arguments, partial applications, imports, generic instantiation, captures, deferred IO, and callable ownership failures.
+- [x] Add examples/HigherOrder.arem and docs/higher-order.md; document concrete-annotation fallbacks for unsupported polymorphic initializers.
+- [x] Validate 442 serial workspace tests (31 new higher-order regressions), strict Clippy, workspace rustfmt, and `git diff --check`.
+- [ ] Extend staging to runtime-selected polymorphic callables and polymorphic non-callable containers after their representation/ownership design is settled.
+
 ### OCaml-style records
 
 - [x] Confirm declaration syntax: `type Record<'a> = { name: String; data: 'a };`.

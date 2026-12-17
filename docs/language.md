@@ -578,7 +578,7 @@ emission, but uses a separate lowering pipeline. The entry module must define an
   `Outcome` carries typed language exceptions without Rust panic unwinding.
   There is no erased universal value type or interpreter.
 - Function definitions are specialized at use sites, including higher-order
-  functions, local functions, and concrete partial applications. Definition-site
+  functions, local functions, and polymorphic callable aliases/partial applications. Definition-site
   environments preserve lexical shadowing across modules.
 - `let rec` functions (including function-literal bindings) use concrete typed
   Rust factory functions. Captured immutable values are passed explicitly; a
@@ -609,8 +609,13 @@ emission, but uses a separate lowering pipeline. The entry module must define an
   `arem: unhandled exception` and returns nonzero status. Integer overflow/division
   panics follow the Rust overflow configuration and are not caught as IO exceptions.
 
-Polymorphic value initializers (including function aliases and generic partial
-applications), unresolved concrete closure types,
+Eligible polymorphic callable bindings use typed staging: arguments and strict
+initializer prefixes run once, while the remaining statically known function is
+specialized at use sites. Consuming bindings retain native move ownership across
+different type instantiations. See [currying and higher-order bindings](higher-order.md).
+
+Polymorphic non-callable values, runtime-selected still-polymorphic functions,
+unresolved concrete closure types,
 mutable references, explicit lifetime syntax, borrowed Rust bridge results,
 mutable cells, concurrency, and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported

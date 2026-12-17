@@ -1,0 +1,291 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+struct Fixture {
+    root: PathBuf,
+    files: BTreeSet<PathBuf>,
+}
+impl Fixture {
+    fn new(source: &str) -> Self {
+        let parent =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/aremc-higher-order-tests");
+        fs::create_dir_all(&parent).unwrap();
+        let root = parent.join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let mut result = Self {
+            root,
+            files: BTreeSet::new(),
+        };
+        result.write("Main.arem", source);
+        result
+    }
+    fn write(&mut self, name: &str, source: &str) {
+        let path = self.root.join(name);
+        fs::write(&path, source).unwrap();
+        self.files.insert(path);
+    }
+    fn emit(&self) -> Result<String, String> {
+        let checked = aremc::project::check_file(&self.root.join("Main.arem"), None)
+            .map_err(|error| error.to_string())?;
+        aremc::executable::emit_rust_bin(&checked).map_err(|error| error.to_string())
+    }
+    fn compile(&mut self) -> Output {
+        let code = self.emit().unwrap();
+        self.write("generated.rs", &code);
+        self.files.insert(self.root.join("program"));
+        Command::new("rustc")
+            .args(["--edition=2024", "-Dwarnings"])
+            .arg(self.root.join("generated.rs"))
+            .arg("-o")
+            .arg(self.root.join("program"))
+            .output()
+            .unwrap()
+    }
+    fn stdout(&mut self, expected: &str) {
+        let output = self.compile();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+            fs::read_to_string(self.root.join("generated.rs")).unwrap()
+        );
+        let output = Command::new(self.root.join("program")).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for file in &self.files {
+            let _ = fs::remove_file(file);
+        }
+        let _ = fs::remove_dir(&self.root);
+    }
+}
+
+#[test]
+fn polymorphic_function_aliases_specialize_independently() {
+    Fixture::new("open Core.IO\nlet identity value = value\nlet alias = identity\nlet again = alias\nlet main = if again true && alias 42i32 = 42 then print_line (again \"aliases\") else pure ()").stdout("aliases\n");
+}
+
+#[test]
+fn polymorphic_partial_applications_and_multi_argument_functions_execute() {
+    Fixture::new("open Core.IO\nlet identity value = value\nlet compose f g value = f (g value)\nlet composed = compose identity identity\nlet flipped first second third = third second first\nlet main = if composed true && composed 42i32 = 42 then print_line (composed \"composition\") else pure ()").stdout("composition\n");
+}
+
+#[test]
+fn local_returned_function_aliases_and_nested_applications_specialize() {
+    Fixture::new("open Core.IO\nlet identity value = value\nlet apply f value = f value\nlet returned = apply identity\nlet main = let local = returned in if local true then print_line (local \"local\") else pure ()").stdout("local\n");
+}
+
+#[test]
+fn consuming_polymorphic_lambdas_and_multiple_arguments_execute() {
+    Fixture::new("open Core.IO\nlet choose = fun once first second third -> first\nlet partial = choose \"owned\"\nlet next = partial true\nlet main = print_line (next 42i32)").stdout("owned\n");
+}
+
+#[test]
+fn initializer_effects_and_arguments_run_once_in_source_order() {
+    Fixture::new("open Core.IO\nlet mark text = unsafe_perform_io (print_line text)\nlet create message = let effect = mark \"factory\" in fun once ignored -> message\nlet saved = create (let effect = mark \"argument\" in \"saved\")\nlet initialized = mark \"after\"\nlet main = print_line (saved true)").stdout("argument\nfactory\nafter\nsaved\n");
+}
+
+#[test]
+fn reusable_polymorphic_partial_initialization_is_not_repeated_per_type() {
+    Fixture::new("open Core.IO\nlet mark text = unsafe_perform_io (print_line text)\nlet apply f = let effect = mark \"initialize\" in fun value -> f value\nlet identity value = value\nlet reusable = apply identity\nlet main = if reusable true && reusable 42i32 = 42 then print_line (reusable \"once initialized\") else pure ()").stdout("initialize\nonce initialized\n");
+}
+
+#[test]
+fn consuming_polymorphic_bindings_cannot_be_used_twice_even_without_captures() {
+    for source in [
+        "open Core.IO\nlet identity = fun once value -> value\nlet first = identity true\nlet second = identity 42i32\nlet main = pure ()",
+        "open Core.IO\nlet identity = fun once value -> value\nlet moved = identity\nlet first = moved true\nlet second = identity 42i32\nlet main = pure ()",
+    ] {
+        let output = Fixture::new(source).compile();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("moved"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn consuming_polymorphic_lambdas_capture_owned_values_at_binding_time() {
+    let output = Fixture::new("open Core.IO\nlet text = \"owned\"\nlet saved = fun once ignored -> text\nlet first = print_line text\nlet main = print_line (saved true)").compile();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved"));
+}
+
+#[test]
+fn imported_polymorphic_aliases_preserve_private_definition_site_captures() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Library\nlet identity value = value\nlet alias = adapt identity\nlet hidden = \"caller\"\nlet main = if alias true then print_line (alias \"imported\") else pure ()",
+    );
+    fixture.write("Library.arem", "open Core.IO\nopen Core.Clone\nlet hidden = \"definition\"\npub let adapt f = let effect = unsafe_perform_io (print_line (clone &hidden)) in fun value -> f value");
+    fixture.stdout("definition\nimported\n");
+}
+
+#[test]
+fn runtime_selected_polymorphic_functions_get_a_controlled_diagnostic() {
+    let fixture = Fixture::new(
+        "open Core.IO\nlet identity value = value\nlet selected = if true then identity else identity\nlet main = pure ()",
+    );
+    let error = fixture.emit().unwrap_err();
+    assert!(error.contains("statically known function"), "{error}");
+}
+
+#[test]
+fn staged_calls_cannot_move_definition_site_owned_captures_from_reusable_functions() {
+    let output = Fixture::new("open Core.IO\nlet hidden = \"definition\"\nlet adapt f = let effect = unsafe_perform_io (print_line hidden) in fun value -> f value\nlet identity value = value\nlet alias = adapt identity\nlet main = if alias true then pure () else pure ()").compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot move"), "{stderr}");
+}
+
+#[test]
+fn polymorphic_trait_method_aliases_keep_constraints_and_specialize() {
+    Fixture::new("open Core.IO\ntrait Step { let step : Self -> Self }\nimpl Step for Bool { let step value = not value }\nimpl Step for I32 { let step value = value + 1 }\nlet method = Step.step\nlet alias = method\nlet main = if alias false && method 41i32 = 42 then print_line \"methods\" else pure ()").stdout("methods\n");
+}
+
+#[test]
+fn constructor_aliases_and_imported_partial_bindings_remain_polymorphic() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Core.Option\nopen Library\nlet some = Some\nlet main = match some (partial true) with | None -> pure () | Some true -> print_line (partial \"imported partial\") | Some false -> pure ()",
+    );
+    fixture.write(
+        "Library.arem",
+        "let identity value = value\nlet apply f value = f value\npub let partial = apply identity",
+    );
+    fixture.stdout("imported partial\n");
+}
+
+#[test]
+fn recursive_polymorphic_partial_applications_specialize_at_multiple_types() {
+    Fixture::new("open Core.IO\nlet rec repeat count value = if count = 0 then value else repeat (count - 1) value\nlet partial = repeat 3\nlet main = if partial true && partial 42i32 = 42 then print_line (partial \"recursive partial\") else pure ()").stdout("recursive partial\n");
+}
+
+#[test]
+fn unused_polymorphic_initializers_still_run_strict_prefixes() {
+    Fixture::new("open Core.IO\nlet identity value = value\nlet create f = let effect = unsafe_perform_io (print_line \"strict unused\") in fun value -> f value\nlet unused = create identity\nlet main = print_line \"main\"").stdout("strict unused\nmain\n");
+}
+
+#[test]
+fn shadowed_bindings_are_not_eagerly_captured_or_moved() {
+    Fixture::new("open Core.IO\nlet text = \"outside\"\nlet saved = fun once ignored -> let text = \"inside\" in text\nlet main = let* _ = print_line text in print_line (saved true)").stdout("outside\ninside\n");
+}
+
+#[test]
+fn reusable_polymorphic_closures_can_borrow_owned_definition_site_values() {
+    Fixture::new("open Core.IO\nopen Core.Clone\nlet text = \"capture\"\nlet factory ignored = fun value -> let effect = unsafe_perform_io (print_line (clone &text)) in value\nlet partial = factory ()\nlet main = if partial true then print_line (partial \"done\") else pure ()").stdout("capture\ncapture\ndone\n");
+}
+
+#[test]
+fn partials_capture_concrete_callable_arguments_once_and_reuse_them() {
+    Fixture::new("open Core.IO\nlet create f = fun ignored -> f 41i32\nlet saved = create (fun value -> value + 1)\nlet main = if saved true = 42 && saved \"other type\" = 42 then print_line \"callable capture\" else pure ()").stdout("callable capture\n");
+}
+
+#[test]
+fn mixed_reusable_and_consuming_curry_stages_compose_polymorphic_functions() {
+    Fixture::new("open Core.IO\nlet compose (f : FnOnce<'b, 'c>) = fun once (g : FnOnce<'a, 'b>) -> fun once value -> f (g value)\nlet identity = fun once value -> value\nlet composed = compose identity (fun once value -> value)\nlet main = print_line (composed \"consuming composition\")").stdout("consuming composition\n");
+}
+
+#[test]
+fn passing_a_polymorphic_consuming_callable_moves_its_ownership() {
+    let output = Fixture::new("open Core.IO\nlet apply (f : FnOnce<'a, 'b>) = fun once value -> f value\nlet identity = fun once value -> value\nlet partial = apply identity\nlet first = identity true\nlet main = print_line (partial \"moved\")").compile();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved"));
+}
+
+#[test]
+fn reusable_curried_stages_do_not_implicitly_clone_owned_arguments() {
+    let output = Fixture::new("open Core.IO\nlet choose first second = first\nlet saved = choose \"owned\"\nlet main = print_line (saved true)").compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot move"), "{stderr}");
+}
+
+#[test]
+fn monomorphic_annotations_still_allow_runtime_function_selection() {
+    Fixture::new("open Core.IO\nlet identity value = value\nlet selected : I32 -> I32 = if true then identity else identity\nlet main = if selected 42 = 42 then print_line \"selected\" else pure ()").stdout("selected\n");
+}
+
+#[test]
+fn higher_order_parameters_stay_monomorphic_per_invocation() {
+    let error = aremc::check("let invalid f = let first = f true in f 42i32").unwrap_err();
+    assert!(error.message.contains("type mismatch"));
+    assert!(aremc::check("let invalid<'a> (value : 'a) : 'a = true").is_err());
+}
+
+#[test]
+fn unsupported_polymorphic_initializers_fail_before_cli_output() {
+    let fixture = Fixture::new(
+        "open Core.IO\nlet identity value = value\nlet selected = if true then identity else identity\nlet main = pure ()",
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
+        .arg("--emit-rust-bin")
+        .arg(fixture.root.join("Main.arem"))
+        .arg("-o")
+        .arg(fixture.root.join("output.rs"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("statically known function"));
+    assert!(output.stdout.is_empty());
+    assert!(!fixture.root.join("output.rs").exists());
+}
+
+#[test]
+fn staging_preserves_partial_application_argument_moves_at_initialization() {
+    let output = Fixture::new("open Core.IO\nlet text = \"owned\"\nlet choose value = fun once ignored -> value\nlet saved = choose text\nlet action = print_line text\nlet main = print_line (saved true)").compile();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved"));
+}
+
+#[test]
+fn higher_order_example_compiles_and_runs() {
+    Fixture::new(include_str!("../../../examples/HigherOrder.arem")).stdout("higher order\n");
+}
+
+#[test]
+fn recursive_polymorphic_initialization_is_diagnosed_without_executing_it() {
+    let error = Fixture::new("open Core.IO\nlet rec create (_ : Unit) : 'a -> 'a = create ()\nlet saved = create ()\nlet main = pure ()").emit().unwrap_err();
+    assert!(
+        error.contains("cannot execute a recursive function"),
+        "{error}"
+    );
+}
+
+#[test]
+fn polymorphic_trait_aliases_normalize_associated_outputs_and_partial_methods() {
+    Fixture::new("open Core.IO\nopen Core.Option\ntrait Wrap { type Wrapped<'a>; let wrap : Self -> 'a -> Wrapped<'a> }\nimpl Wrap for Bool { type Wrapped<'a> = Option<'a>; let wrap _ value = Some value }\nlet method = Wrap.wrap\nlet partial = method true\nlet main = match partial (method false \"projection\") with | None -> pure () | Some None -> pure () | Some (Some text) -> print_line text").stdout("projection\n");
+}
+
+#[test]
+fn polymorphic_callables_specialize_into_concrete_record_fields() {
+    Fixture::new("open Core.IO\nlet identity value = value\nlet apply f value = f value\nlet polymorphic = apply identity\ntype Callbacks = { call: I32 -> I32 }\nlet callbacks : Callbacks = { call = polymorphic }\nlet main = if callbacks.call 42 = 42 && polymorphic true then print_line \"record specialization\" else pure ()").stdout("record specialization\n");
+}
+
+#[test]
+fn staging_reusable_factories_cannot_consume_captured_polymorphic_once_functions() {
+    let output = Fixture::new("open Core.IO\nlet once = fun once f -> f\nlet factory f = once f\nlet identity value = value\nlet partial = factory identity\nlet main = if partial true then pure () else pure ()").compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("cannot move"), "{stderr}");
+}
+
+#[test]
+fn generic_io_bind_partials_keep_actions_deferred_and_consuming() {
+    Fixture::new("open Core.IO\nlet next = bind (print_line \"first\")\nlet initialized = unsafe_perform_io (print_line \"initialized\")\nlet main = next (fun once _ -> print_line \"second\")").stdout("initialized\nfirst\nsecond\n");
+}

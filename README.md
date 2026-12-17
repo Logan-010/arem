@@ -100,13 +100,20 @@ parameter type. See [ordinary IO and Rust declarations](docs/ffi.md) and
 [the recovery example](examples/Recover.arem). Unhandled errors terminate with a
 diagnostic and nonzero status; Rust panics are not converted to IO exceptions.
 
-This backend uses concrete Rust types, typed reference-counted closures, and
+This backend uses concrete Rust types, typed boxed closures, and
 use-site specialization of function definitions, including typed recursive closure
 factories with immutable captures. It does not use a
-boxed-value interpreter. Recursive specialization, polymorphic non-function
-values, inferred generic Monad constraints, borrowing, mutable cells, and
+boxed-value interpreter. Polymorphic non-function
+values, inferred generic Monad constraints, explicit lifetime syntax, mutable cells, and
 concurrency are not implemented. Existing `--emit-rust` remains the separate
 first-order Rust library backend.
+
+Functions are curried: `let compose f g x = f (g x)` supports partial application,
+and eligible bindings such as `let composed = compose identity identity` can be
+used at multiple types. Strict initializer prefixes run once, not once per type
+specialization. `fun once` and nested `FnOnce` types support consuming curry stages
+without hidden cloning. See [higher-order semantics](docs/higher-order.md) and
+[the runnable example](examples/HigherOrder.arem).
 
 ### Documentation
 
@@ -306,7 +313,7 @@ filename when repeating the example.
 The first backend supports monomorphic function bindings, fully applied calls,
 source imports, recursion, local values, conditionals, and primitive types. Arem
 Numeric types map to the matching native Rust types, and strings use owned Rust
-`String` values with clones on reads. The Rust API exposes only the entry module's
+`String` values with native moves rather than hidden clones. The Rust API exposes only the entry module's
 own `pub let` functions under their source names; private helpers stay internal.
 
 An initial tree-shaking pass preserves every public entry export and emits only
