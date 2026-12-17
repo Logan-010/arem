@@ -6,6 +6,10 @@ use super::*;
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Pattern {
     Any,
+    Record {
+        nominal: String,
+        fields: Vec<Pattern>,
+    },
     Constructor {
         nominal: String,
         variant: usize,
@@ -18,6 +22,10 @@ pub(super) enum Pattern {
 impl From<&CheckedPattern> for Pattern {
     fn from(pattern: &CheckedPattern) -> Self {
         match pattern {
+            CheckedPattern::Record { nominal, fields } => Self::Record {
+                nominal: nominal.clone(),
+                fields: fields.iter().map(Self::from).collect(),
+            },
             CheckedPattern::Binding { .. } => Self::Any,
             CheckedPattern::Constructor {
                 nominal,
@@ -50,6 +58,16 @@ impl Pattern {
         match (self, other) {
             (Self::Any, _) => true,
             (
+                Self::Record {
+                    nominal: a,
+                    fields: p,
+                },
+                Self::Record {
+                    nominal: b,
+                    fields: q,
+                },
+            ) if a == b => p.iter().zip(q).all(|(p, q)| p.subsumes(q)),
+            (
                 Self::Constructor {
                     nominal: a,
                     variant: x,
@@ -74,6 +92,19 @@ impl Pattern {
     pub fn display(&self, inferencer: &Inferencer) -> String {
         match self {
             Self::Any => "_".into(),
+            Self::Record { nominal, fields } => {
+                let definition = inferencer.types[nominal].fields.as_ref().unwrap();
+                let fields = definition
+                    .iter()
+                    .zip(fields)
+                    .filter(|(field, _)| field.public || inferencer.record_local(nominal))
+                    .map(|(field, pattern)| {
+                        format!("{} = {}", field.name, pattern.display(inferencer))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                format!("{{ {fields} }}")
+            }
             Self::Constructor {
                 nominal,
                 variant,
@@ -117,71 +148,156 @@ pub(super) fn witness(
     query: &Pattern,
     ty: &Type,
 ) -> Option<Pattern> {
-    // Do not inspect an unconstrained payload just to produce a diagnostic:
-    // apart from saving work, this avoids exposing opaque constructor names.
+    let rows: Vec<_> = rows.iter().map(|row| vec![row.clone()]).collect();
+    witness_columns(
+        inferencer,
+        &rows,
+        std::slice::from_ref(query),
+        std::slice::from_ref(ty),
+    )
+    .map(|mut row| row.remove(0))
+}
+
+// Keep correlations between record fields. Checking each field independently
+// would incorrectly accept only the diagonal of a pair of booleans as exhaustive.
+fn witness_columns(
+    inferencer: &Inferencer,
+    rows: &[Vec<Pattern>],
+    query: &[Pattern],
+    types: &[Type],
+) -> Option<Vec<Pattern>> {
     if rows.is_empty() {
-        return Some(query.clone());
+        return Some(query.to_vec());
     }
-    if rows.iter().any(|row| row.subsumes(query)) {
+    if rows
+        .iter()
+        .any(|row| row.iter().zip(query).all(|(p, q)| p.subsumes(q)))
+    {
         return None;
     }
-    match query {
-        Pattern::Any => {
-            if let Some(heads) = heads(inferencer, ty) {
-                heads
-                    .into_iter()
-                    .find_map(|head| witness(inferencer, rows, &head, ty))
-            } else {
-                // Literal sets cannot cover an open domain (numbers/String/Char),
-                // an abstract type, or a function. A wildcard is required.
-                Some(Pattern::Any)
-            }
+    let (first, rest) = query.split_first()?;
+    let mut ty = &types[0];
+    while let Type::Named { name, arguments } = ty {
+        if name != "@ref" {
+            break;
         }
-        Pattern::Literal(_) | Pattern::Number(_) => Some(query.clone()),
-        Pattern::Constructor {
-            nominal,
-            variant,
-            payload,
-        } => {
-            let Some(payload) = payload else {
-                return Some(query.clone());
-            };
-            let narrowed: Vec<_> = rows
-                .iter()
-                .filter_map(|row| match row {
-                    Pattern::Any => Some(Pattern::Any),
-                    Pattern::Constructor {
-                        nominal: other,
-                        variant: index,
-                        payload,
-                    } if other == nominal && index == variant => payload.as_deref().cloned(),
-                    _ => None,
-                })
-                .collect();
-            let Type::Named { arguments, .. } = ty else {
-                unreachable!("typed constructor pattern")
-            };
-            let definition = &inferencer.types[nominal];
-            let replacements = definition
-                .parameters
-                .iter()
-                .copied()
-                .zip(arguments.iter().cloned())
-                .collect();
-            let payload_type = definition.constructors[*variant]
-                .payload
-                .as_ref()
-                .expect("typed payload")
-                .replace(&replacements);
-            witness(inferencer, &narrowed, payload, &payload_type).map(|payload| {
-                Pattern::Constructor {
-                    nominal: nominal.clone(),
-                    variant: *variant,
-                    payload: Some(Box::new(payload)),
-                }
-            })
+        ty = &arguments[0];
+    }
+    if *first == Pattern::Any {
+        if let Some(heads) = heads(inferencer, ty) {
+            return heads.into_iter().find_map(|head| {
+                let mut specialized = vec![head];
+                specialized.extend_from_slice(rest);
+                witness_columns(inferencer, rows, &specialized, types)
+            });
+        }
+        let defaults: Vec<_> = rows
+            .iter()
+            .filter(|row| row[0] == Pattern::Any)
+            .map(|row| row[1..].to_vec())
+            .collect();
+        return witness_columns(inferencer, &defaults, rest, &types[1..]).map(|mut row| {
+            row.insert(0, Pattern::Any);
+            row
+        });
+    }
+    let children = |pattern: &Pattern| -> Vec<Pattern> {
+        match pattern {
+            Pattern::Record { fields, .. } => fields.clone(),
+            Pattern::Constructor { payload, .. } => payload.iter().map(|p| (**p).clone()).collect(),
+            _ => vec![],
+        }
+    };
+    let query_children = children(first);
+    let mut child_types = Vec::new();
+    if let Type::Named { name, arguments } = ty
+        && let Some(definition) = inferencer.types.get(name)
+    {
+        let replacements = definition
+            .parameters
+            .iter()
+            .copied()
+            .zip(arguments.iter().cloned())
+            .collect();
+        match first {
+            Pattern::Record { .. } => child_types.extend(
+                definition
+                    .fields
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .map(|field| field.ty.replace(&replacements)),
+            ),
+            Pattern::Constructor {
+                variant,
+                payload: Some(_),
+                ..
+            } => child_types.push(
+                definition.constructors[*variant]
+                    .payload
+                    .as_ref()
+                    .unwrap()
+                    .replace(&replacements),
+            ),
+            _ => (),
         }
     }
+    let same_head = |pattern: &Pattern| match (first, pattern) {
+        (Pattern::Record { nominal: a, .. }, Pattern::Record { nominal: b, .. }) => a == b,
+        (
+            Pattern::Constructor {
+                nominal: a,
+                variant: x,
+                ..
+            },
+            Pattern::Constructor {
+                nominal: b,
+                variant: y,
+                ..
+            },
+        ) => a == b && x == y,
+        _ => first == pattern,
+    };
+    let specialized: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let mut result = if row[0] == Pattern::Any {
+                vec![Pattern::Any; query_children.len()]
+            } else if same_head(&row[0]) {
+                children(&row[0])
+            } else {
+                return None;
+            };
+            result.extend_from_slice(&row[1..]);
+            Some(result)
+        })
+        .collect();
+    let count = query_children.len();
+    let mut next_query = query_children;
+    next_query.extend_from_slice(rest);
+    child_types.extend_from_slice(&types[1..]);
+    witness_columns(inferencer, &specialized, &next_query, &child_types).map(|row| {
+        let head = match first {
+            Pattern::Record { nominal, .. } => Pattern::Record {
+                nominal: nominal.clone(),
+                fields: row[..count].to_vec(),
+            },
+            Pattern::Constructor {
+                nominal, variant, ..
+            } => Pattern::Constructor {
+                nominal: nominal.clone(),
+                variant: *variant,
+                payload: row
+                    .first()
+                    .filter(|_| count > 0)
+                    .map(|p| Box::new(p.clone())),
+            },
+            _ => first.clone(),
+        };
+        let mut result = vec![head];
+        result.extend_from_slice(&row[count..]);
+        result
+    })
 }
 
 fn heads(inferencer: &Inferencer, ty: &Type) -> Option<Vec<Pattern>> {
@@ -192,6 +308,17 @@ fn heads(inferencer: &Inferencer, ty: &Type) -> Option<Vec<Pattern>> {
         ]),
         Type::Named { name, arguments } if name == "Unit" && arguments.is_empty() => {
             Some(vec![Pattern::Literal(PatternLiteral::Unit)])
+        }
+        Type::Named { name, .. }
+            if inferencer
+                .types
+                .get(name)
+                .is_some_and(|definition| definition.fields.is_some()) =>
+        {
+            Some(vec![Pattern::Record {
+                nominal: name.clone(),
+                fields: vec![Pattern::Any; inferencer.types[name].fields.as_ref().unwrap().len()],
+            }])
         }
         Type::Named { name, .. } => inferencer
             .types
@@ -226,12 +353,81 @@ mod tests {
     }
 
     #[test]
+    fn record_usefulness_agrees_with_every_boolean_product_row_subset() {
+        let mut inferencer = Inferencer::default();
+        inferencer.types.insert(
+            "Pair".into(),
+            DefinedType {
+                public: true,
+                opaque: false,
+                parameters: vec![],
+                constructors: vec![],
+                rust: None,
+                fields: Some(
+                    ["left", "right"]
+                        .into_iter()
+                        .map(|name| declarations::DefinedField {
+                            public: true,
+                            name: name.into(),
+                            ty: Type::named("Bool"),
+                        })
+                        .collect(),
+                ),
+            },
+        );
+        let options = [
+            Pattern::Any,
+            Pattern::Literal(PatternLiteral::Boolean(false)),
+            Pattern::Literal(PatternLiteral::Boolean(true)),
+        ];
+        let patterns: Vec<_> = options
+            .iter()
+            .flat_map(|left| {
+                options.iter().map(move |right| Pattern::Record {
+                    nominal: "Pair".into(),
+                    fields: vec![left.clone(), right.clone()],
+                })
+            })
+            .collect();
+        let inhabitants: Vec<_> = patterns
+            .iter()
+            .filter(|pattern| {
+                let Pattern::Record { fields, .. } = pattern else {
+                    unreachable!()
+                };
+                !fields.contains(&Pattern::Any)
+            })
+            .cloned()
+            .collect();
+        for mask in 0..(1 << patterns.len()) {
+            let rows: Vec<_> = patterns
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| mask & (1 << index) != 0)
+                .map(|(_, pattern)| pattern.clone())
+                .collect();
+            for query in &patterns {
+                let expected = inhabitants.iter().any(|value| {
+                    query.subsumes(value) && !rows.iter().any(|row| row.subsumes(value))
+                });
+                assert_eq!(
+                    witness(&inferencer, &rows, query, &Type::named("Pair")).is_some(),
+                    expected,
+                    "mask={mask}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn usefulness_agrees_with_finite_enumeration_for_every_row_subset() {
         let mut inferencer = Inferencer::default();
         inferencer.types.insert(
             "Option".into(),
             DefinedType {
                 public: true,
+                fields: None,
+                opaque: false,
                 parameters: vec![0],
                 rust: None,
                 constructors: vec![

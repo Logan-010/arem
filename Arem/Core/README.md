@@ -89,6 +89,10 @@ Generate documentation from the bundled module, without locating its source file
 cargo run -p aremdoc -- --core Core.Cmp --output target/aremdoc-core-cmp
 ```
 
+Add `--infer` to include checked signatures and trait constraints. The selected
+module and its dependencies are checked directly from the bundled sources, with
+canonical `Core.*` type identities; no code is executed.
+
 New source modules must be added to `bin/aremc/src/stdlib.rs` to be bundled.
 Only registered modules are exposed; unrecognized `Core` imports never fall back
 to user source directories.

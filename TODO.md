@@ -282,6 +282,16 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 8. Documentation generator (`aremdoc`)
 
+### Checked signature documentation
+
+- [x] Add opt-in `--infer` and file-based `--source-root` using the normal project checker.
+- [x] Check bundled Core entries with canonical module identities, without filesystem source lookup.
+- [x] Render inferred types and trait predicates by binding span, preserving explicit source signatures and existing anchors.
+- [x] Test imports, shadowing, escaping, deferred effects, and failure-before-output; update docs and validate.
+- [x] Validate 380 serial workspace tests, strict Clippy, workspace rustfmt, and
+  `git diff --check`. Formatting the touched project.rs also resolves the previously
+  recorded workspace rustfmt differences.
+
 - [x] Add the fifth binary crate to Cargo and Nix package configuration.
 - [x] Generate HTML for top-level bindings and explicit signatures in one module.
 - [x] Extract leading OCaml-style documentation comments using the compiler lexer.
@@ -290,11 +300,26 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Test comment attachment, escaping, regeneration, diagnostics, and CLI failures.
 - [ ] Render Markdown and resolve documentation cross-links.
 - [ ] Add project/module discovery and multi-module output.
-- [ ] Include inferred signatures once type inference is available.
+- [x] Include inferred signatures once type inference is available (`--infer`).
 - [ ] Document types, native traits, implementations, and foreign interfaces.
 - [ ] Implement documentation tests and integrate with `aremgo`.
 
 ## 9. Expand and harden
+
+### OCaml-style records
+
+- [x] Confirm declaration syntax: `type Record<'a> = { name: String; data: 'a };`.
+- [x] Confirm OCaml-style construction/access, nominal inference with ambiguity diagnostics, consuming updates, and destructuring.
+- [x] Make fields private by default with per-field pub; allow nonopaque construction/updates of all fields and opaque public-field access/patterns.
+- [x] Allow public records to contain private named types without exporting those names.
+- [x] Parse named record declarations, fields, and approved record expressions with byte spans.
+- [x] Check generic fields, nominal record identities, imports/opacity, and missing/duplicate/unknown fields.
+- [x] Lower records to native Rust structs in executables with source-order field evaluation and explicit moves/borrows.
+- [x] Add checker, parser, compiled-executable, ownership, and diagnostic regressions.
+- [x] Generalize match coverage to product patterns, preserving cross-field correlations and guard rules; exhaustively test boolean record coverage.
+- [x] Document supported syntax in docs/records.md and add examples/Records.arem.
+- [x] Validate 411 serial workspace tests, strict Clippy, workspace rustfmt, and `git diff --check`.
+- [ ] Extend record support to the public Rust-library ABI, recursive records, field punning, and type-changing updates after the corresponding designs are settled.
 
 ### Concrete numeric types and literals
 

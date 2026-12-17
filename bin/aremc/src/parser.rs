@@ -5,9 +5,9 @@ use std::fmt;
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
     AssociatedTypeBinding, AssociatedTypeDeclaration, Binding, ConstructorDeclaration, Expr,
-    ExprKind, ForeignDeclaration, GenericParameter, Implementation, ImportSelector, Item, MatchArm,
-    Module, Parameter, Pattern, PatternKind, PatternLiteral, TraitBound, TraitDeclaration, Type,
-    TypeDeclaration, TypeKind,
+    ExprKind, FieldDeclaration, ForeignDeclaration, GenericParameter, Implementation,
+    ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind, PatternLiteral,
+    RecordField, TraitBound, TraitDeclaration, Type, TypeDeclaration, TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -417,12 +417,41 @@ impl Parser {
         let name = self.identifier()?;
         let parameters = self.type_parameters()?;
         self.expect(&TokenKind::Equal, "= after type name")?;
+        let fields = if !foreign && self.eat(&TokenKind::LeftBrace) {
+            let mut fields = Vec::new();
+            while self.peek() != Some(&TokenKind::RightBrace) {
+                let start = self.position().start;
+                let public = self.eat(&TokenKind::Pub);
+                let name = self.identifier()?;
+                self.expect(&TokenKind::Colon, ": after record field")?;
+                let ty = self.type_expression()?;
+                fields.push(FieldDeclaration {
+                    public,
+                    name,
+                    ty,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+                if !self.field_separator() {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RightBrace, "} after record fields")?;
+            self.eat(&TokenKind::Semicolon);
+            Some(fields)
+        } else {
+            None
+        };
         let (constructors, rust) = if foreign {
             if !parameters.is_empty() {
                 return Err(self.error("generic foreign types are not supported yet"));
             }
             self.expect(&TokenKind::Rust, "rust")?;
             (Vec::new(), Some(self.string_literal()?))
+        } else if fields.is_some() {
+            (Vec::new(), None)
         } else {
             self.eat(&TokenKind::Pipe);
             let mut constructors = Vec::new();
@@ -454,12 +483,17 @@ impl Parser {
             parameters,
             opaque,
             constructors,
+            fields,
             rust,
             span: Span {
                 start,
                 end: self.previous_end(),
             },
         })
+    }
+
+    fn field_separator(&mut self) -> bool {
+        self.eat(&TokenKind::Semicolon) || self.eat(&TokenKind::Comma)
     }
 
     fn binding_type_parameters(&mut self) -> Result<Vec<GenericParameter>, ParseError> {
@@ -758,6 +792,7 @@ impl Parser {
                     | TokenKind::True
                     | TokenKind::False
                     | TokenKind::LeftParen
+                    | TokenKind::LeftBrace
             )
         )
     }
@@ -924,13 +959,35 @@ impl Parser {
                     | TokenKind::True
                     | TokenKind::False
                     | TokenKind::LeftParen
+                    | TokenKind::LeftBrace
             )
         ) || matches!(self.peek(), Some(TokenKind::Operator(op)) if op == "-")
     }
 
     fn pattern_atom(&mut self) -> Result<Pattern, ParseError> {
         let start = self.position().start;
-        let kind = if self.eat(&TokenKind::LeftParen) {
+        let kind = if self.eat(&TokenKind::LeftBrace) {
+            let mut fields = Vec::new();
+            while self.peek() != Some(&TokenKind::RightBrace) {
+                let start = self.position().start;
+                let name = self.identifier()?;
+                self.expect(&TokenKind::Equal, "= after record pattern field")?;
+                let value = self.pattern()?;
+                fields.push(RecordField {
+                    name,
+                    value,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+                if !self.field_separator() {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RightBrace, "} after record pattern")?;
+            PatternKind::Record(fields)
+        } else if self.eat(&TokenKind::LeftParen) {
             if self.eat(&TokenKind::RightParen) {
                 PatternKind::Literal(PatternLiteral::Unit)
             } else {
@@ -1018,9 +1075,75 @@ impl Parser {
     }
 
     fn atom(&mut self) -> Result<Expr, ParseError> {
+        let mut value = self.atom_value()?;
+        while self.eat(&TokenKind::Dot) {
+            let name = self.identifier()?;
+            value = Expr {
+                span: Span {
+                    start: value.span.start,
+                    end: self.previous_end(),
+                },
+                kind: ExprKind::Field {
+                    value: Box::new(value),
+                    name,
+                },
+            };
+        }
+        Ok(value)
+    }
+
+    fn atom_value(&mut self) -> Result<Expr, ParseError> {
         let start = self.position().start;
+        if self.eat(&TokenKind::LeftBrace) {
+            let literal = self.peek() == Some(&TokenKind::RightBrace)
+                || (matches!(self.peek(), Some(TokenKind::Identifier(_)))
+                    && self
+                        .tokens
+                        .get(self.cursor + 1)
+                        .is_some_and(|token| token.kind == TokenKind::Equal));
+            let base = if literal {
+                None
+            } else {
+                let base = self.expression(0)?;
+                self.expect(&TokenKind::With, "with in record update")?;
+                Some(Box::new(base))
+            };
+            let mut fields = Vec::new();
+            while self.peek() != Some(&TokenKind::RightBrace) {
+                let start = self.position().start;
+                let name = self.identifier()?;
+                self.expect(&TokenKind::Equal, "= after record field")?;
+                let value = self.expression(0)?;
+                fields.push(RecordField {
+                    name,
+                    value,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+                if !self.field_separator() {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RightBrace, "} after record expression")?;
+            return Ok(Expr {
+                kind: ExprKind::Record { base, fields },
+                span: Span {
+                    start,
+                    end: self.previous_end(),
+                },
+            });
+        }
         if matches!(self.peek(), Some(TokenKind::Identifier(_))) {
-            let path = self.path()?;
+            let mut path = vec![self.identifier()?];
+            while path
+                .last()
+                .is_some_and(|part| part.starts_with(char::is_uppercase))
+                && self.eat(&TokenKind::Dot)
+            {
+                path.push(self.identifier()?);
+            }
             return Ok(Expr {
                 kind: ExprKind::Name(path),
                 span: Span {

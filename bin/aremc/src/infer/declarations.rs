@@ -5,7 +5,16 @@ pub struct DefinedType {
     pub public: bool,
     pub parameters: Vec<u32>,
     pub constructors: Vec<DefinedConstructor>,
+    pub fields: Option<Vec<DefinedField>>,
+    pub opaque: bool,
     pub rust: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedField {
+    pub public: bool,
+    pub name: String,
+    pub ty: Type,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,9 +101,38 @@ impl Inferencer {
                 public: declaration.public,
                 parameters: parameters.clone(),
                 constructors: Vec::new(),
+                fields: None,
+                opaque: declaration.opaque,
                 rust: declaration.rust.clone(),
             },
         );
+        if let Some(fields) = &declaration.fields {
+            let mut defined = Vec::new();
+            let mut names = BTreeSet::new();
+            for field in fields {
+                if !names.insert(&field.name) {
+                    return Err(self.error(field.span, "duplicate record field declaration"));
+                }
+                let ty = self.annotation(&field.ty, &mut variables)?;
+                if variables.len() != parameters.len() {
+                    return Err(
+                        self.error(field.span, "undeclared type variable in record definition")
+                    );
+                }
+                if contains_named(&ty, &name) {
+                    return Err(self.error(
+                        field.span,
+                        "recursive type declarations are not implemented yet",
+                    ));
+                }
+                defined.push(DefinedField {
+                    public: field.public,
+                    name: field.name.clone(),
+                    ty,
+                });
+            }
+            self.types.get_mut(&name).unwrap().fields = Some(defined);
+        }
         let mut constructors = Vec::new();
         let mut names = BTreeSet::new();
         for constructor in &declaration.constructors {

@@ -20,6 +20,7 @@ mod declarations;
 mod imports;
 mod numbers;
 mod patterns;
+mod records;
 mod traits;
 pub use declarations::{DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition};
 pub use patterns::CheckedPattern;
@@ -712,6 +713,9 @@ impl Inferencer {
             match item {
                 Item::Type(declaration) if declaration.public && !declaration.opaque => {
                     let definition = &self.types[&self.type_names[&declaration.span]];
+                    // Record fields deliberately may carry private named types.
+                    // Exporting the record does not export those names; ordinary
+                    // public binding signatures still follow visibility checks.
                     for constructor in &definition.constructors {
                         if let Some(payload) = &constructor.payload {
                             self.ensure_public_type(payload, declaration.span)?;
@@ -960,6 +964,33 @@ impl Inferencer {
             ExprKind::Character(_) => Ok(Type::named("Char")),
             ExprKind::Boolean(_) => Ok(Type::named("Bool")),
             ExprKind::Unit => Ok(Type::named("Unit")),
+            ExprKind::Record { base, fields } => self.record_expression(
+                environment,
+                base.as_deref(),
+                fields,
+                annotations,
+                expected,
+                span,
+            ),
+            ExprKind::Field { value, name } => {
+                if let Some(path) = expression.value_path()
+                    && (environment.contains_key(&path.join("."))
+                        || path.split_last().is_some_and(|(_, prefix)| {
+                            self.trait_scope.contains_key(&prefix.join("."))
+                        }))
+                {
+                    return self.expression(
+                        environment,
+                        &Expr {
+                            kind: ExprKind::Name(path),
+                            span,
+                        },
+                        annotations,
+                    );
+                }
+                let ty = self.expression(environment, value, annotations)?;
+                self.record_field(&ty, name, span)
+            }
             ExprKind::Name(path) => {
                 let name = path.join(".");
                 if let Some(scheme) = environment.get(&name) {

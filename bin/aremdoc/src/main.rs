@@ -11,12 +11,15 @@ Usage: aremdoc [OPTIONS] SOURCE.arem
 
 Options:
       --core MODULE Document a bundled module (for example Core.Cmp)
+      --infer       Include checked types and trait constraints
+      --source-root DIR  Import root for --infer with a source file
   -o, --output DIR  Output directory (default: target/aremdoc)
   -h, --help        Print help
   -V, --version     Print version
 
 Writes DIR/index.html, replacing an earlier generated page.
-Uses leading (** ... *) documentation comments. Markdown, inferred types,
+Uses leading (** ... *) documentation comments. --infer checks dependencies
+without executing code; syntax-only documentation remains the default. Markdown,
 trait documentation, module discovery, and doctests are not implemented yet.";
 
 fn main() -> ExitCode {
@@ -34,6 +37,8 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut source = None;
     let mut core = None;
     let mut output = PathBuf::from("target/aremdoc");
+    let mut infer = false;
+    let mut source_root = None;
     let mut positional_only = false;
     while let Some(argument) = arguments.next() {
         if !positional_only {
@@ -48,6 +53,22 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             if argument == "--version" || argument == "-V" {
                 println!("aremdoc {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
+            }
+            if argument == "--infer" {
+                infer = true;
+                continue;
+            }
+            if argument == "--source-root" {
+                let value = arguments
+                    .next()
+                    .ok_or("expected a directory after --source-root")?;
+                if value.to_string_lossy().starts_with('-') {
+                    return Err("expected a directory after --source-root (use ./ for names starting with '-')".into());
+                }
+                if source_root.replace(PathBuf::from(value)).is_some() {
+                    return Err("expected exactly one --source-root".into());
+                }
+                continue;
             }
             if argument == "--output" || argument == "-o" {
                 let value = arguments
@@ -88,6 +109,10 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             return Err("expected exactly one source file".into());
         }
     }
+    if source_root.is_some() && (!infer || core.is_some()) {
+        return Err("--source-root requires --infer with a source file, not --core".into());
+    }
+    let mut checked = None;
     let (name, source, label) = match (source, core) {
         (Some(_), Some(_)) => return Err("choose a source file or --core MODULE, not both".into()),
         (None, None) => {
@@ -97,14 +122,28 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             let parts: Vec<_> = name.split('.').map(str::to_owned).collect();
             let module = aremc::stdlib::find(&parts)
                 .ok_or_else(|| format!("unknown Core module `{name}`"))?;
+            if infer {
+                checked =
+                    Some(aremc::project::check_core(&parts).map_err(|error| error.to_string())?);
+            }
             (name, module.source.to_owned(), module.path.to_owned())
         }
         (Some(path), None) => {
             if path.extension().is_none_or(|extension| extension != "arem") {
                 return Err("source file must have an .arem extension".into());
             }
-            let source = fs::read_to_string(&path)
-                .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+            let source = if infer {
+                let project = aremc::project::check_file(&path, source_root.as_deref())
+                    .map_err(|error| error.to_string())?;
+                let source = project.project.modules[&project.project.entry]
+                    .source
+                    .clone();
+                checked = Some(project);
+                source
+            } else {
+                fs::read_to_string(&path)
+                    .map_err(|error| format!("cannot read {}: {error}", path.display()))?
+            };
             (
                 path.file_stem().unwrap().to_string_lossy().into_owned(),
                 source,
@@ -112,7 +151,12 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             )
         }
     };
-    let html = aremdoc::render_module(&name, &source).map_err(|error| {
+    let rendered = if let Some(project) = &checked {
+        aremdoc::render_checked_module(&name, project)
+    } else {
+        aremdoc::render_module(&name, &source)
+    };
+    let html = rendered.map_err(|error| {
         let prefix = &source[..error.span.start];
         let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
         let column = prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1;

@@ -6,6 +6,10 @@ mod coverage;
 /// Resolved constructor identities and binding types, shared with native lowering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckedPattern {
+    Record {
+        nominal: String,
+        fields: Vec<CheckedPattern>,
+    },
     Binding {
         name: String,
         ty: Type,
@@ -31,6 +35,13 @@ pub(super) struct PendingMatch {
 impl CheckedPattern {
     pub(super) fn resolve(self, inferencer: &Inferencer) -> Self {
         match self {
+            Self::Record { nominal, fields } => Self::Record {
+                nominal,
+                fields: fields
+                    .into_iter()
+                    .map(|field| field.resolve(inferencer))
+                    .collect(),
+            },
             Self::Binding { name, ty } => Self::Binding {
                 name,
                 ty: inferencer.resolve(&ty),
@@ -135,6 +146,58 @@ impl Inferencer {
         names: &mut BTreeSet<String>,
     ) -> Result<CheckedPattern, Diagnostic> {
         match &pattern.kind {
+            PatternKind::Record(fields) => {
+                let mut subject = self.resolve(expected);
+                let borrowed = matches!(&subject, Type::Named { name, .. } if name == "@ref");
+                while let Type::Named { name, arguments } = &subject {
+                    if name != "@ref" {
+                        break;
+                    }
+                    subject = arguments[0].clone();
+                }
+                let labels: Vec<_> = fields.iter().map(|field| field.name.as_str()).collect();
+                let ty = self.record_type(Some(&subject), &labels, pattern.span)?;
+                self.unify(&subject, &ty, pattern.span)?;
+                let Type::Named { name, .. } = &ty else {
+                    unreachable!()
+                };
+                let definitions = self.record_fields(&ty);
+                let mut checked = definitions
+                    .iter()
+                    .map(|(_, ty)| CheckedPattern::Binding {
+                        name: "_".into(),
+                        ty: ty.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                let mut seen = BTreeSet::new();
+                for field in fields {
+                    if !seen.insert(&field.name) {
+                        return Err(self.error(field.span, "duplicate record pattern field"));
+                    }
+                    let (index, (definition, ty)) = definitions
+                        .iter()
+                        .enumerate()
+                        .find(|(_, (defined, _))| defined.name == field.name)
+                        .ok_or_else(|| {
+                            self.error(field.span, format!("unknown record field `{}`", field.name))
+                        })?;
+                    self.record_access(name, definition, field.span)?;
+                    let ty = if borrowed {
+                        Type::Named {
+                            name: "@ref".into(),
+                            arguments: vec![ty.clone()],
+                        }
+                    } else {
+                        ty.clone()
+                    };
+                    checked[index] =
+                        self.pattern(environment, local, &field.value, &ty, annotations, names)?;
+                }
+                Ok(CheckedPattern::Record {
+                    nominal: name.clone(),
+                    fields: checked,
+                })
+            }
             PatternKind::Binding(parameter) => {
                 if parameter.name != "_"
                     && environment

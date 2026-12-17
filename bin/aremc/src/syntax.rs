@@ -55,7 +55,23 @@ pub struct TypeDeclaration {
     pub parameters: Vec<String>,
     pub opaque: bool,
     pub constructors: Vec<ConstructorDeclaration>,
+    pub fields: Option<Vec<FieldDeclaration>>,
     pub rust: Option<String>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldDeclaration {
+    pub public: bool,
+    pub name: String,
+    pub ty: Type,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordField<T> {
+    pub name: String,
+    pub value: T,
     pub span: Span,
 }
 
@@ -82,6 +98,7 @@ pub struct Pattern {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatternKind {
+    Record(Vec<RecordField<Pattern>>),
     Constructor {
         path: Vec<String>,
         payload: Option<Box<Pattern>>,
@@ -213,8 +230,31 @@ pub struct Expr {
     pub span: Span,
 }
 
+impl Expr {
+    /// A dotted spelling may still name an imported value rather than a field.
+    pub(crate) fn value_path(&self) -> Option<Vec<String>> {
+        match &self.kind {
+            ExprKind::Name(path) => Some(path.clone()),
+            ExprKind::Field { value, name } => {
+                let mut path = value.value_path()?;
+                path.push(name.clone());
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
+    Record {
+        base: Option<Box<Expr>>,
+        fields: Vec<RecordField<Expr>>,
+    },
+    Field {
+        value: Box<Expr>,
+        name: String,
+    },
     Number(NumericLiteral),
     String(String),
     Character(char),

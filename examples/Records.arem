@@ -1,0 +1,14 @@
+open Core.IO
+
+(** Record fields are immutable. pub controls access outside this module, not
+    construction: callers can supply both name and data for this nonopaque type. *)
+pub type Record<'a> = { name: String; pub data: 'a };
+
+let make value = { name = "initial"; data = value }
+let original : Record<I32> = make 41
+let updated = { original with name = "answer"; data = 42 }
+
+let main : IO<Unit> =
+  match updated with
+  | { name = name; data = 42 } -> print_line name
+  | {} -> pure ()

@@ -128,9 +128,24 @@ Open `target/aremdoc/index.html` in a browser. The output directory defaults to
 `target/aremdoc`; generation replaces its `index.html` file. Run
 `cargo run -p aremdoc -- --help` for usage.
 
-This first version documents one source file, lists its top-level bindings, and
-shows explicit annotations and plain-text documentation. Markdown, inferred
-types, trait documentation, module discovery, and documentation tests are planned.
+Documentation lists one module's top-level bindings (including private bindings),
+explicit source signatures, and plain-text comments. Add `--infer` to include
+checked types and trait constraints alongside the source signatures:
+
+```sh
+cargo run -p aremdoc -- --infer examples/Math.arem --output target/aremdoc-inferred
+cargo run -p aremdoc -- --infer --core Core.Option --output target/aremdoc-option
+```
+
+Inferred documentation checks all reachable dependencies but renders only the
+selected module. Imports resolve from the source file's directory by default;
+`--source-root DIR` overrides this root when using `--infer` with a file.
+Bundled Core modules retain their canonical names without a local Core directory.
+Checking never executes code, including unsafe IO initializers, and failures leave
+existing documentation unchanged. Like `aremc --check`, this does not run rustc's
+ownership checks or validate Rust bridge evidence. The default syntax-only mode
+can still document incomplete or not-yet-type-correct programs. Markdown, type/trait
+documentation pages, module discovery, and documentation tests remain planned.
 
 ### Standard library
 
@@ -225,6 +240,21 @@ All module declarations are private by default. Use `pub let`, `pub type`,
 unless declared `opaque`; public signatures cannot leak private types. `main`
 does not need `pub`. Monad implementations target their action type directly:
 `impl<'a> Monad for IO<'a>`, not a separate IOMonad marker.
+
+Generic immutable records are also supported:
+
+```ocaml
+pub type Record<'a> = { name: String; pub data: 'a };
+let record : Record<I32> = { name = "sample"; data = 41 }
+let updated = { record with data = 42 }
+```
+
+Records support field access and nested/partial destructuring. Fields are private
+unless marked `pub`; construction and consuming updates of nonopaque records can
+still supply private fields. Opaque records prohibit external construction and
+updates, but their public fields remain accessible. Record fields may contain
+private named types without exporting those names. See [record semantics](docs/records.md)
+and [the runnable example](examples/Records.arem), emitted with `--emit-rust-bin`.
 
 Imports support selectors: `open Core.IO (IO, print_line)` imports a type and a
 function; `open Library (Box (Box))` imports only the wrapper constructor.

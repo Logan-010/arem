@@ -338,7 +338,23 @@ impl Generator<'_> {
                 )),
             },
             ExprKind::Apply { .. } => self.application(expression, environment),
-            ExprKind::LetBind { .. } | ExprKind::Match { .. } => Err(error(
+            ExprKind::Field { .. }
+                if expression
+                    .value_path()
+                    .is_some_and(|path| environment.contains_key(&path.join("."))) =>
+            {
+                self.expression(
+                    &Expr {
+                        kind: ExprKind::Name(expression.value_path().unwrap()),
+                        span: expression.span,
+                    },
+                    environment,
+                )
+            }
+            ExprKind::Record { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::LetBind { .. }
+            | ExprKind::Match { .. } => Err(error(
                 expression.span,
                 "let* bind sugar and matching require the executable backend (--emit-rust-bin)",
             )),
@@ -435,7 +451,7 @@ impl Generator<'_> {
                 _ => break,
             }
         }
-        let ExprKind::Name(path) = &callee.kind else {
+        let Some(path) = callee.value_path() else {
             return Err(error(
                 callee.span,
                 "only named, fully applied function calls are supported by the initial Rust backend",

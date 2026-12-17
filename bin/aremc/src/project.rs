@@ -95,6 +95,34 @@ pub fn check_file(
     Ok(CheckedProject { project, modules })
 }
 
+/// Check a bundled Core module and its dependencies under their canonical names,
+/// without reading project sources or requiring a standard-library installation.
+pub fn check_core(name: &[String]) -> Result<CheckedProject, ProjectError> {
+    let core = crate::stdlib::find(name).ok_or_else(|| {
+        file_error(
+            Path::new(&name.join(".")),
+            format!("unknown Core module `{}`", name.join(".")),
+        )
+    })?;
+    let entry = PathBuf::from(core.path);
+    let mut loader = Loader {
+        root: PathBuf::new(),
+        modules: BTreeMap::new(),
+        order: Vec::new(),
+        stack: Vec::new(),
+        in_memory: true,
+    };
+    loader.load_module(&entry)?;
+    let project = Project {
+        source_root: loader.root,
+        entry,
+        modules: loader.modules,
+        order: loader.order,
+    };
+    let modules = crate::infer::check_project(&project)?;
+    Ok(CheckedProject { project, modules })
+}
+
 /// Imports are resolved from one fixed source root, never the process working
 /// directory or the directory of each importer. Child imports need no parent file.
 /// The reserved `Core` namespace resolves to bundled sources instead of this root.
@@ -148,9 +176,22 @@ struct Loader {
 /// but never resolve project imports against the process working directory.
 pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> {
     let entry = PathBuf::from("Standalone.arem");
-    let mut loader = Loader { root: PathBuf::new(), modules: BTreeMap::new(), order: Vec::new(), stack: Vec::new(), in_memory: true };
-    loader.load_parsed(&entry, String::new(), syntax).map_err(|error| error.diagnostic)?;
-    let project = Project { source_root: loader.root, entry: entry.clone(), modules: loader.modules, order: loader.order };
+    let mut loader = Loader {
+        root: PathBuf::new(),
+        modules: BTreeMap::new(),
+        order: Vec::new(),
+        stack: Vec::new(),
+        in_memory: true,
+    };
+    loader
+        .load_parsed(&entry, String::new(), syntax)
+        .map_err(|error| error.diagnostic)?;
+    let project = Project {
+        source_root: loader.root,
+        entry: entry.clone(),
+        modules: loader.modules,
+        order: loader.order,
+    };
     let mut checked = crate::infer::check_project(&project).map_err(|error| error.diagnostic)?;
     Ok(checked.remove(&entry).expect("checked standalone module"))
 }

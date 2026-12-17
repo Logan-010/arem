@@ -237,6 +237,8 @@ impl Inferencer {
                     public: declaration.public,
                     parameters,
                     constructors: Vec::new(),
+                    fields: None,
+                    opaque: true,
                     rust: None,
                 },
             );

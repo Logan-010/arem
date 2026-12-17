@@ -349,6 +349,18 @@ The compiler's in-memory `check(source)` helper uses the same implicit Prelude
 and bundled Core imports, but never resolves project imports on the filesystem;
 use `project::check_file` for filesystem module graphs.
 
+## Records
+
+Generic immutable records use `type Record<'a> = { name: String; pub data: 'a };`,
+OCaml-style literals `{ name = "sample"; data = 42 }`, field access `record.data`,
+consuming updates `{ record with data = 43 }`, and record match patterns.
+Fields are private by default, independently of construction permissions:
+nonopaque records allow construction and updates with private fields; opaque
+records prohibit external construction/updates but still expose `pub` fields.
+Public records may carry private named types without exporting their names.
+See [record semantics and examples](records.md) for inference, borrowing, privacy,
+exhaustiveness, and executable-backend limits.
+
 ## Algebraic types and matching
 
 Declare generic variants using `|`, with an optional leading `|`:

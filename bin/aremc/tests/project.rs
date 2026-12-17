@@ -8,6 +8,33 @@ use aremc::project::{CheckedProject, ProjectError, check_file, load};
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn bundled_entries_check_under_canonical_names_without_project_sources() {
+    for core in aremc::stdlib::CORE_MODULES {
+        let name: Vec<_> = core.name.iter().map(|part| (*part).to_owned()).collect();
+        let checked = aremc::project::check_core(&name).unwrap();
+        assert_eq!(checked.project.entry, PathBuf::from(core.path));
+        assert_eq!(
+            checked.project.modules[&checked.project.entry].source,
+            core.source
+        );
+        assert_eq!(checked.project.order.last(), Some(&checked.project.entry));
+        assert_eq!(checked.project.modules.len(), checked.modules.len());
+        for binding in &checked.entry().bindings {
+            assert!(!binding.to_string().contains("Standalone."));
+        }
+    }
+}
+
+#[test]
+fn bundled_entry_names_are_validated_against_the_registry() {
+    for name in ["Core.Missing", "core.Cmp", "Core.cmp", "../Core.Cmp", ""] {
+        let name: Vec<_> = name.split('.').map(str::to_owned).collect();
+        let error = aremc::project::check_core(&name).unwrap_err();
+        assert!(error.to_string().contains("unknown Core module"));
+    }
+}
+
+#[test]
 fn selective_prelude_unopen_preserves_other_and_qualified_names() {
     let fixture = Fixture::new(&[(
         "Main.arem",

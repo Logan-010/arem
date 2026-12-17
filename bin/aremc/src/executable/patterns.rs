@@ -49,6 +49,22 @@ impl Generator<'_> {
         conditions: &mut Vec<String>,
     ) -> String {
         match pattern {
+            CheckedPattern::Record { nominal, fields } => {
+                let index = self.type_index(nominal);
+                let fields = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| {
+                        let field = self.native_pattern(field, local, substitutions, conditions);
+                        format!("__field{index}: {field}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "__AremType{index} {{ {fields} {} .. }}",
+                    if fields.is_empty() { "" } else { "," }
+                )
+            }
             CheckedPattern::Binding { name, ty } => {
                 if name == "_" {
                     return "_".into();

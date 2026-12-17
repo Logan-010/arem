@@ -16,6 +16,7 @@ use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, Parameter
 
 mod bridges;
 mod patterns;
+mod records;
 mod recursion;
 use recursion::{RecursiveFunction, SpecializationKey};
 
@@ -240,7 +241,9 @@ impl Generator<'_> {
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
         let mut output = String::new();
         for (index, (_, definition)) in self.checked.entry().types.iter().enumerate() {
-            if definition.rust.is_some() || definition.constructors.is_empty() {
+            if definition.rust.is_some()
+                || (definition.constructors.is_empty() && definition.fields.is_none())
+            {
                 continue;
             }
             let substitutions = definition
@@ -271,6 +274,19 @@ impl Generator<'_> {
             let tuple = (0..definition.parameters.len())
                 .map(|i| format!("T{i},"))
                 .collect::<String>();
+            if let Some(fields) = &definition.fields {
+                let mut members = String::new();
+                for (field, definition) in fields.iter().enumerate() {
+                    let native = self.native(
+                        &self.checked.project.entry,
+                        Span { start: 0, end: 0 },
+                        &substitute(&definition.ty, &substitutions),
+                    )?;
+                    members.push_str(&format!("__field{field}: {native},"));
+                }
+                output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic} {{ {members} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
+                continue;
+            }
             let mut variants = String::new();
             for (variant, constructor) in definition.constructors.iter().enumerate() {
                 let field = if let Some(payload) = &constructor.payload {
@@ -728,6 +744,63 @@ impl Generator<'_> {
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Boolean(value) => Ok(value.to_string()),
             ExprKind::Unit => Ok("()".into()),
+            ExprKind::Record { base, fields } => self.record_expression(
+                module,
+                expression,
+                base.as_deref(),
+                fields,
+                environment,
+                substitutions,
+            ),
+            ExprKind::Field { value, name } => {
+                if (self.checked.modules[module]
+                    .trait_methods
+                    .contains_key(&expression.span)
+                    || self.checked.modules[module]
+                        .generic_trait_methods
+                        .contains_key(&expression.span))
+                    && let Some(path) = expression.value_path()
+                {
+                    return self.expression(
+                        module,
+                        &Expr {
+                            kind: ExprKind::Name(path),
+                            span: expression.span,
+                        },
+                        environment,
+                        substitutions,
+                    );
+                }
+                if let Some(path) = expression.value_path()
+                    && let Some(symbol) = environment.get(&path.join("."))
+                {
+                    let ty = self.ty(module, expression.span, substitutions);
+                    return self.symbol(module, expression.span, symbol, &ty);
+                }
+                let mut ty = self.ty(module, value.span, substitutions);
+                let borrowed = matches!(&ty, Type::Named { name, .. } if name == "@ref");
+                while let Type::Named { name, arguments } = &ty {
+                    if name != "@ref" {
+                        break;
+                    }
+                    ty = arguments[0].clone();
+                }
+                let Type::Named { name: nominal, .. } = ty else {
+                    unreachable!("checked record field")
+                };
+                let field = self.checked.entry().types[&nominal]
+                    .fields
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .position(|field| field.name == *name)
+                    .unwrap();
+                let value = self.expression(module, value, environment, substitutions)?;
+                Ok(format!(
+                    "{}({value}).__field{field}",
+                    if borrowed { "&" } else { "" }
+                ))
+            }
             ExprKind::Name(path) => {
                 let ty = self.ty(module, span, substitutions);
                 if let Some(method) = self.checked.modules[module]
@@ -820,15 +893,18 @@ impl Generator<'_> {
                 }
             }
             ExprKind::Apply { function, argument } => {
-                let function = if matches!(
+                let reusable = matches!(
                     self.ty(module, function.span, substitutions),
                     Type::Function(..)
-                ) && let ExprKind::Name(path) = &function.kind
-                    && let Some(Symbol::Value { name, .. }) = environment.get(&path.join("."))
-                {
-                    format!("&({})", self.value_place(name))
+                );
+                let function = self.expression(module, function, environment, substitutions)?;
+                // Calling Fn borrows its place, including record fields and
+                // explicitly dereferenced shared callable references. FnOnce
+                // still consumes its value.
+                let function = if reusable {
+                    format!("&({function})")
                 } else {
-                    self.expression(module, function, environment, substitutions)?
+                    function
                 };
                 let argument = self.expression(module, argument, environment, substitutions)?;
                 let temporary = self.fresh();
@@ -957,6 +1033,20 @@ fn function_expression(expression: &Expr) -> bool {
 fn referenced_names(expression: &Expr) -> BTreeSet<String> {
     fn names(expression: &Expr, result: &mut BTreeSet<String>) {
         match &expression.kind {
+            ExprKind::Record { base, fields } => {
+                if let Some(base) = base {
+                    names(base, result);
+                }
+                for field in fields {
+                    names(&field.value, result);
+                }
+            }
+            ExprKind::Field { value, .. } => {
+                if let Some(path) = expression.value_path() {
+                    result.insert(path.join("."));
+                }
+                names(value, result);
+            }
             ExprKind::Name(path) => {
                 result.insert(path.join("."));
             }
