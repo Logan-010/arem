@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -32,7 +33,11 @@ impl Fixture {
         fixture
     }
     fn write(&self, name: &str, source: &str) {
-        fs::write(self.root.join(name), source).unwrap();
+        fs::write(
+            self.root.join(name),
+            support::hosted_source(source).as_bytes(),
+        )
+        .unwrap();
     }
     fn checked(&self) -> aremc::project::CheckedProject {
         aremc::project::check_file(&self.root.join("Main.arem"), None).unwrap()

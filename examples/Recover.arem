@@ -1,10 +1,13 @@
 open Core.IO
 open Std.IO
+open Core.Result
 
-foreign write_file : String -> FnOnce<String, IO<Unit>> =
-  rust "std::fs::write" throws IoError
+foreign write_file : String -> FnOnce<String, IO<Result<Unit, IoError>>> =
+  rust "std::fs::write"
 
--- A directory cannot be overwritten as a file. The typed handler recovers.
+-- A directory cannot be overwritten as a file. Handle the returned Err.
 let main : IO<Unit> =
-  catch (write_file "." "not directory contents")
-    (fun (error : IoError) -> print_line "Recovered from a file-write error")
+  let* result = write_file "." "not directory contents" in
+  match result with
+  | Ok _ -> pure ()
+  | Err _ -> print_line_or_panic "Recovered from a file-write error"

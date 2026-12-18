@@ -1,4 +1,4 @@
-open Std.IO (print_line)
+open Std.IO (print_line_or_panic)
 open Core.Result (Result, Result (Ok, Err), map)
 
 let describe number = if number = 42 then "the answer" else "another number"
@@ -11,5 +11,5 @@ let render result =
   | Err error -> error
 
 let main =
-  let* _ = print_line (render success) in
-  print_line (render failure)
+  let* _ = print_line_or_panic (render success) in
+  print_line_or_panic (render failure)

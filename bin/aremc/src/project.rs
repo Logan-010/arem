@@ -107,7 +107,7 @@ pub fn check_core(name: &[String]) -> Result<CheckedProject, ProjectError> {
     check_bundled(name)
 }
 
-/// Check a registered Core or Std module under its canonical identity.
+/// Check a registered Core, Alloc, or Std module under its canonical identity.
 pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
     let core = crate::stdlib::find(name).ok_or_else(|| {
         file_error(
@@ -136,7 +136,7 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
 
 /// Imports are resolved from one fixed source root, never the process working
 /// directory or the directory of each importer. Child imports need no parent file.
-/// The reserved `Core` namespace resolves to bundled sources instead of this root.
+/// Core, Alloc and Std imports resolve to bundled sources instead of this root.
 pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, ProjectError> {
     if entry
         .extension()
@@ -252,7 +252,8 @@ impl Loader {
             syntax,
             dependencies: BTreeMap::new(),
         };
-        if bundled.is_some_and(|module| module.name.first() == Some(&"Core")) {
+        let tier = bundled.map(|module| module.name[0]);
+        if matches!(tier, Some("Core" | "Alloc")) {
             for item in &module.syntax.items {
                 let rust = match item {
                     Item::Type(declaration) => declaration.rust.as_deref(),
@@ -261,10 +262,10 @@ impl Loader {
                     _ => None,
                 };
                 if rust.is_some_and(|path| {
-                    path.starts_with("std::")
-                        || matches!(path, "__arem::write_line" | "__arem::finish")
+                    !path.starts_with("core::")
+                        && !(tier == Some("Alloc") && path.starts_with("alloc::"))
                 }) {
-                    return Err(module.error(Diagnostic { span: item.span(), message: "portable Core declarations cannot use hosted Rust paths; use core/alloc or move the declaration to Std".into() }));
+                    return Err(module.error(Diagnostic { span: item.span(), message: format!("portable {} declarations cannot use hosted Rust paths or unavailable crates", tier.unwrap()) }));
                 }
             }
         }
@@ -293,14 +294,18 @@ impl Loader {
             };
             let canonical = if logical_path
                 .first()
-                .is_some_and(|name| name == "Core" || name == "Std")
+                .is_some_and(|name| matches!(name.as_str(), "Core" | "Alloc" | "Std"))
             {
-                if logical_path[0] == "Std"
-                    && bundled.is_some_and(|module| module.name.first() == Some(&"Core"))
+                if (tier == Some("Core") && logical_path[0] != "Core")
+                    || (tier == Some("Alloc") && logical_path[0] == "Std")
                 {
                     return Err(module.error(Diagnostic {
                         span: *span,
-                        message: "portable Core modules cannot import Std".into(),
+                        message: format!(
+                            "portable {} modules cannot import {}",
+                            tier.unwrap(),
+                            logical_path[0]
+                        ),
                     }));
                 }
                 let core = crate::stdlib::find(logical_path).ok_or_else(|| {
@@ -388,6 +393,8 @@ mod portability_tests {
     fn core_rejects_hosted_imports_and_rust_paths() {
         for source in [
             "unopen Core.Prelude\nopen Std.IO",
+            "unopen Core.Prelude\nopen Alloc.List",
+            "unopen Core.Prelude\nforeign type Text = rust \"alloc::string::String\"",
             "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
             "unopen Core.Prelude\nforeign write : String -> Unit = rust \"__arem::write_line\"",
         ] {
@@ -404,6 +411,33 @@ mod portability_tests {
                 .unwrap_err();
             assert!(
                 error.diagnostic.message.contains("portable Core"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn alloc_cannot_import_std_or_use_hosted_paths() {
+        for source in [
+            "unopen Core.Prelude\nopen Std.IO",
+            "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
+        ] {
+            let mut loader = Loader {
+                root: PathBuf::new(),
+                modules: BTreeMap::new(),
+                order: Vec::new(),
+                stack: Vec::new(),
+                in_memory: true,
+            };
+            let error = loader
+                .load_parsed(
+                    Path::new("Alloc/Alloc.arem"),
+                    source.into(),
+                    crate::parser::parse(source).unwrap(),
+                )
+                .unwrap_err();
+            assert!(
+                error.diagnostic.message.contains("portable Alloc"),
                 "{error}"
             );
         }

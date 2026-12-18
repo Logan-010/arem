@@ -608,20 +608,20 @@ fn nested_constructor_resolution_respects_selectors_and_opacity() {
 }
 
 #[test]
-fn exceptions_in_guards_propagate_through_the_existing_io_channel() {
+fn guards_can_inspect_returned_io_errors() {
     Fixture::new(
         r#"
 open Core.IO
 open Core.Option
+open Core.Result
 foreign type MissingEnv = rust "std::env::VarError"
-foreign read_var : String -> IO<String> = rust "std::env::var" throws MissingEnv
-let action = defer (fun once _ -> match Some "value" with
-  | Some value when unsafe_perform_io (let* _ = read_var "=" in pure true) -> ()
-  | _ -> ())
-let main = catch action (fun (_ : MissingEnv) -> print_line "guard error caught")
+foreign read_var : String -> IO<Result<String, MissingEnv>> = rust "std::env::var"
+let main = match Some "value" with
+  | Some _ when is_err &(unsafe_perform_io (read_var "=")) -> print_line "guard saw error"
+  | _ -> pure ()
 "#,
     )
-    .stdout("guard error caught\n");
+    .stdout("guard saw error\n");
 }
 
 #[test]

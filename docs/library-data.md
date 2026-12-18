@@ -81,11 +81,11 @@ execution and tail-call guarantees are not provided.
 
 ## Initial collections
 
-`open Core.List` provides `List<'a> = Nil | Cons of 'a * List<'a>`,
+`open Alloc.List` provides `List<'a> = Nil | Cons of 'a * List<'a>`,
 plus `empty`, `singleton`, `cons`, `is_empty`, `length`, and `reverse`.
 
 ```ocaml
-open Core.List
+open Alloc.List
 
 let values : List<String> =
   cons ("first", singleton "second")

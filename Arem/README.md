@@ -15,8 +15,8 @@ This is akin to Rust's `core` crate. It's portable, and can run anywhere.
 
 ## Alloc
 
-Alloc is another, less portable library that uses Rust's core and alloc crate.
-This module implements various allocating data structures.
+Alloc uses Rust `core` and `alloc`. Open `Alloc.List` for the boxed linked list
+or `Alloc.String` for owned String comparison and clone evidence.
 
 This is akin to Rust's `alloc` crate. It's portable, and can run almost anywhere.
 

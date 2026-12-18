@@ -9,10 +9,12 @@ const HELP: &str = "aremdoc — generate HTML documentation for one Arem source 
 Usage: aremdoc [OPTIONS] SOURCE.arem
        aremdoc --core MODULE [OPTIONS]
        aremdoc --std MODULE [OPTIONS]
+       aremdoc --alloc MODULE [OPTIONS]
 
 Options:
       --core MODULE Document a bundled module (for example Core.Cmp)
       --std MODULE  Document a hosted module (for example Std.IO)
+      --alloc MODULE Document a portable allocation-backed module (for example Alloc.List)
       --infer       Include checked types and trait constraints
       --source-root DIR  Import root for --infer with a source file
   -o, --output DIR  Output directory (default: target/aremdoc)
@@ -87,8 +89,14 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                 output = PathBuf::from(value);
                 continue;
             }
-            if argument == "--core" || argument == "--std" {
-                let prefix = if argument == "--core" { "Core" } else { "Std" };
+            if argument == "--core" || argument == "--alloc" || argument == "--std" {
+                let prefix = if argument == "--core" {
+                    "Core"
+                } else if argument == "--alloc" {
+                    "Alloc"
+                } else {
+                    "Std"
+                };
                 let value = arguments
                     .next()
                     .ok_or_else(|| format!("expected a module name after {argument:?}"))?;

@@ -22,7 +22,8 @@ let selected = larger "last"
 The same bindings are available through `open Core.Cmp (min, max)` after opting
 out of Prelude. Opens do not re-export the Ord trait name; open `Core.Cmp.Ord`
 explicitly when writing an Ord bound. Core evidence covers fixed-width integers,
-String, Bool, Char, and Unit. Foreign source types need explicit evidence.
+Bool, Char, and Unit. Open `Alloc.String` for String evidence. Foreign source
+types need explicit evidence.
 
 ## Ordering contract
 

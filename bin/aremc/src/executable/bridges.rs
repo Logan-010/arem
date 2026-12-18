@@ -186,7 +186,7 @@ impl Generator<'_> {
             let native = self.native(module, span, ty)?;
             let argument = self.native(module, span, argument)?;
             Ok(format!(
-                "{{ let __bridge: {native} = ::std::boxed::Box::new(move |{parameter}: {argument}| Ok({body})); __bridge }}"
+                "{{ let __bridge: {native} = ::std::boxed::Box::new(move |{parameter}: {argument}| {body}); __bridge }}"
             ))
         } else {
             let index = self.bridge_index(trait_name, target, trait_args);

@@ -37,8 +37,8 @@ Arem signatures may have different captures and concrete Rust closure types.
   elision. Ambiguous or input-independent borrowed result signatures receive
   diagnostics; explicit named Arem lifetime relationships remain separate work.
 - Callback parameters do not use Box, dynamic dispatch, or the executable
-  runtime. Scalar/callback-only no_std code can be alloc-free after opting out
-  of unrelated Prelude dependencies.
+  runtime. Scalar/callback-only no_std code can be alloc-free with the default
+  Prelude.
 
 Curried callback results retain each stage's contract. For example, a parameter
 of type `A -> FnOnce<B, C>` produces native bounds equivalent to
@@ -64,9 +64,8 @@ bounds preserve their existing inferred or annotated kinds; this milestone does
 not change a reusable source callback into FnOnce merely because one path calls
 it only once.
 
-These are **pure, infallible Rust callback contracts**, not automatic adapters to
-the executable/foreign-call runtime's fallible `Outcome` ABI. IO exports, typed
-exception transport across library callbacks, and effectful source functions
+Pure Rust callbacks return values directly, including native Rust `Result` when
+the result type calls for it. General IO exports and effectful source functions
 remain unsupported in this backend. A Rust callback's Fn bound is not a purity
 proof: Rust hosts must honor Arem's purity contract. Rust panics remain panics.
 

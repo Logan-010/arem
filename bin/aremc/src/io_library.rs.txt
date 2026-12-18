@@ -1,0 +1,30 @@
+/// Wrap a consuming thunk without running it.
+pub fn defer<F, A>(thunk: F) -> IO<F>
+where
+    F: FnOnce(()) -> A,
+{
+    IO(thunk)
+}
+
+/// Return an already computed value without performing effects.
+pub fn pure<A>(value: A) -> IO<impl FnOnce(()) -> A> {
+    IO(move |()| value)
+}
+
+/// Run a deferred action. Callers are responsible for the purity boundary.
+pub fn unsafe_perform_io<F, A>(action: IO<F>) -> A
+where
+    F: FnOnce(()) -> A,
+{
+    (action.0)(())
+}
+
+/// Compose two actions without running either or allocating storage for them.
+pub fn bind<A, B, F, G, H>(action: IO<F>, continuation: G) -> IO<impl FnOnce(()) -> B>
+where
+    F: FnOnce(()) -> A,
+    G: FnOnce(A) -> IO<H>,
+    H: FnOnce(()) -> B,
+{
+    defer(move |()| unsafe_perform_io(continuation(unsafe_perform_io(action))))
+}

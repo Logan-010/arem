@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -25,7 +26,11 @@ impl Fixture {
     }
 
     fn write(&self, name: &str, source: &str) {
-        fs::write(self.root.join(name), source).unwrap();
+        fs::write(
+            self.root.join(name),
+            support::hosted_source(source).as_bytes(),
+        )
+        .unwrap();
     }
 
     fn emit(&self, no_std: bool) -> Result<String, aremc::project::ProjectError> {
@@ -384,7 +389,7 @@ fn nonexhaustive_library_matches_are_frontend_errors() {
 
 #[test]
 fn recursive_generic_lists_compile_in_both_backends_without_cloning() {
-    let source = "open Core.List\npub let build (_ : Unit) : List<String> = cons (\"first\", singleton \"second\")\npub let size (list : &List<'a>) : U64 = length list\npub let reversed (list : List<'a>) : List<'a> = reverse list\npub let first (list : List<String>) : String = match list with | Nil -> \"empty\" | Cons (head, _) -> head";
+    let source = "open Alloc.List\npub let build (_ : Unit) : List<String> = cons (\"first\", singleton \"second\")\npub let size (list : &List<'a>) : U64 = length list\npub let reversed (list : List<'a>) : List<'a> = reverse list\npub let first (list : List<String>) : String = match list with | Nil -> \"empty\" | Cons (head, _) -> head";
     let fixture = Fixture::new(source);
     fixture.run("fn main() { let list = records::build(()); assert_eq!(records::size(&list), 2); assert_eq!(records::first(records::reversed(list)), \"second\"); }", true);
     let executable = format!(
@@ -521,7 +526,7 @@ fn string_product_layouts_use_alloc_but_borrowed_layouts_are_diagnosed() {
 
 #[test]
 fn recursive_product_patterns_support_nested_variants_and_guards() {
-    let source = "open Core.List\nopen Core.Option\npub let build (_ : Unit) : List<Option<I32>> = Cons (Some 42, Cons (None, Nil))\npub let read (list : &List<Option<I32>>) : I32 = match list with | Cons (Some value, Cons (None, Nil)) when *value > 0 -> *value | _ -> 0";
+    let source = "open Alloc.List\nopen Core.Option\npub let build (_ : Unit) : List<Option<I32>> = Cons (Some 42, Cons (None, Nil))\npub let read (list : &List<Option<I32>>) : I32 = match list with | Cons (Some value, Cons (None, Nil)) when *value > 0 -> *value | _ -> 0";
     let fixture = Fixture::new(source);
     fixture.run("fn main() { let list = records::build(()); assert_eq!(records::read(&list), 42); assert_eq!(records::read(&list), 42); }", true);
     let output = fixture.executable(&format!("{source}\nopen Core.IO\nopen Std.IO\nlet main = if read &(build ()) = 42 then print_line \"nested product\" else pure ()"));
@@ -531,7 +536,7 @@ fn recursive_product_patterns_support_nested_variants_and_guards() {
 
 #[test]
 fn failed_recursive_product_guards_do_not_move_strings_or_repeat_effects() {
-    let source = "open Core.List\nopen Core.IO\nopen Std.IO\nlet reject (_ : Unit) : Bool = let ignored = unsafe_perform_io (print_line \"guard once\") in false\nlet take (list : List<String>) : String = match list with | Cons (head, _) when reject () -> head | Cons (head, _) -> head | Nil -> \"empty\"\nlet main = print_line (take (Cons (\"retained\", Nil)))";
+    let source = "open Alloc.List\nopen Core.IO\nopen Std.IO\nlet reject (_ : Unit) : Bool = let ignored = unsafe_perform_io (print_line \"guard once\") in false\nlet take (list : List<String>) : String = match list with | Cons (head, _) when reject () -> head | Cons (head, _) -> head | Nil -> \"empty\"\nlet main = print_line (take (Cons (\"retained\", Nil)))";
     let fixture = Fixture::new(source);
     let output = fixture.executable(source);
     assert_eq!(

@@ -3,4 +3,5 @@ open Std.IO
 
 let main : IO<Unit> =
   let* _ = print_line "Hello" in
-  print_line "Arem"
+  let* _ = print_line "Arem" in
+  pure ()

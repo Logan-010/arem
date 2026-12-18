@@ -1,4 +1,4 @@
-open Core.List
+open Alloc.List
 open Core.IO
 open Std.IO
 
@@ -12,5 +12,5 @@ let values : List<String> =
 
 let main : IO<Unit> =
   if length &values = 2u64 then
-    print_line (first (reverse values))
+    print_line_or_panic (first (reverse values))
   else pure ()

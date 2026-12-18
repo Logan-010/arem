@@ -199,17 +199,11 @@ impl Parser {
                     self.expect(&TokenKind::Equal, "= before Rust path")?;
                     self.expect(&TokenKind::Rust, "rust")?;
                     let rust = self.string_literal()?;
-                    let throws = if self.eat(&TokenKind::Throws) {
-                        Some(self.type_expression()?)
-                    } else {
-                        None
-                    };
                     items.push(Item::Foreign(ForeignDeclaration {
                         public,
                         name,
                         signature,
                         rust,
-                        throws,
                         span: Span {
                             start,
                             end: self.previous_end(),
@@ -1323,7 +1317,7 @@ mod tests {
 
     #[test]
     fn module_visibility_is_explicit_and_spans_include_pub() {
-        let source = "pub let rec public x = x\nlet private x = x\npub opaque type Box<'a> = Box of 'a\npub foreign type Error = rust \"std::io::Error\"\npub foreign output : String -> IO<Unit> = rust \"__arem::write_line\" throws Error\npub trait Monad { type Action<'a>; let pure : 'a -> Action<'a> }";
+        let source = "pub let rec public x = x\nlet private x = x\npub opaque type Box<'a> = Box of 'a\npub foreign type Error = rust \"std::io::Error\"\npub foreign output : String -> IO<Result<Unit, Error>> = rust \"__arem::write_line\"\npub trait Monad { type Action<'a>; let pure : 'a -> Action<'a> }";
         let module = parse(source).unwrap();
         let Item::Let(public) = &module.items[0] else {
             panic!()

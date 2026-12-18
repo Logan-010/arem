@@ -16,7 +16,7 @@ fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
         (
             "pub let magnitude (value : I32) : I32 = abs value",
             "assert_eq!(arem_sample::magnitude(-42), 42);",
-            true, // Prelude's PartialOrd<String> evidence is validated, even unused.
+            false,
         ),
         (
             "pub let text (_ : Unit) : String = \"portable\"\npub let identity (value : String) : String = value",
@@ -61,22 +61,21 @@ fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
 }
 
 #[test]
-fn portable_callable_and_exception_runtime_compiles_without_std() {
-    let mut fixture =
-        Fixture::new(&[("Main.arem", "pub let identity (value : I32) : I32 = value")]);
-    fixture.write(
-        "portable.rs",
-        &format!(
-            "#![no_std]\nextern crate alloc;\n{}",
-            include_str!("../src/core_runtime.rs.txt")
-        ),
-    );
+fn portable_result_is_the_native_rust_type() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        "open Core.Result\npub let recover value = match value with | Ok n -> n | Err _ -> 42\npub let success (n : I32) : Result<I32, Bool> = Ok n",
+    )]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(!rust.contains("extern crate alloc"));
+    fixture.write("generated.rs", &rust);
     fixture.rustc(
-        "portable.rs",
+        "generated.rs",
         &["--crate-type=rlib", "--crate-name=portable"],
         "libportable.rlib",
     );
-    fixture.write("consumer.rs", "fn main() { let action: portable::Once<'_, (), i32> = Box::new(|()| Err(portable::Thrown::foreign(42i32, \"test\"))); let handler = Box::new(|value: i32| Ok(value + 1)); assert_eq!(portable::catch_typed(action, handler).ok(), Some(43)); }");
+    fixture.write("consumer.rs", "fn main() { assert_eq!(portable::recover(Err(false)), 42); assert_eq!(portable::success(7), Ok(7)); }");
     fixture.rustc(
         "consumer.rs",
         &["--extern", "portable=libportable.rlib"],
@@ -87,6 +86,93 @@ fn portable_callable_and_exception_runtime_compiles_without_std() {
             .output()
             .unwrap(),
     );
+}
+
+#[test]
+fn portable_io_uses_inline_thunks_and_keeps_result_errors_as_values() {
+    let mut fixture = Fixture::new(&[("Main.arem", "")]);
+    let checked = aremc::project::check_bundled(&["Core".into(), "IO".into()]).unwrap();
+    let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(rust.contains("#![no_std]"));
+    assert!(!rust.contains("alloc::") && !rust.contains("extern crate alloc"));
+    fixture.write("portable.rs", &rust);
+    fixture.rustc(
+        "portable.rs",
+        &["--crate-type=rlib", "--crate-name=portable", "-Dwarnings"],
+        "libportable.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+use core::cell::Cell;
+use portable::{bind, defer, pure, unsafe_perform_io};
+
+fn main() {
+    struct Owned(i32);
+    let owned = Owned(21);
+    let calls = Cell::new(0);
+    let counter = &calls;
+    let action = defer(move |()| {
+        counter.set(counter.get() + 1);
+        Err::<(), _>(owned)
+    });
+    let action = bind(action, |result| {
+        counter.set(counter.get() + 1);
+        pure(result.err().unwrap())
+    });
+    assert_eq!(calls.get(), 0);
+    assert_eq!(unsafe_perform_io(action).0, 21);
+    assert_eq!(calls.get(), 2);
+}
+"#,
+    );
+    fixture.rustc(
+        "consumer.rs",
+        &["--extern", "portable=libportable.rlib"],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn bundled_core_library_surfaces_do_not_reference_alloc() {
+    let mut fixture = Fixture::new(&[("Main.arem", "")]);
+    for module in [
+        "Cmp",
+        "Cmp.Ord",
+        "Cmp.PartialOrd",
+        "Cmp.PartialEq",
+        "Clone",
+        "Prelude",
+        "IO",
+        "Result",
+        "Function",
+        "Option",
+        "Num",
+        "Ops",
+        "Bool",
+    ] {
+        let name = format!("Core.{module}")
+            .split('.')
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let checked = aremc::project::check_bundled(&name).unwrap();
+        let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+        assert!(
+            !rust.contains("alloc::") && !rust.contains("extern crate alloc"),
+            "{module}"
+        );
+        fixture.write("core_module.rs", &rust);
+        fixture.rustc(
+            "core_module.rs",
+            &["--crate-type=rlib", "-Dwarnings"],
+            "libcore_module.rlib",
+        );
+    }
 }
 
 #[test]
@@ -133,7 +219,7 @@ fn pure_functions_in_mixed_dependencies_do_not_need_unused_declarations() {
         ),
         (
             "Shared.arem",
-            "open Core.IO\npub type Box<'a> = Box of 'a\npub trait Marker {}\nimpl Marker for I32 {}\npub let before (value : I32) : I32 = value + 1\npub foreign read : String -> IO<String> = rust \"std::fs::read_to_string\" throws IoError\npub let after (value : I32) : I32 = before value + 1",
+            "open Core.IO\nopen Core.Result\npub type Box<'a> = Box of 'a\npub trait Marker {}\nimpl Marker for I32 {}\npub let before (value : I32) : I32 = value + 1\npub foreign read : String -> IO<Result<String, IoError>> = rust \"std::fs::read_to_string\"\npub let after (value : I32) : I32 = before value + 1",
         ),
     ]);
     succeeds(fixture.run("assert_eq!(generated::answer(40), 42);", true));
@@ -142,8 +228,8 @@ fn pure_functions_in_mixed_dependencies_do_not_need_unused_declarations() {
 #[test]
 fn unused_mixed_dependencies_cannot_hide_strict_top_level_initializers() {
     for initializer in [
-        "let strict = unsafe_perform_io (print_line \"do not discard\")",
-        "let action = print_line \"deferred but still initialized\"",
+        "let strict = unsafe_perform_io (print_line_or_panic \"do not discard\")",
+        "let action = print_line_or_panic \"deferred but still initialized\"",
         "let value = 42i32",
     ] {
         let source = format!("open Core.IO\npub type Record = {{ value: I32 }}\n{initializer}");

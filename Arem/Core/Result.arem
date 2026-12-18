@@ -1,4 +1,4 @@
-(** A successful value or an error, without performing IO. *)
+(** A successful value or an error, represented by Rust's core::result::Result. *)
 unopen Core.Prelude
 
 pub type Result<'a, 'e> = Ok of 'a | Err of 'e

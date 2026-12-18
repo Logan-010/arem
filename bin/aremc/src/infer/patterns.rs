@@ -298,6 +298,12 @@ impl Inferencer {
                 }
                 let name = match literal {
                     PatternLiteral::Number(_) => unreachable!(),
+                    PatternLiteral::String(_) if self.is_core_module() => {
+                        return Err(self.error(
+                            pattern.span,
+                            "owned String patterns are unavailable in Core",
+                        ));
+                    }
                     PatternLiteral::String(_) => "String",
                     PatternLiteral::Character(_) => "Char",
                     PatternLiteral::Boolean(_) => "Bool",

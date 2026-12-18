@@ -222,19 +222,22 @@ fn recursive_nontermination_is_emitted_without_running_the_program() {
 }
 
 #[test]
-fn recursive_errors_keep_typed_catch_and_fail_fast_semantics() {
+fn recursive_actions_return_rust_errors_as_values() {
     Fixture::new(
         r#"
 open Core.IO
+open Core.Result
 foreign type MissingEnv = rust "std::env::VarError"
-foreign read_var : String -> IO<String> = rust "std::env::var" throws MissingEnv
+foreign read_var : String -> IO<Result<String, MissingEnv>> = rust "std::env::var"
 let rec descend count = if count = 0 then
-  let* _ = read_var "=" in print_line "never"
+  read_var "="
   else descend (count - 1)
-let main = catch (descend 5) (fun (_ : MissingEnv) -> print_line "caught recursive error")
+let main = let* result = descend 5 in match result with
+  | Ok _ -> pure ()
+  | Err _ -> print_line "received recursive error"
 "#,
     )
-    .stdout("caught recursive error\n");
+    .stdout("received recursive error\n");
 }
 
 #[test]
@@ -600,36 +603,32 @@ fn output_errors_have_a_diagnostic_and_nonzero_exit() {
         .output()
         .unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unhandled exception"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("stdout write failed"));
 }
 
 #[test]
-fn any_library_can_declare_rust_calls_and_map_typed_errors() {
+fn any_library_can_declare_rust_calls_returning_native_results() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nopen External\nlet main = catch (let* _ = read_var \"=\" in print_line \"never\") (fun (error : MissingEnv) -> print_line \"caught\")",
+        "open Core.IO\nopen Core.Result\nopen External\nlet main = let* result = read_var \"=\" in match result with | Ok _ -> print_line \"never\" | Err _ -> print_line \"handled\"",
     );
-    fixture.write("External.arem", "open Core.IO\npub foreign type MissingEnv = rust \"std::env::VarError\"\npub foreign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv");
-    fixture.stdout("caught\n");
+    fixture.write("External.arem", "open Core.IO\nopen Core.Result\npub foreign type MissingEnv = rust \"std::env::VarError\"\npub foreign read_var : String -> IO<Result<String, MissingEnv>> = rust \"std::env::var\"");
+    fixture.stdout("handled\n");
 }
 
 #[test]
-fn typed_catch_preserves_unmatched_errors_and_handler_failures() {
-    let source = "open Core.IO\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv\nlet bad = let* _ = read_var \"=\" in pure ()\nlet main = catch (catch bad (fun (error : IoError) -> print_line \"wrong\")) (fun (error : MissingEnv) -> print_line \"outer\")";
-    Fixture::new(source).stdout("outer\n");
-    let source = "open Core.IO\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv\nlet bad (_ : Unit) = let* _ = read_var \"=\" in pure ()\nlet main = catch (catch (bad ()) (fun (error : MissingEnv) -> bad ())) (fun (error : MissingEnv) -> print_line \"recovered\")";
-    Fixture::new(source).stdout("recovered\n");
-    Fixture::new("open Core.IO\nlet main = catch (pure ()) (fun (error : IoError) -> let bad = 1 / 0 in pure ())")
-        .stdout("");
+fn io_bind_does_not_short_circuit_an_err_value() {
+    Fixture::new("open Core.IO\nopen Core.Result\nlet action : IO<Result<Unit, Bool>> = pure (Err true)\nlet main = let* _ = action in print_line \"continued\"").stdout("continued\n");
 }
 
 #[test]
 fn unsafe_runner_is_ordinary_source_and_explicitly_executes_actions() {
     Fixture::new("open Core.IO\nlet eager = unsafe_perform_io (print_line \"explicit unsafe execution\")\nlet main = print_line \"main\"")
         .stdout("explicit unsafe execution\nmain\n");
-    let output = Fixture::new("open Core.IO\nlet main = catch (defer (fun once _ -> let bad = 1 / 0 in ())) (fun (error : IoError) -> print_line \"not caught\")").run();
+    let output =
+        Fixture::new("open Core.IO\nlet main = defer (fun once _ -> let bad = 1 / 0 in ())").run();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("unhandled exception"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("divide by zero"));
 }
 
 #[test]
@@ -653,7 +652,7 @@ fn opaque_constructors_are_not_available_for_construction_or_matching() {
 
 #[test]
 fn foreign_calls_are_deferred_and_nonthrowing_rust_functions_work() {
-    Fixture::new("open Core.IO\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<String> = rust \"std::env::var\" throws MissingEnv\nlet unused = read_var \"=\"\nlet main = pure ()")
+    Fixture::new("open Core.IO\nopen Core.Result\nforeign type MissingEnv = rust \"std::env::VarError\"\nforeign read_var : String -> IO<Result<String, MissingEnv>> = rust \"std::env::var\"\nlet unused = read_var \"=\"\nlet main = pure ()")
         .stdout("");
     // String::len is a borrowed method and outside this initial bridge. A free
     // generic identity is a valid owned-argument function with no Result mapping.
@@ -662,14 +661,14 @@ fn foreign_calls_are_deferred_and_nonthrowing_rust_functions_work() {
 }
 
 #[test]
-fn file_write_errors_are_catchable_without_panicking() {
+fn file_write_errors_can_be_handled_without_panicking() {
     Fixture::new(include_str!("../../../examples/Recover.arem"))
         .stdout("Recovered from a file-write error\n");
     let mut fixture = Fixture::new("");
     let file = fixture.root.join("created.txt");
     fixture.files.push(file.clone());
     let source = format!(
-        "open Core.IO\nforeign write_file : String -> FnOnce<String, IO<Unit>> = rust \"std::fs::write\" throws IoError\nlet main = write_file {:?} \"written by Rust\"",
+        "open Core.IO\nopen Core.Result\nforeign write_file : String -> FnOnce<String, IO<Result<Unit, IoError>>> = rust \"std::fs::write\"\nlet main = let* result = write_file {:?} \"written by Rust\" in match result with | Ok _ -> pure () | Err _ -> print_line \"unexpected error\"",
         file.to_str().unwrap()
     );
     fixture.write("Main.arem", &source);
@@ -679,9 +678,9 @@ fn file_write_errors_are_catchable_without_panicking() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn stdout_errors_can_be_recovered_by_typed_catch() {
+fn stdout_errors_are_returned_without_panicking() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nlet main = catch (print_line \"failure\") (fun (error : IoError) -> pure ())",
+        "open Core.IO\nopen Std.IO\nopen Core.Result\nlet main = let* result = Std.IO.print_line \"failure\" in match result with | Err _ -> pure () | Ok _ -> defer (fun once _ -> let bad = 1 / 0 in ())",
     );
     let output = Command::new(fixture.compile())
         .stdout(fs::File::options().write(true).open("/dev/full").unwrap())
@@ -708,11 +707,11 @@ fn declaration_errors_are_diagnosed_before_output() {
         ),
         (
             "open Core.IO\nforeign bad : I32 -> IO<I32> = rust \"anything\" throws I32\nlet main = pure ()",
-            "foreign error type",
+            "expected",
         ),
         (
             "open Core.IO\nlet main = catch (pure ()) (fun error -> pure ())",
-            "concrete type",
+            "unbound value `catch`",
         ),
         (
             "open Core.IO\ntype Bad<'a> = Bad of 'b\nlet main = pure ()",

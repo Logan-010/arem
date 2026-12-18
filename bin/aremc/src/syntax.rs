@@ -127,7 +127,6 @@ pub struct ForeignDeclaration {
     pub name: String,
     pub signature: Type,
     pub rust: String,
-    pub throws: Option<Type>,
     pub span: Span,
 }
 

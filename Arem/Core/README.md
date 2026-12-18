@@ -1,6 +1,6 @@
 # Arem Core
 
-`Core` is Arem's portable core+alloc library, with a Rust-inspired organization. These are
+`Core` is Arem's allocation-free library, using Rust `core` only. These are
 Arem source modules, not a Rust crate named `core`. The compiler bundles them at
 build time, so `open Core.Cmp` does not depend on the current directory or an
 installed copy of this source tree. Rebuild `aremc` after editing these files.
@@ -12,10 +12,9 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core` | Root module; no values yet |
 | `Core.Bool` | `not`, `and_`, `or_` |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
-| `Core.List` | Product-backed linked `List` (`Nil`, `Cons`), `empty`, `singleton`, `cons`, `is_empty`, `length`, `reverse` |
 | `Core.Cmp` | Generic consuming `min`, `max` through Rust Ord (no floats) |
 | `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
-| `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `catch`, `unsafe_perform_io` |
+| `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `unsafe_perform_io` |
 | `Core.Clone` | Explicit cloning through Rust Clone evidence |
 | `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
 | `Core.Cmp.PartialOrd` | Borrowed partial comparisons, including floats |
@@ -42,11 +41,11 @@ and is not implemented.
 
 Prelude opens `Core.IO` internally. Opens do not re-export names: programs still
 use `open Core.IO` for IO types and operations. Hosted printing and `IoError`
-now require `open Std.IO`; Core never imports Std or maps declarations to Rust
-`std`. `--emit-rust --no-std` supports native data and generic callback parameters,
-using alloc for live String code, recursive layouts, and loaded String evidence.
-First-class callable layouts and IO library ABI support remain unfinished;
-see [no_std support](../../docs/no-std.md).
+require `open Std.IO`. Core cannot import Alloc or Std. `Alloc.List` contains
+the boxed linked list; `Alloc.String` provides owned String trait evidence.
+`--emit-rust --no-std --bundled Core.IO` emits an inline-thunk API that needs
+neither alloc nor std. Hosted executable closure boxing is a separate lowering
+choice. See [no_std support](../../docs/no-std.md).
 
 The old lowercase Arem paths are not aliases. Use `Core.Cmp`, not `core.cmp` or
 `Core.cmp`. Rust's own crate name `core` is unchanged. The documentation option
@@ -57,15 +56,14 @@ opening the value prelude. Their arities and initial native Rust mappings live
 in the compiler's shared standard-library catalog. IO values are constructed
 through `Core.IO`; `IOVar` and `MVar` still have no operations.
 
-These modules are checked through the ordinary compiler pipeline. `Core.IO` has
-no private injected primitives or exclusive privileges: IO, pure, bind, and the
-unsafe runner are ordinary Arem definitions using general opaque types and
-matching. Its Rust support is declared using the same foreign mechanism available
-to every project library. IO requires `--emit-rust-bin` for execution.
+These modules are checked through the ordinary compiler pipeline. Core.IO's
+Arem functions are ordinary source definitions using opaque types and matching.
+The portable Rust ABI exposes a thunk type parameter so Rust callers can store
+actions inline.
 Its implementation is `impl<'a> Monad for IO<'a>`, with no separate marker type.
 
-Option and Result are ordinary generic algebraic types, not special builtins or
-automatic Rust standard-type mappings. They require explicit opens. Their types
+Option is an ordinary generic algebraic type; Core.Result maps to native
+Rust `core::result::Result`. Both require explicit opens. Their types
 and helpers support library emission when their callbacks use the supported
 [native Fn/FnOnce parameter contracts](../../docs/library-callables.md).
 First-class callable results/data still need the executable backend.
@@ -90,8 +88,8 @@ Core's functions, types, traits, and foreign declarations too.
 `let* value = action in body` is sugar for the standard Monad trait's generic bind,
 not a user-defined operator. Source-defined project instances work too. Creating
 an action never performs its effects; main or an explicit unsafe_perform_io call
-executes it. Typed `catch` recovers from declared Rust Result failures; Rust panics
-are not converted. See [the IO/foreign subset](../docs/ffi.md). Concurrency and
+executes it. Fallible effects return `IO<Result<T, E>>`. See
+[the IO/foreign subset](../../docs/ffi.md). Concurrency and
 general trait constraints remain deferred.
 
 Operator syntax automatically loads its ordinary Core trait contracts without

@@ -6,6 +6,6 @@ open Std.IO
 let increment (value : U8) = value + 1
 
 let main : IO<Unit> =
-  let* _ = print_line "Incrementing 255u8" in
+  let* _ = print_line_or_panic "Incrementing 255u8" in
   let value = increment 255u8 in
-  if value = 0u8 then print_line "Wrapped to 0u8" else pure ()
+  if value = 0u8 then print_line_or_panic "Wrapped to 0u8" else pure ()

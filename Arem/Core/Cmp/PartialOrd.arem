@@ -17,7 +17,6 @@ foreign impl PartialOrd<I16> for I16 {}
 foreign impl PartialOrd<I8> for I8 {}
 foreign impl PartialOrd<F64> for F64 {}
 foreign impl PartialOrd<F32> for F32 {}
-foreign impl PartialOrd<String> for String {}
 foreign impl PartialOrd<Bool> for Bool {}
 foreign impl PartialOrd<Char> for Char {}
 foreign impl PartialOrd<Unit> for Unit {}

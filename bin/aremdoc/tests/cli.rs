@@ -8,7 +8,7 @@ static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 #[test]
 fn inferred_list_documentation_shows_product_payload_without_node_workaround() {
     let fixture = Fixture::new();
-    let output = fixture.command(&["--infer", "--core", "Core.List", "-o", "docs"]);
+    let output = fixture.command(&["--infer", "--alloc", "Alloc.List", "-o", "docs"]);
     assert!(
         output.status.success(),
         "{}",
@@ -329,7 +329,7 @@ fn inferred_core_docs_use_canonical_names_without_local_core_sources() {
 #[test]
 fn checked_docs_never_execute_actions_or_unsafe_initializers() {
     let fixture = Fixture::new();
-    fixture.source("open Core.IO\nopen Std.IO\nlet danger = unsafe_perform_io (print_line \"DO NOT EXECUTE\")\nlet rec loop value = loop value\nlet main : IO<Unit> = print_line \"ALSO DEFERRED\"");
+    fixture.source("open Core.IO\nopen Std.IO\nlet danger = unsafe_perform_io (print_line \"DO NOT EXECUTE\")\nlet rec loop value = loop value\nlet main : IO<Unit> = let* _ = print_line \"ALSO DEFERRED\" in pure ()");
     let output = fixture.command(&["--infer", "Example.arem", "-o", "docs"]);
     assert!(
         output.status.success(),
@@ -439,8 +439,8 @@ fn checked_declaration_example_includes_foreign_and_impl_signatures_without_hidd
     );
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("describe : Example.Person -&gt; String"));
-    assert!(html.contains("read_text : String -&gt; IO&lt;String&gt;"));
-    assert!(html.contains("throws ReadError"));
+    assert!(html.contains("read_text : String -&gt; IO&lt;Core.Result.Result&lt;String,"));
+    assert!(html.contains("Result&lt;String, ReadError&gt;"));
     assert!(html.contains("Explicit Rust implementation evidence."));
     assert!(html.contains("foreign impl NativeDefault for U8"));
     assert!(!html.contains("session: String"));
@@ -479,7 +479,7 @@ fn malformed_declarations_preserve_existing_docs_and_fail_before_new_output() {
 }
 
 #[test]
-fn bundled_io_declaration_docs_preserve_opacity_and_document_the_foreign_interface() {
+fn bundled_io_declaration_docs_preserve_opacity_and_document_the_runner() {
     let fixture = Fixture::new();
     let output = fixture.command(&["--infer", "--core", "Core.IO", "-o", "docs"]);
     assert!(
@@ -489,7 +489,7 @@ fn bundled_io_declaration_docs_preserve_opacity_and_document_the_foreign_interfa
     );
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("pub opaque type IO&lt;&#39;a&gt;"));
-    assert!(html.contains("Rust calls construct deferred IO actions"));
+    assert!(html.contains("Explicit purity escape hatch"));
     assert!(html.contains("aria-label=\"Inferred signature\""));
     assert!(!fixture.root.join("Core").exists());
     assert!(!html.contains("IO of FnOnce"));

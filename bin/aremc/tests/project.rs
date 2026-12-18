@@ -1045,7 +1045,7 @@ fn public_interfaces_reject_private_types_including_inferred_signatures() {
         "type Hidden = Hidden of I32\npub let consume (value : Hidden) = 1",
         "type Hidden = Hidden of I32\npub type Leaky = Leaky of Hidden",
         "type Hidden = Hidden of I32\npub trait Leaky { type Action<'a>; let consume : Hidden -> I32 }",
-        "open Core.IO\nforeign type Hidden = rust \"std::io::Error\"\npub foreign leak : String -> IO<Unit> = rust \"__arem::write_line\" throws Hidden",
+        "open Core.IO\nopen Core.Result\nforeign type Hidden = rust \"std::io::Error\"\npub foreign leak : String -> IO<Result<Unit, Hidden>> = rust \"__arem::write_line\"",
         "open Core.IO\nforeign type Hidden = rust \"std::io::Error\"\npub foreign leak : String -> IO<Hidden> = rust \"external::leak\"",
     ] {
         let fixture = Fixture::new(&[("Main.arem", source)]);

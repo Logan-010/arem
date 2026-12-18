@@ -13,4 +13,4 @@ let keep message = fun once ignored -> message
 let saved = keep "higher order"
 
 let main : IO<Unit> =
-  if composed true && composed 42i32 = 42 then print_line (saved ()) else pure ()
+  if composed true && composed 42i32 = 42 then print_line_or_panic (saved ()) else pure ()

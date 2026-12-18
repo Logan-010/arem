@@ -16,6 +16,5 @@ foreign impl PartialEq<I8> for I8 {}
 foreign impl PartialEq<F64> for F64 {}
 foreign impl PartialEq<F32> for F32 {}
 foreign impl PartialEq<Bool> for Bool {}
-foreign impl PartialEq<String> for String {}
 foreign impl PartialEq<Char> for Char {}
 foreign impl PartialEq<Unit> for Unit {}

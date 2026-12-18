@@ -18,6 +18,7 @@ Options:
       --no-std           Emit a no_std library; live String code uses alloc
   -o, --output FILE      Write emitted Rust to a new file (never overwrite)
       --source-root DIR  Import root (default: entry file's directory)
+      --bundled MODULE   Select a bundled module instead of a source file
   -h, --help             Print help
   -V, --version          Print version
 
@@ -28,12 +29,13 @@ records provide Rust new(...) constructors; only pub fields are public. Recursiv
 layout edges use Box. Higher-order exports, trait-constrained library contracts,
 and callable/borrowed field layouts remain unsupported. The checker supports a
 broader subset.
-Core and Std sources are bundled. Core is portable (alloc is allowed); Std.IO
+ Core, Alloc, and Std sources are bundled. Core uses Rust core only; Alloc may
+ use Rust alloc, and Std.IO
 provides hosted output/errors. Core.Prelude is opened by default;
 a leading unopen Core.Prelude opts out. Module APIs require pub declarations.
 No code is executed by the compiler. Executable emission supports deferred,
 consuming source-defined IO, Monad.bind let* sugar, explicit Rust foreign
-declarations, and typed catch. Blanket Rust imports, explicit lifetimes,
+declarations, and native Result values. Blanket Rust imports, explicit lifetimes,
 inferred generic Monad constraints and concurrency are not implemented yet.
 Numeric primitives are U64/U32/U16/U8, I64/I32/I16/I8, F64/F32 (no Int alias).
 Suffixes such as 1u64 and 1.0f64 select a type; contextual literals default to I32/F64.
@@ -58,6 +60,7 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut positional_only = false;
     let mut source_root = None;
     let mut no_std = false;
+    let mut bundled = None;
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         if !positional_only {
@@ -110,6 +113,17 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
                 source_root = Some(PathBuf::from(value));
                 continue;
             }
+            if argument == "--bundled" {
+                let name = arguments
+                    .next()
+                    .ok_or("expected a module after --bundled")?;
+                let name = name.to_str().ok_or("bundled module names must be UTF-8")?;
+                if name.is_empty() || name.starts_with('-') || bundled.is_some() {
+                    return Err("expected exactly one bundled module after --bundled".into());
+                }
+                bundled = Some(name.split('.').map(str::to_owned).collect::<Vec<_>>());
+                continue;
+            }
             if argument.to_string_lossy().starts_with('-') {
                 return Err(format!(
                     "unknown option {}; use --help for usage",
@@ -130,12 +144,19 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     if no_std && !emit {
         return Err("--no-std requires --emit-rust (library emission)".into());
     }
-    let path = path.ok_or("missing source file; use --help for usage")?;
-    if path.extension().is_none_or(|extension| extension != "arem") {
-        return Err("source file must have an .arem extension".into());
+    let checked = if let Some(name) = bundled {
+        if path.is_some() || source_root.is_some() {
+            return Err("--bundled cannot be combined with a source file or --source-root".into());
+        }
+        aremc::project::check_bundled(&name)
+    } else {
+        let path = path.ok_or("missing source file; use --help for usage")?;
+        if path.extension().is_none_or(|extension| extension != "arem") {
+            return Err("source file must have an .arem extension".into());
+        }
+        aremc::project::check_file(&path, source_root.as_deref())
     }
-    let checked = aremc::project::check_file(&path, source_root.as_deref())
-        .map_err(|error| error.to_string())?;
+    .map_err(|error| error.to_string())?;
     if check {
         for binding in &checked.entry().bindings {
             println!("{binding}");

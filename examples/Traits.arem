@@ -18,5 +18,5 @@ impl Combine for String {
 
 let main : IO<Unit> =
   if Combine.combine 20i32 22 = 42 then
-    print_line (Combine.combine "unused" "Static traits work")
+    print_line_or_panic (Combine.combine "unused" "Static traits work")
   else pure ()

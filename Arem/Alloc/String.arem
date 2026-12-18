@@ -1,0 +1,11 @@
+unopen Core.Prelude
+
+open Core.Clone (Clone)
+open Core.Cmp.Ord (Ord)
+open Core.Cmp.PartialEq (PartialEq)
+open Core.Cmp.PartialOrd (PartialOrd)
+
+foreign impl Clone for String {}
+foreign impl Ord for String {}
+foreign impl PartialEq<String> for String {}
+foreign impl PartialOrd<String> for String {}

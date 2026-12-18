@@ -142,11 +142,11 @@ fn malformed_products_and_trailing_tuple_commas_are_rejected() {
 
 #[test]
 fn list_uses_a_product_payload_not_a_node_record() {
-    let checked = aremc::project::check_core(&["Core".into(), "List".into()]).unwrap();
-    let list = &checked.entry().types["Core.List.List"];
+    let checked = aremc::project::check_bundled(&["Alloc".into(), "List".into()]).unwrap();
+    let list = &checked.entry().types["Alloc.List.List"];
     assert!(
         matches!(&list.constructors[1].payload, Some(aremc::infer::Type::Named { name, arguments }) if name == "@tuple" && arguments.len() == 2)
     );
     assert!(!checked.entry().type_exports.contains_key("Node"));
-    assert!(aremc::check("open Core.List\nlet first (list : List<'a>) = match list with | Nil -> false | Cons (_, _) -> true").is_ok());
+    assert!(aremc::check("open Alloc.List\nlet first (list : List<'a>) = match list with | Nil -> false | Cons (_, _) -> true").is_ok());
 }

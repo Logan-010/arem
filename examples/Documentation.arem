@@ -1,5 +1,6 @@
 open Core.IO
 open Std.IO
+open Core.Result (Result)
 
 (** A nonopaque record exposes all fields for construction, but name has private
     access outside this module. *)
@@ -44,7 +45,7 @@ impl Describe for Person {
 pub foreign type ReadError = rust "std::io::Error"
 
 (** Construct a deferred Rust filesystem read, with typed exceptions. *)
-pub foreign read_text : String -> IO<String> = rust "std::fs::read_to_string" throws ReadError
+pub foreign read_text : String -> IO<Result<String, ReadError>> = rust "std::fs::read_to_string"
 
 (** A pure Rust default-value bridge. *)
 pub pure foreign trait NativeDefault = rust "core::default::Default" {
@@ -56,4 +57,4 @@ pub pure foreign trait NativeDefault = rust "core::default::Default" {
 foreign impl NativeDefault for U8 {}
 
 let person : Person = { name = "Arem"; age = 1u8 }
-let main : IO<Unit> = print_line (Describe.describe person)
+let main : IO<Unit> = print_line_or_panic (Describe.describe person)

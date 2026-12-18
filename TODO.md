@@ -40,6 +40,14 @@ user before treating a proposed syntax or semantic rule as settled.
 
 ### Active objective: compiler completion before other tooling
 
+IO and library tiers revision: remove `throws`/`catch` and the executable
+exception runtime. Fallible foreign actions return native
+`IO<Result<T, E>>`. Core comparison evidence and Prelude are allocation-free;
+`Alloc.List` owns boxed lists and `Alloc.String` owns String evidence.
+`--emit-rust --no-std --bundled Core.IO` exports concrete inline thunks.
+The hosted executable backend still boxes general callable values, and general
+user-defined IO library exports remain open. See `docs/ffi.md`.
+
 1. [x] Validate the existing products/tuple-backed-list work without discarding it.
    Baseline: 544 workspace tests pass serially; formatting and diff checks pass.
    Log: `target/compiler-completion-tests.log`.

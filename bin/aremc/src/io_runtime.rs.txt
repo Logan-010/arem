@@ -1,4 +1,4 @@
-// Hosted support used by Std.IO and executable termination only.
+// Hosted support used by Std.IO.
 use std::io::{self, Write};
 
 pub fn write_line(message: String) -> io::Result<()> {
@@ -8,12 +8,6 @@ pub fn write_line(message: String) -> io::Result<()> {
     output.flush()
 }
 
-pub fn finish(result: Outcome<()>) -> std::process::ExitCode {
-    match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("arem: unhandled exception: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+pub fn write_line_or_panic(message: String) {
+    write_line(message).expect("stdout write failed");
 }

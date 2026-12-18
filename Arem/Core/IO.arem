@@ -22,20 +22,6 @@ pub let bind (action : IO<'a>) : FnOnce<FnOnce<'a, IO<'b>>, IO<'b>> =
   fun once (continuation : FnOnce<'a, IO<'b>>) -> IO (fun once _ ->
     unsafe_perform_io (continuation (unsafe_perform_io action)))
 
-foreign type RuntimeException = rust "__arem::Thrown"
-
--- The second curry stage owns the first thunk; both callbacks may consume captures.
-foreign capture : FnOnce<Unit, 'a> -> FnOnce<FnOnce<'error, 'a>, IO<'a>> =
-  rust "__arem::catch_typed" throws RuntimeException
-
-(** Catch the handler's exact exception type. Unmatched exceptions propagate. *)
-pub let catch action = fun once handler ->
-  IO (fun once _ ->
-    unsafe_perform_io
-      (capture
-        (fun once _ -> unsafe_perform_io action)
-        (fun once error -> unsafe_perform_io (handler error))))
-
 impl<'a> Monad for IO<'a> {
   type Action<'a> = IO<'a>;
   let pure value = pure value;

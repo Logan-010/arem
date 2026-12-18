@@ -1,5 +1,5 @@
 open Core.IO (pure)
-open Std.IO (print_line)
+open Std.IO (print_line_or_panic)
 
 let rec factorial number =
   if number = 0 then 1
@@ -11,5 +11,5 @@ let rec repeat count make_action =
 
 let main =
   if factorial 6 = 720 then
-    repeat 3 (fun _ -> print_line "Recursion works")
+    repeat 3 (fun _ -> print_line_or_panic "Recursion works")
   else pure ()

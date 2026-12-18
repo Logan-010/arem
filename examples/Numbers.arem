@@ -1,5 +1,5 @@
 open Core.IO (pure)
-open Std.IO (print_line)
+open Std.IO (print_line_or_panic)
 
 let maximum : U64 = 18446744073709551615u64
 let minimum : I8 = -128i8
@@ -15,5 +15,5 @@ let describe value =
 
 let main =
   if maximum > 0u64 && minimum < 0i8 && count_down 3u8 = 0u8 then
-    print_line (describe fraction)
+    print_line_or_panic (describe fraction)
   else pure ()

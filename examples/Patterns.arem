@@ -1,4 +1,4 @@
-open Std.IO (print_line)
+open Std.IO (print_line_or_panic)
 open Core.Option (Option, Option (Some, None))
 open Core.Result (Result, Result (Ok, Err))
 
@@ -12,4 +12,4 @@ let describe value =
   | None -> "absent"
 
 let value : Option<Result<I32, String>> = Some (Ok 42)
-let main = print_line (describe value)
+let main = print_line_or_panic (describe value)

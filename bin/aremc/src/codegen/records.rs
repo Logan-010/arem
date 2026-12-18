@@ -21,6 +21,9 @@ pub(super) struct Record<'a> {
 
 impl Record<'_> {
     pub fn path(&self) -> String {
+        if self.source.path == std::path::Path::new("Core/Result.arem") {
+            return "::core::result::Result".into();
+        }
         format!("super::__arem_records::__arem_record_{}", self.index)
     }
 
@@ -85,6 +88,9 @@ pub(super) fn emit(
     let mut emitted = BTreeMap::new();
     let mut allocated = false;
     while let Some(nominal) = pending.pop_first() {
+        if nominal == crate::stdlib::RESULT_TYPE {
+            continue;
+        }
         if emitted.contains_key(&nominal) {
             continue;
         }

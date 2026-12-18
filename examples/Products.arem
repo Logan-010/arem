@@ -1,4 +1,4 @@
-open Core.List
+open Alloc.List
 open Core.IO
 open Std.IO
 
@@ -12,8 +12,8 @@ let values : List<String> = Cons ("first", Cons ("second", Nil))
 let main : IO<Unit> =
   match rotate (42i32, true, "products") with
   | (true, text, 42) ->
-      let* _ = print_line text in
+      let* _ = print_line_or_panic text in
       (match reverse values with
-       | Cons (last, _) -> print_line last
+       | Cons (last, _) -> print_line_or_panic last
        | Nil -> pure ())
   | _ -> pure ()

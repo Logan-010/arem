@@ -116,12 +116,13 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
 - IO actions are consuming: execute each action once, and construct fresh actions
   to repeat effects. Construction never executes effects. Values use native Rust
   ownership and references, not automatic sharing or cloning.
-- `Core.IO` supplies ordinary `defer`, `pure`, `bind`, `catch`, and
+- `Core.IO` supplies ordinary `defer`, `pure`, `bind`, and
   `unsafe_perform_io : IO<'a> -> 'a`. The explicit runner name is sufficient to
   acknowledge unsafe execution; no extra block is required. Mutable cells and
   concurrency remain deferred.
 - Hosted `print_line` and `IoError` live in `Std.IO`, imported explicitly.
-  Core uses Rust core + alloc, not std; see [no_std library emission](no-std.md).
+  Core uses Rust core only, Alloc may also use alloc, and Std is hosted; see
+  [no_std library emission](no-std.md).
 - `let* value = action in body` is dedicated sugar for the standard
   `Core.Monad.Monad.bind` method selected by the action family. It is not an
   extensible operator or lexical `bind` lookup. Ordinary source traits and
@@ -131,10 +132,9 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
 - Bind executes the first action, then constructs and executes the continuation's
   action. Constructing the composed action does not execute either action or call
   its continuation.
-- `throws` foreign declarations translate Rust Result failures to typed IO
-  exceptions. Ordinary `catch action handler` uses the handler's parameter type
-  to select recovery; unmatched errors propagate. Unhandled errors terminate with
-  a diagnostic and nonzero status. Rust/integer panics are not converted.
+- Fallible foreign calls return `IO<Result<T, E>>`. `Core.Result.Result` maps
+  directly to Rust's Result; errors are returned and handled explicitly.
+  Rust/integer panics retain Rust behavior.
 - Use `aremc --emit-rust-bin` for self-contained executable Rust source, compiled
   with `rustc`. Preserve existing `--emit-rust` library behavior. Automated
   build/run remains future `aremgo` work.
@@ -362,7 +362,7 @@ Product types use `A * B * C`, with parenthesized tuple expressions and patterns
 `(a, b, c)`. Products bind more tightly than arrows and preserve structural arity
 and nesting. Shared tuple patterns borrow elements; owned ones move them. Both
 native backends support them, including nested patterns across recursive boxes.
-`Core.List` now uses `Nil | Cons of 'a * List<'a>`. See [product types](products.md).
+`Alloc.List` uses `Nil | Cons of 'a * List<'a>`. See [product types](products.md).
 
 ## Records
 
@@ -429,8 +429,8 @@ let describe value = match value with
 ```
 
 A guard sees that arm's pattern bindings and runs only after the entire pattern
-matches. A false guard continues to the next arm. Guard exceptions propagate
-normally; constructing an IO value still does not execute it, and performing IO
+matches. A false guard continues to the next arm. Constructing an IO value
+does not execute it, and performing IO
 inside a Bool guard requires the existing explicit unsafe runner.
 
 Coverage is structural: all possible nested shapes must be covered, potentially
@@ -574,7 +574,7 @@ curried named function values, general partial applications, top-level value ini
 generic-associated-type library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
 See [native library callbacks](library-callables.md) for the supported pure
-parameter ABI and its distinction from the fallible executable/foreign runtime.
+parameter ABI and callback representation.
 
 The first tree-shaking pass resolves calls using definition-site environments,
 not just names, then traverses the native function graph. Every final own entry
@@ -603,10 +603,10 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 `IO<Unit>` action named `main`.
 
 - Primitive values retain their native Rust representations. Function values use
-  lifetime-aware typed `Box<dyn Fn(A) -> Outcome<B>>` closures, or `FnOnce`
+  lifetime-aware typed `Box<dyn Fn(A) -> B>` closures, or `FnOnce`
   closures for `FnOnce<'a, 'b>` and `fun once`. Ordinary source-defined algebraic
-  types lower to typed Rust enums, including single-constructor IO/project wrappers.
-  `Outcome` carries typed language exceptions without Rust panic unwinding.
+  types lower to typed Rust enums. Core.Result maps to Rust Result, and Core.IO
+  uses a deferred-thunk wrapper. The hosted backend uses boxed general callables.
   There is no erased universal value type or interpreter.
 - Function definitions are specialized at use sites, including higher-order
   functions, local functions, and polymorphic callable aliases/partial applications. Definition-site
@@ -630,15 +630,13 @@ emission, but uses a separate lowering pipeline. The entry module must define an
   work, but unresolved instance constraints are not generalized.
 - `Core.IO` exports `pure : 'a -> IO<'a>`,
   `bind : IO<'a> -> FnOnce<FnOnce<'a, IO<'b>>, IO<'b>>`, and
-  `print_line : String -> IO<Unit>`, plus defer, catch, and unsafe_perform_io.
+  defer and `unsafe_perform_io`. Std.IO provides fallible console output.
   There are no private injected IO primitive names.
 - The runtime evaluates only the final entry module's own `main` after strict
    initialization. An unused action has no effects; executing an action consumes
    it. Repeat effects by rebuilding actions. Bind does not invoke its continuation during construction.
-- Output writes and flushes a line to stdout. Typed catch can recover from
-  declared Rust Result errors. An unhandled failure reports
-  `arem: unhandled exception` and returns nonzero status. Integer overflow/division
-  panics follow the Rust overflow configuration and are not caught as IO exceptions.
+- Output writes and flushes a line to stdout. Its Rust Result is returned to
+  the program. Integer overflow and division panics follow Rust behavior.
 
 Eligible polymorphic callable bindings use typed staging: arguments and strict
 initializer prefixes run once, while the remaining statically known function is

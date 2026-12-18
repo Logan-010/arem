@@ -1,0 +1,2 @@
+/// A deferred action stored inline with its concrete thunk.
+pub struct IO<F>(pub(crate) F);

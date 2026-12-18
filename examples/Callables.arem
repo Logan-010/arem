@@ -6,4 +6,4 @@ open Std.IO
 let run : FnOnce<String, IO<Unit>> -> IO<Unit> =
   fun action -> action "callable context"
 
-let main : IO<Unit> = run (fun once text -> print_line text)
+let main : IO<Unit> = run (fun once text -> print_line_or_panic text)

@@ -5,7 +5,6 @@ pub pure foreign trait Clone = rust "core::clone::Clone" {
   let clone : &Self -> Self
 }
 
-foreign impl Clone for String {}
 foreign impl Clone for Bool {}
 foreign impl Clone for Char {}
 foreign impl Clone for Unit {}

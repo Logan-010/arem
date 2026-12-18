@@ -50,14 +50,14 @@ library backend's existing higher-order/IO restrictions.
 
 ## Tuple-backed lists
 
-`Core.List` now declares:
+`Alloc.List` declares:
 
 ```ocaml
 pub type List<'a> = Nil | Cons of 'a * List<'a>
 ```
 
 ```ocaml
-open Core.List
+open Alloc.List
 
 let values : List<String> = Cons ("first", Cons ("second", Nil))
 let first (list : List<String>) : String =

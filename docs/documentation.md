@@ -32,8 +32,8 @@ syntax-only and checked modes.
   definitions, and method signatures. Method bodies are never copied into HTML.
 - **Foreign implementation evidence:** the `foreign impl` header and associated
   definitions, with a note that rustc validates the evidence.
-- **Foreign functions:** explicit signatures, Rust paths, and typed `throws`
-  declarations, with a reminder that calls construct deferred IO actions.
+- **Foreign functions:** explicit signatures and Rust paths, with a reminder
+  that calls construct deferred IO actions and return Rust Result as a value.
 
 All source-provided text is HTML-escaped, including comments, types, Rust paths,
 and declaration titles. Ordinary comments and documentation comments embedded

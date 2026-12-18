@@ -13,7 +13,6 @@ foreign impl Ord for I64 {}
 foreign impl Ord for I32 {}
 foreign impl Ord for I16 {}
 foreign impl Ord for I8 {}
-foreign impl Ord for String {}
 foreign impl Ord for Bool {}
 foreign impl Ord for Char {}
 foreign impl Ord for Unit {}

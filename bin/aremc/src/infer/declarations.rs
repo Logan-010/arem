@@ -121,6 +121,12 @@ impl Inferencer {
                 }
                 validate_regular_recursion(&ty, &name, &parameters)
                     .map_err(|message| self.error(field.span, message))?;
+                if self.is_core_module() && contains_named(&ty, &name) {
+                    return Err(self.error(
+                        field.span,
+                        "recursive data layouts require allocation; define them outside Core",
+                    ));
+                }
                 defined.push(DefinedField {
                     public: field.public,
                     name: field.name.clone(),
@@ -159,6 +165,12 @@ impl Inferencer {
             if let Some(payload) = &payload {
                 validate_regular_recursion(payload, &name, &parameters)
                     .map_err(|message| self.error(constructor.span, message))?;
+                if self.is_core_module() && contains_named(payload, &name) {
+                    return Err(self.error(
+                        constructor.span,
+                        "recursive data layouts require allocation; define them outside Core",
+                    ));
+                }
             }
             constructors.push(DefinedConstructor {
                 name: constructor.name.clone(),
@@ -215,14 +227,6 @@ impl Inferencer {
         }
         if ty.callable_parts().is_none() {
             return Err(self.error(declaration.span, "foreign declarations currently require at least one argument (use Unit for nullary Rust calls)"));
-        }
-        if let Some(throws) = &declaration.throws {
-            let error = self.annotation(throws, &mut variables)?;
-            if !matches!(&error, Type::Named { name, arguments } if arguments.is_empty() && self.types.get(name).is_some_and(|definition| definition.rust.is_some()))
-            {
-                return Err(self.error(throws.span, "throws requires an opaque foreign error type"));
-            }
-            self.foreign_errors.insert(declaration.span, error);
         }
         Ok(ty)
     }

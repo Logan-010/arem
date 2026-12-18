@@ -75,10 +75,9 @@ short-circuit and are not trait-overloaded. Unary `+` remains primitive numeric
 identity because Rust has no corresponding operator trait.
 
 Every loaded foreign implementation's evidence is validated even when unused.
-Comparison contract modules include String evidence, so they require alloc in
-no_std libraries. The implicit Prelude uses ordering and therefore also brings
-that evidence; this does not execute comparisons or allocate at runtime.
-Scalar/arithmetic-only libraries can opt out of Prelude and remain alloc-free.
+Core comparison contracts and Prelude are allocation-free. Use `open Alloc.String`
+to add owned String comparison evidence, which requires alloc in no_std libraries.
+Evidence validation itself does not execute comparisons.
 
 See `bin/aremc/tests/operators.rs` for inferred-signature tests, explicit bounds,
 literal defaulting, Rust consumers, compiled executables, foreign associated

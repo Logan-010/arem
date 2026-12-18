@@ -154,7 +154,15 @@ impl Generator<'_> {
                             guard_mode,
                         )
                     };
-                    format!("__AremType{index}::V{variant} {{ __payload: {payload}, .. }}")
+                    if nominal == crate::stdlib::IO_TYPE {
+                        format!("__arem::IO({payload})")
+                    } else if nominal == crate::stdlib::RESULT_TYPE {
+                        let variant =
+                            &self.checked.entry().types[nominal].constructors[*variant].name;
+                        format!("::core::result::Result::{variant}({payload})")
+                    } else {
+                        format!("__AremType{index}::V{variant} {{ __payload: {payload}, .. }}")
+                    }
                 } else {
                     format!("__AremType{index}::V{variant} {{ .. }}")
                 }

@@ -1,25 +1,28 @@
 # Portable Core and hosted Std
 
-Arem `Core` sources depend on Rust `core` and, where needed, `alloc`, never
-hosted `std`. These are bundled Arem modules, not a separately built Rust core
-crate. The compiler itself remains a hosted program.
+Arem `Core` depends on Rust `core` only. `Alloc` may also use Rust `alloc`;
+`Std` provides hosted facilities. These are bundled Arem modules. The compiler
+itself remains a hosted program.
 
-`Core.IO` retains the opaque IO type, `defer`, `pure`, `bind`, `catch`, and
-`unsafe_perform_io`. Its boxed callable and typed exception support uses core +
-alloc. Hosted `print_line` and `IoError` now live in `Std.IO`:
+`Core.IO` provides `defer`, `pure`, `bind` and `unsafe_perform_io`. Its portable
+Rust library stores concrete thunks inline. Hosted `Std.IO` provides
+`print_line : String -> IO<Result<Unit, IoError>>`:
 
 ```ocaml
 open Core.IO
 open Std.IO
 
-let main : IO<Unit> = print_line "hosted output"
+let main : IO<Unit> =
+  let* _ = print_line "hosted output" in
+  pure ()
 ```
 
 `Core.Prelude` opens `Core.IO` internally. Ordinary opens do not re-export names,
 so the Prelude's forwarding values remain `not`, `min`, `max`, `abs`, and
 `signum`; programs still open IO explicitly. Std is not implicitly imported.
-Both PascalCase namespaces are reserved for bundled modules. Core-to-Std imports
-and hosted Rust declaration paths in Core are rejected.
+All three PascalCase namespaces are reserved. Core cannot import Alloc or Std;
+Alloc cannot import Std. Use `open Alloc.List` for boxed lists and
+`open Alloc.String` for owned String trait evidence.
 
 ## Emit a no_std library
 
@@ -32,9 +35,8 @@ The generated crate has `#![no_std]`. Live String signatures or literals add
 `extern crate alloc` and use `alloc::string::String`. Live record fields count,
 including nested/private String fields. Recursive layout edges also use alloc.
 Unreachable String helpers or record layouts do not themselves introduce alloc.
-Loaded foreign evidence mentioning String does require alloc, even when unused;
-the default Prelude now loads comparison evidence through its ordinary operators.
-Use `unopen Core.Prelude` for scalar/arithmetic-only code without that dependency.
+Loaded foreign evidence mentioning String does require alloc, even when unused.
+Prelude does not load that evidence. Opening `Alloc.String` opts into it.
 No evidence adapter is executed at runtime. Final applications using
 allocation-backed code must provide an allocator; final no_std binaries also
 need appropriate target and panic handling.
@@ -43,10 +45,10 @@ The library backend supports ordinary trait-constrained generic functions,
 generic records/enums, matching, and regular recursive data types; see
 [library data](library-data.md). Native [Fn/FnOnce callback parameters](library-callables.md)
 need no allocation themselves. Callable results/borrowed field layouts,
-generic-associated-type library contracts, and IO retain unsupported-feature
-diagnostics. Portable boxed callable/exception
-runtime support is separately compiled and tested as no_std + alloc; it does not
-imply that those Arem APIs can yet be exported by this library backend.
+and general generic-associated-type library contracts retain unsupported-feature
+diagnostics. The bundled `Core.IO` portable Rust API can be emitted with
+`--emit-rust --no-std --bundled Core.IO`; general user-defined IO exports are
+not yet supported. See [the IO contracts](ffi.md).
 
 Ordinary static traits, associated outputs, and pure Rust bridges now have
 [native library contracts](library-traits.md). Explicit foreign evidence is

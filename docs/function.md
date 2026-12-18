@@ -83,9 +83,8 @@ callback may consume its own captures.
 
 Remaining nested FnOnce annotations in `Core.IO` and `Core.Monad` are not redundant
 multi-argument syntax. IO bind's partial owns its first action; its continuation
-may itself be consuming. The foreign catch adapter likewise owns its first thunk
-and accepts a consuming error handler. Ordinary arrows cannot replace those layers
-without changing their contracts.
+may itself be consuming. Ordinary arrows cannot replace those layers without
+changing their contracts.
 
 The consuming stages in arithmetic/ordering bridges and `examples/Recover.arem`
 also remain necessary for owned operands or captured Strings. No new arrow

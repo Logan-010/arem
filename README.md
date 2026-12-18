@@ -78,7 +78,8 @@ open Std.IO
 
 let main : IO<Unit> =
   let* _ = print_line "Hello" in
-  print_line "Arem"
+  let* _ = print_line "Arem" in
+  pure ()
 ```
 
 Emit Rust from [this example](examples/Hello.arem), compile it, and run it:
@@ -90,17 +91,16 @@ rustc --edition=2024 target/arem_hello.rs -o target/arem_hello
 ```
 
 Output files must be new. `--check` and emission never execute actions.
-`Core.IO` defines its opaque `IO` wrapper, `pure`, `bind`, `catch`, and
+`Core.IO` defines its opaque `IO` wrapper, `pure`, `bind`, and
 `unsafe_perform_io` in ordinary Arem source, without private compiler privileges.
 Actions are deferred and consumed by execution; rebuild them to repeat effects.
 `let*` is sugar for the standard Monad trait's
 generic bind, selected by the action type—not a user-defined operator.
 
-General `foreign` declarations expose Rust operations through IO. Opt-in `throws`
-maps Rust Result failures to typed exceptions; `catch` selects a handler by its
-parameter type. See [ordinary IO and Rust declarations](docs/ffi.md) and
-[the recovery example](examples/Recover.arem). Unhandled errors terminate with a
-diagnostic and nonzero status; Rust panics are not converted to IO exceptions.
+General `foreign` declarations expose Rust operations through IO. Fallible calls
+return `IO<Result<T, E>>`, including `Std.IO.print_line`; match `Ok` or `Err`
+explicitly. See [ordinary IO and Rust declarations](docs/ffi.md) and
+[the recovery example](examples/Recover.arem).
 
 This backend uses concrete Rust types, typed boxed closures, and
 use-site specialization of function definitions, including typed recursive closure
@@ -136,8 +136,8 @@ cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
 rustc --edition=2024 --crate-type=rlib library.rs
 ```
 
-Live String code, record fields, and loaded String implementation evidence use
-`alloc`; scalar/arithmetic-only output can opt out of Prelude to avoid it.
+Live String code, allocating layouts, and opt-in `Alloc.String` evidence use
+`alloc`. Default Prelude and the portable Core.IO Rust API require no allocator.
 Generic records and enums support a [public Rust API](docs/library-data.md),
 including matching, nonopaque constructors, public fields, and consuming updates.
 Recursive layout edges use Box and alloc. Ordinary static traits and pure Rust
@@ -375,11 +375,11 @@ Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.
 
 For generic records/enums and recursive trees, see
-[DataLibrary.arem](examples/DataLibrary.arem). `Core.List` supplies an initial
+[DataLibrary.arem](examples/DataLibrary.arem). `Alloc.List` supplies an initial
 immutable linked list with borrowed length/emptiness checks and consuming reverse.
 
 Product types use OCaml's `A * B * C` syntax, with tuple values/patterns such as
-`(a, b, c)`. `Core.List` now uses `Nil | Cons of 'a * List<'a>` rather than a Node
+`(a, b, c)`. `Alloc.List` uses `Nil | Cons of 'a * List<'a>` rather than a Node
 record. See [product types](docs/products.md) and [Products.arem](examples/Products.arem).
 
 Long-term goals include broader tree shaking, alternative/alias patterns, and a

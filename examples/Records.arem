@@ -11,5 +11,5 @@ let updated = { original with name = "answer"; data = 42 }
 
 let main : IO<Unit> =
   match updated with
-  | { name = name; data = 42 } -> print_line name
+  | { name = name; data = 42 } -> print_line_or_panic name
   | {} -> pure ()

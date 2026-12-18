@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+mod support;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -23,7 +24,11 @@ impl Fixture {
         fixture
     }
     fn write(&self, name: &str, source: &str) {
-        fs::write(self.root.join(name), source).unwrap();
+        fs::write(
+            self.root.join(name),
+            support::hosted_source(source).as_bytes(),
+        )
+        .unwrap();
     }
     fn checked(&self) -> aremc::project::CheckedProject {
         aremc::project::check_file(&self.root.join("Main.arem"), None).unwrap()
@@ -109,7 +114,7 @@ fn core_cmp_and_prelude_have_the_same_constrained_consuming_contracts() {
 
 #[test]
 fn numeric_widths_and_nonnumeric_total_orders_check_through_prelude() {
-    let checked = aremc::check("let byte = min 2u8 1u8\nlet wide = max 1u64 2u64\nlet signed = min (-1i64) 2i64\nlet flag = max false true\nlet letter = min 'b' 'a'\nlet text = min \"b\" \"a\"\nlet unit = min () ()\nlet contextual : U16 = min 1 2").unwrap();
+    let checked = aremc::check("open Alloc.String\nlet byte = min 2u8 1u8\nlet wide = max 1u64 2u64\nlet signed = min (-1i64) 2i64\nlet flag = max false true\nlet letter = min 'b' 'a'\nlet text = min \"b\" \"a\"\nlet unit = min () ()\nlet contextual : U16 = min 1 2").unwrap();
     assert_eq!(
         checked
             .bindings
@@ -157,7 +162,7 @@ fn explicit_core_cmp_imports_execute_at_multiple_native_types() {
 fn partials_remain_consuming_even_when_the_capture_is_copy() {
     for source in [
         "open Core.IO\nlet saved : FnOnce<I32, I32> = min 20i32\nlet main = let first = saved 1i32 in let second = saved 2i32 in pure ()",
-        "open Core.IO\nlet saved : FnOnce<String, String> = max \"b\"\nlet main = let first = saved \"a\" in let second = saved \"z\" in pure ()",
+        "open Core.IO\nopen Alloc.String\nlet saved : FnOnce<String, String> = max \"b\"\nlet main = let first = saved \"a\" in let second = saved \"z\" in pure ()",
     ] {
         let output = Fixture::new(source).compile_executable();
         assert!(!output.status.success());

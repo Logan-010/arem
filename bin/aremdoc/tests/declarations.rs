@@ -126,13 +126,13 @@ fn pure_rust_trait_paths_and_method_renames_are_escaped_without_internal_docs() 
 }
 
 #[test]
-fn foreign_types_functions_and_typed_exceptions_are_documented() {
+fn foreign_types_and_native_result_signatures_are_documented() {
     let html = render(
-        "(** Foreign error. *)\npub foreign type Error = rust \"std::io::Error\"\n(** Read text. *)\npub foreign read : String -> IO<String> = rust \"std::fs::read_to_string\" throws Error",
+        "(** Foreign error. *)\npub foreign type Error = rust \"std::io::Error\"\n(** Read text. *)\npub foreign read : String -> IO<Result<String, Error>> = rust \"std::fs::read_to_string\"",
     );
     assert!(html.contains("pub foreign type Error = rust &quot;std::io::Error&quot;"));
-    assert!(html.contains("pub foreign read : String -&gt; IO&lt;String&gt;"));
-    assert!(html.contains("throws Error"));
+    assert!(html.contains("pub foreign read : String -&gt; IO&lt;Result&lt;String, Error&gt;&gt;"));
+    assert!(html.contains("Result&lt;String, Error&gt;"));
     assert!(section(&html, "type-0").contains("Foreign error."));
     assert!(!section(&html, "foreign-1").contains("Foreign error."));
     assert!(section(&html, "foreign-1").contains("Read text."));

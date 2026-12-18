@@ -192,25 +192,18 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
             };
             ("type", declaration.name.clone(), signature, note)
         }
-        Item::Foreign(declaration) => {
-            let throws = declaration
-                .throws
-                .as_ref()
-                .map(|ty| format!(" throws {}", type_signature(ty)))
-                .unwrap_or_default();
-            (
-                "foreign",
-                declaration.name.clone(),
-                format!(
-                    "{}foreign {} : {} = rust {:?}{throws}",
-                    visibility(declaration.public),
-                    declaration.name,
-                    type_signature(&declaration.signature),
-                    declaration.rust
-                ),
-                "Rust calls construct deferred IO actions; throws maps declared Rust Result errors to typed exceptions.",
-            )
-        }
+        Item::Foreign(declaration) => (
+            "foreign",
+            declaration.name.clone(),
+            format!(
+                "{}foreign {} : {} = rust {:?}",
+                visibility(declaration.public),
+                declaration.name,
+                type_signature(&declaration.signature),
+                declaration.rust
+            ),
+            "Rust calls construct deferred IO actions; a Rust Result is returned as an ordinary value.",
+        ),
         Item::Trait(declaration) => {
             for associated in &declaration.associated {
                 members.push(Member {

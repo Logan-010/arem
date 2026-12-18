@@ -37,8 +37,9 @@ are proposals for user approval, not silently adopted language rules.
    an explicit initializer constructs an owned module/program context in source
    dependency order; exports capturing initialized values use that context.
    Context-free first-order pure functions retain their current native Rust APIs.
-   Higher-order/IO APIs use the executable backend's typed fallible callable
-   contract, with Rust Result transport rather than panic-to-exception conversion.
+   General library IO APIs still need a representation for user-defined
+   callable action types. Rust Result is now an ordinary native return value;
+   the executable backend has no exception channel.
    Proposed repeated initialization creates separate program instances, not
    process-global mutable state. Reusable exports borrow their context; owned
    consuming exports move the required context/value. These ownership and

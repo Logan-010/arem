@@ -246,7 +246,6 @@ pub struct CheckedModule {
     pub generic_trait_methods: BTreeMap<Span, GenericTraitMethod>,
     pub traits: BTreeMap<String, TraitDefinition>,
     pub trait_instances: BTreeMap<(String, String, Vec<Type>), TraitInstance>,
-    pub foreign_errors: BTreeMap<Span, Type>,
 }
 
 #[derive(Clone)]
@@ -340,7 +339,6 @@ struct Inferencer {
     traits: BTreeMap<String, TraitDefinition>,
     instances: Vec<MonadInstance>,
     bind_methods: BTreeMap<Span, MethodRef>,
-    foreign_errors: BTreeMap<Span, Type>,
     type_names: BTreeMap<Span, String>,
     trait_instances: BTreeMap<(String, String, Vec<Type>), traits::TraitInstance>,
     implemented_traits: BTreeSet<(String, String, Vec<Type>)>,
@@ -392,6 +390,10 @@ impl Inferencer {
             span,
             message: message.into(),
         }
+    }
+
+    fn is_core_module(&self) -> bool {
+        crate::stdlib::by_path(&self.module_path).is_some_and(|module| module.name[0] == "Core")
     }
 
     fn unify(&mut self, left: &Type, right: &Type, span: Span) -> Result<(), Diagnostic> {
@@ -752,11 +754,6 @@ impl Inferencer {
                         }
                     }
                 }
-                Item::Foreign(declaration) if declaration.public => {
-                    if let Some(error) = self.foreign_errors.get(&declaration.span) {
-                        self.ensure_public_type(error, declaration.span)?;
-                    }
-                }
                 Item::Trait(declaration) if declaration.public => {
                     for ty in self.traits[&trait_exports[&declaration.name]]
                         .methods
@@ -797,7 +794,6 @@ impl Inferencer {
                 generic_trait_methods: std::mem::take(&mut self.generic_trait_methods),
                 traits: self.traits.clone(),
                 trait_instances: self.trait_instances.clone(),
-                foreign_errors: std::mem::take(&mut self.foreign_errors),
             },
             exports,
         ))
@@ -919,6 +915,12 @@ impl Inferencer {
                 self.annotation(result, variables)?,
             )),
             TypeKind::Named { path, arguments } => {
+                if self.is_core_module() && path == &["String"] {
+                    return Err(self.error(
+                        annotation.span,
+                        "owned String is unavailable in Core; put allocation-backed code in Alloc",
+                    ));
+                }
                 if let Some(ty) =
                     self.projection_annotation(path, arguments, annotation.span, variables)?
                 {
@@ -1011,6 +1013,9 @@ impl Inferencer {
                 Ok(self.resolve(&tuple))
             }
             ExprKind::Number(literal) => self.numeric_literal(literal, span),
+            ExprKind::String(_) if self.is_core_module() => {
+                Err(self.error(span, "owned String literals are unavailable in Core"))
+            }
             ExprKind::String(_) => Ok(Type::named("String")),
             ExprKind::Character(_) => Ok(Type::named("Char")),
             ExprKind::Boolean(_) => Ok(Type::named("Bool")),

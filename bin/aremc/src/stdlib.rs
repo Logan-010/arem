@@ -113,16 +113,14 @@ pub struct CoreModule {
     pub source: &'static str,
 }
 
+pub(crate) const RESULT_TYPE: &str = "Core.Result.Result";
+pub(crate) const IO_TYPE: &str = "Core.IO.IO";
+
 pub static CORE_MODULES: &[CoreModule] = &[
     CoreModule {
         name: &["Core", "Cmp", "PartialEq"],
         path: "Core/Cmp/PartialEq.arem",
         source: include_str!("../../../Arem/Core/Cmp/PartialEq.arem"),
-    },
-    CoreModule {
-        name: &["Core", "List"],
-        path: "Core/List.arem",
-        source: include_str!("../../../Arem/Core/List.arem"),
     },
     CoreModule {
         name: &["Core", "Function"],
@@ -196,7 +194,25 @@ pub static CORE_MODULES: &[CoreModule] = &[
     },
 ];
 
-/// Hosted modules are kept separate from the portable Core catalog.
+pub static ALLOC_MODULES: &[CoreModule] = &[
+    CoreModule {
+        name: &["Alloc"],
+        path: "Alloc/Alloc.arem",
+        source: include_str!("../../../Arem/Alloc/Alloc.arem"),
+    },
+    CoreModule {
+        name: &["Alloc", "List"],
+        path: "Alloc/List.arem",
+        source: include_str!("../../../Arem/Alloc/List.arem"),
+    },
+    CoreModule {
+        name: &["Alloc", "String"],
+        path: "Alloc/String.arem",
+        source: include_str!("../../../Arem/Alloc/String.arem"),
+    },
+];
+
+/// Hosted modules are kept separate from the portable catalogs.
 pub static STD_MODULES: &[CoreModule] = &[
     CoreModule {
         name: &["Std"],
@@ -211,16 +227,21 @@ pub static STD_MODULES: &[CoreModule] = &[
 ];
 
 pub fn find(name: &[String]) -> Option<&'static CoreModule> {
-    CORE_MODULES.iter().chain(STD_MODULES).find(|module| {
-        name.iter()
-            .map(String::as_str)
-            .eq(module.name.iter().copied())
-    })
+    CORE_MODULES
+        .iter()
+        .chain(ALLOC_MODULES)
+        .chain(STD_MODULES)
+        .find(|module| {
+            name.iter()
+                .map(String::as_str)
+                .eq(module.name.iter().copied())
+        })
 }
 
 pub(crate) fn by_path(path: &Path) -> Option<&'static CoreModule> {
     CORE_MODULES
         .iter()
+        .chain(ALLOC_MODULES)
         .chain(STD_MODULES)
         .find(|module| path == Path::new(module.path))
 }
