@@ -7,12 +7,18 @@ library.
 
 ## Core
 
-Core is a portable library using Rust's core and alloc crates. Only
+Core is a portable library using Rust's core crate. Only
 `Core.Prelude` is automatically opened, not every Core module. Its internal
 `Core.IO` import does not re-export IO names.
 
-This is akin to Rust's `core` crate. It's portable, and can run (almost)
-anywhere (needs Rust's `alloc` crate).
+This is akin to Rust's `core` crate. It's portable, and can run anywhere.
+
+## Alloc
+
+Alloc is another, less portable library that uses Rust's core and alloc crate.
+This module implements various allocating data structures.
+
+This is akin to Rust's `alloc` crate. It's portable, and can run almost anywhere.
 
 ## Std
 
@@ -24,6 +30,8 @@ errors. Crypto, an Async runtime, and encoding utilities remain planned work.
 
 Most modules in Arem's standard library are Rust crates/standard library ported
 to Arem via Arem's direct Rust FFI.
+
+Like Rust's `std` crate, the main entry point into the standard library.
 
 ## Test
 
