@@ -39,10 +39,11 @@ No evidence adapter is executed at runtime. Final applications using
 allocation-backed code must provide an allocator; final no_std binaries also
 need appropriate target and panic handling.
 
-The first-order library backend supports ordinary trait-constrained generic functions,
+The library backend supports ordinary trait-constrained generic functions,
 generic records/enums, matching, and regular recursive data types; see
-[library data](library-data.md). Callable/borrowed field layouts, higher-order
-exports, generic-associated-type library contracts, and IO retain unsupported-feature
+[library data](library-data.md). Native [Fn/FnOnce callback parameters](library-callables.md)
+need no allocation themselves. Callable results/borrowed field layouts,
+generic-associated-type library contracts, and IO retain unsupported-feature
 diagnostics. Portable boxed callable/exception
 runtime support is separately compiled and tested as no_std + alloc; it does not
 imply that those Arem APIs can yet be exported by this library backend.

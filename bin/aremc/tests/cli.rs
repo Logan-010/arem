@@ -443,7 +443,7 @@ fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
 fn frontend_and_backend_errors_do_not_create_output_or_print_partial_rust() {
     for source in [
         "let bad (x : I32) = x + true",
-        "pub let apply (function : I32 -> I32) value = function value",
+        "pub let returned (function : I32 -> I32) = function",
     ] {
         let mut fixture = Fixture::new(source);
         fixture.extra_files.push(fixture.root.join("generated.rs"));

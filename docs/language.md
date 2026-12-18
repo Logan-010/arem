@@ -531,11 +531,15 @@ The initial supported subset is deliberately narrower than the checker:
 - Loaded top-level bindings must be function declarations: strict top-level value
   initialization is not implemented. Only call-reachable functions are lowered;
   those functions may have ordinary trait-constrained type parameters and positional primitive,
-  record, or algebraic parameters/results. Public type declarations are also roots.
-- Support literals, unary/binary operators, conditionals, local non-function
-  values, optional annotations, fully applied named calls, recursion, and source
+  record, or algebraic parameters/results. Native Fn/FnOnce callback parameters
+  retain independent Rust generic types and bounds. Public type declarations are also roots.
+- Support literals, unary/binary operators, conditionals, local values (including
+  monomorphic callback aliases), optional annotations, fully applied named calls, recursion, and source
   imports. Rust signatures use ordinary multi-argument native functions for
   fully applied curried Arem calls.
+- Callback calls retain their unary curried stages, including returned callback
+  stages used locally. Forwarding moves the callable value; Fn calls borrow it
+  and FnOnce calls consume it. Unary source functions can be native function items.
 - Support generic records/enums and checked matches with guards; regular direct
   recursive layout edges are boxed. See [library data](library-data.md) for the
   Rust-facing API, collection support, and remaining recursion/pattern limits.
@@ -565,10 +569,12 @@ Contiguous returned function literals may also be fully applied as positional
 arguments; generated Rust still validates each explicit Fn/FnOnce capture contract.
 See [library traits](library-traits.md) for native static traits and pure bridges.
 
-Higher-order signatures, general anonymous/local functions,
-first-class function values, partial applications, top-level value initialization,
+Callable result/data signatures, general anonymous/local functions,
+curried named function values, general partial applications, top-level value initialization,
 generic-associated-type library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
+See [native library callbacks](library-callables.md) for the supported pure
+parameter ABI and its distinction from the fallible executable/foreign runtime.
 
 The first tree-shaking pass resolves calls using definition-site environments,
 not just names, then traverses the native function graph. Every final own entry

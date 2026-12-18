@@ -109,7 +109,8 @@ cargo run -p aremc -- --emit-rust --no-std examples/DataLibrary.arem -o target/d
 rustc --edition=2024 --crate-type=rlib --crate-name=data_library target/data_library.rs
 ```
 
-Higher-order library functions/callable fields, borrowed field layouts requiring
+Native [Fn/FnOnce callback parameters](library-callables.md) are supported.
+First-class callable results/fields, borrowed field layouts requiring
 explicit lifetimes, generic-associated-type library contracts, strict top-level
 value initializers, and direct IO exports remain unsupported. Their diagnostics
 occur before writing emitted output. The checker and executable backend support

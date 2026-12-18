@@ -5,34 +5,64 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-struct Fixture { root: PathBuf }
+struct Fixture {
+    root: PathBuf,
+}
 impl Fixture {
     fn new(source: &str) -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/aremc-library-callable-tests")
-            .join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/aremc-library-callable-tests")
+            .join(format!(
+                "{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
         fs::create_dir_all(&root).unwrap();
         let fixture = Self { root };
         fixture.write("Main.arem", source);
         fixture
     }
-    fn write(&self, name: &str, source: &str) { fs::write(self.root.join(name), source).unwrap(); }
+    fn write(&self, name: &str, source: &str) {
+        fs::write(self.root.join(name), source).unwrap();
+    }
     fn emit(&self, no_std: bool) -> Result<String, aremc::project::ProjectError> {
         let checked = aremc::project::check_file(&self.root.join("Main.arem"), None)?;
-        if no_std { aremc::codegen::emit_rust_no_std(&checked) } else { aremc::codegen::emit_rust(&checked) }
+        if no_std {
+            aremc::codegen::emit_rust_no_std(&checked)
+        } else {
+            aremc::codegen::emit_rust(&checked)
+        }
     }
     fn rustc(&self, source: &str, args: &[&str], output: &str) -> Output {
-        Command::new("rustc").current_dir(&self.root).args(["--edition=2024", "-Dwarnings", source])
-            .args(args).args(["-o", output]).output().unwrap()
+        Command::new("rustc")
+            .current_dir(&self.root)
+            .args(["--edition=2024", "-Dwarnings", source])
+            .args(args)
+            .args(["-o", output])
+            .output()
+            .unwrap()
     }
     fn compile(&self, no_std: bool) -> Output {
         let rust = self.emit(no_std).unwrap();
-        assert_eq!(rust, self.emit(no_std).unwrap(), "emission is deterministic");
+        assert_eq!(
+            rust,
+            self.emit(no_std).unwrap(),
+            "emission is deterministic"
+        );
         self.write("generated.rs", &rust);
-        self.rustc("generated.rs", &["--crate-type=rlib", "--crate-name=callables"], "libcallables.rlib")
+        self.rustc(
+            "generated.rs",
+            &["--crate-type=rlib", "--crate-name=callables"],
+            "libcallables.rlib",
+        )
     }
     fn consumer(&self, source: &str) -> Output {
         self.write("consumer.rs", source);
-        self.rustc("consumer.rs", &["--extern", "callables=libcallables.rlib"], "consumer")
+        self.rustc(
+            "consumer.rs",
+            &["--extern", "callables=libcallables.rlib"],
+            "consumer",
+        )
     }
     fn run(&self, source: &str, no_std: bool) {
         succeeds(self.compile(no_std));
@@ -42,15 +72,25 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        for entry in fs::read_dir(&self.root).unwrap() { let _ = fs::remove_file(entry.unwrap().path()); }
+        for entry in fs::read_dir(&self.root).unwrap() {
+            let _ = fs::remove_file(entry.unwrap().path());
+        }
         let _ = fs::remove_dir(&self.root);
     }
 }
-fn succeeds(output: Output) { assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr)); }
+fn succeeds(output: Output) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 
 #[test]
 fn inferred_and_annotated_reusable_parameters_are_native_rust_generics() {
-    let fixture = Fixture::new("unopen Core.Prelude\npub let apply f value = f value\npub let twice (f : I32 -> I32) value = f (f value)");
+    let fixture = Fixture::new(
+        "unopen Core.Prelude\npub let apply f value = f value\npub let twice (f : I32 -> I32) value = f (f value)",
+    );
     for no_std in [false, true] {
         fixture.run("use core::cell::Cell; struct Owned(String); fn read(value: &Owned) -> usize { value.0.len() } fn main() { let count = Cell::new(0); let reference = &count; let owned = Owned(String::from(\"owned\")); let f = move |value| { assert_eq!(read(&owned), 5); reference.set(reference.get() + 1); value + 1 }; assert_eq!(callables::twice(f, 40), 42); assert_eq!(count.get(), 2); assert_eq!(callables::apply(|text: String| text.len(), String::from(\"owned\")), 5); }", no_std);
     }
@@ -63,33 +103,43 @@ fn inferred_and_annotated_reusable_parameters_are_native_rust_generics() {
 
 #[test]
 fn consuming_parameters_accept_owned_once_closures_and_forward_them() {
-    let fixture = Fixture::new("let invoke (f : FnOnce<String, String>) = fun once value -> f value\npub let forward (f : FnOnce<String, String>) = fun once value -> invoke f value");
+    let fixture = Fixture::new(
+        "let invoke (f : FnOnce<String, String>) = fun once value -> f value\npub let forward (f : FnOnce<String, String>) = fun once value -> invoke f value",
+    );
     for no_std in [false, true] {
-        fixture.run("fn main() { let prefix = String::from(\"owned \ "); let take = move |suffix: String| prefix + &suffix; assert_eq!(callables::forward(take, String::from(\"once\")), \"owned once\"); }", no_std);
+        fixture.run("fn main() { let prefix = String::from(\"owned \"); let take = move |suffix: String| prefix + &suffix; assert_eq!(callables::forward(take, String::from(\"once\")), \"owned once\"); }", no_std);
     }
 }
 
 #[test]
 fn distinct_parameters_with_the_same_signature_allow_distinct_closure_types() {
-    let fixture = Fixture::new("pub let both (first : I32 -> I32) (second : I32 -> I32) value = first value + second value");
+    let fixture = Fixture::new(
+        "pub let both (first : I32 -> I32) (second : I32 -> I32) value = first value + second value",
+    );
     fixture.run("fn main() { let offset = 1; assert_eq!(callables::both(move |value| value + offset, |value| value * 2, 10), 31); }", true);
 }
 
 #[test]
 fn nonstatic_rust_captures_and_generic_borrowed_results_do_not_need_boxing() {
-    let fixture = Fixture::new("unopen Core.Prelude\npub let apply f value = f value\npub let read (f : &I32 -> I32) (value : &I32) = f value");
-    fixture.run("fn main() { let owned = String::from(\"borrowed\"); let result = callables::apply(|()| owned.as_str(), ()); assert_eq!(result, \"borrowed\"); assert_eq!(callables::read(|value: &i32| *value + owned.len() as i32, &34), 42); assert_eq!(owned, \"borrowed\"); }", true);
+    let fixture = Fixture::new(
+        "unopen Core.Prelude\npub let apply f value = f value\npub let read (f : &I32 -> I32) (value : &I32) = f value\npub let borrow (f : &I32 -> &I32) (value : &I32) : &I32 = f value",
+    );
+    fixture.run("fn identity(value: &i32) -> &i32 { value } fn main() { let owned = String::from(\"borrowed\"); let result = callables::apply(|()| owned.as_str(), ()); assert_eq!(result, \"borrowed\"); assert_eq!(callables::read(|value: &i32| *value + owned.len() as i32, &34), 42); let input = 42; assert!(core::ptr::eq(callables::borrow(identity, &input), &input)); assert_eq!(owned, \"borrowed\"); }", true);
 }
 
 #[test]
 fn curried_fn_and_once_result_stages_keep_their_individual_contracts() {
-    let fixture = Fixture::new("pub let run (f : I32 -> I32 -> I32) first second = f first second\npub let run_once (f : FnOnce<String, FnOnce<String, String>>) = fun once first second -> f first second");
-    fixture.run("fn main() { assert_eq!(callables::run(|first| move |second| first + second, 20, 22), 42); let prefix = String::from(\"prefix \"); let f = move |first: String| { let saved = prefix + &first; move |second: String| saved + &second }; assert_eq!(callables::run_once(f, String::from(\"first \"), String::from(\"second\")), \"prefix first second\"); }", true);
+    let fixture = Fixture::new(
+        "pub let run (f : I32 -> I32 -> I32) first second = f first second\npub let run_once (f : FnOnce<String, FnOnce<String, String>>) = fun once first second -> f first second\npub let mixed (f : I32 -> FnOnce<String, String>) value = fun once suffix -> f value suffix",
+    );
+    fixture.run("fn main() { assert_eq!(callables::run(|first| move |second| first + second, 20, 22), 42); let prefix = String::from(\"prefix \"); let f = move |first: String| { let saved = prefix + &first; move |second: String| saved + &second }; assert_eq!(callables::run_once(f, String::from(\"first \"), String::from(\"second\")), \"prefix first second\"); assert_eq!(callables::mixed(|value: i32| { let owned = value.to_string(); move |suffix: String| owned + &suffix }, 42, String::from(\" mixed\")), \"42 mixed\"); }", true);
 }
 
 #[test]
 fn callback_stages_run_before_evaluating_the_following_argument() {
-    let fixture = Fixture::new("pub let run (f : FnOnce<I32, FnOnce<I32, I32>>) (argument : FnOnce<Unit, I32>) = f 20 (argument ())");
+    let fixture = Fixture::new(
+        "pub let run (f : FnOnce<I32, FnOnce<I32, I32>>) (argument : FnOnce<Unit, I32>) = f 20 (argument ())",
+    );
     fixture.run("use core::cell::RefCell; fn main() { let events = RefCell::new(Vec::new()); let reference = &events; let f = |first| { reference.borrow_mut().push(1); move |second| { reference.borrow_mut().push(3); first + second } }; let argument = |()| { events.borrow_mut().push(2); 22 }; assert_eq!(callables::run(f, argument), 42); assert_eq!(*events.borrow(), [1, 2, 3]); }", true);
 }
 
@@ -101,20 +151,26 @@ fn callback_results_preserve_inferred_operator_predicates_and_associated_outputs
 
 #[test]
 fn imported_higher_order_functions_forward_callbacks_without_changing_ownership() {
-    let fixture = Fixture::new("open Helpers\npub let reusable f value = Helpers.apply f value\npub let consuming (f : FnOnce<String, String>) = fun once value -> Helpers.apply_once f value");
+    let fixture = Fixture::new(
+        "open Helpers\npub let reusable f value = Helpers.apply f value\npub let consuming (f : FnOnce<String, String>) = fun once value -> Helpers.apply_once f value",
+    );
     fixture.write("Helpers.arem", "pub let apply f value = f value\npub let apply_once (f : FnOnce<String, String>) = fun once value -> f value");
     fixture.run("fn main() { assert_eq!(callables::reusable(|value| value + 1, 41), 42); let owned = String::from(\"owned\"); assert_eq!(callables::consuming(move |text: String| owned + &text, String::from(\" once\")), \"owned once\"); }", true);
 }
 
 #[test]
 fn unary_named_functions_can_be_passed_as_native_function_items() {
-    let fixture = Fixture::new("open Core.Function\nlet increment (value : I32) = value + 1\nlet identity value = value\npub let run value = apply increment value\npub let keep value = apply identity value");
+    let fixture = Fixture::new(
+        "open Core.Function\nlet increment (value : I32) = value + 1\nlet identity value = value\npub let run value = apply increment value\npub let keep value = apply identity value",
+    );
     fixture.run("fn main() { assert_eq!(callables::run(41), 42); assert_eq!(callables::keep(String::from(\"owned\")), \"owned\"); }", true);
 }
 
 #[test]
 fn bundled_function_combinators_accept_native_callback_parameters_when_fully_applied() {
-    let fixture = Fixture::new("open Core.Function\npub let compose outer = fun once inner value -> Core.Function.compose outer inner value\npub let once (outer : FnOnce<I32, String>) = fun once (inner : FnOnce<String, I32>) value -> compose_once outer inner value\npub let flip f = fun once second first -> Core.Function.flip f second first");
+    let fixture = Fixture::new(
+        "open Core.Function\npub let compose outer = fun once inner value -> Core.Function.compose outer inner value\npub let once (outer : FnOnce<I32, String>) = fun once (inner : FnOnce<String, I32>) value -> compose_once outer inner value\npub let flip f = fun once second first -> Core.Function.flip f second first",
+    );
     fixture.run("fn main() { assert_eq!(callables::compose(|value| value + 1, |value| value * 2, 20), 41); let prefix = String::from(\"length \"); let captured = String::from(\"!\"); assert_eq!(callables::once(move |length: i32| prefix + &length.to_string(), move |text: String| (text + &captured).len() as i32, String::from(\"owned\")), \"length 6\"); assert_eq!(callables::flip(|first| move |second| first - second, 2i32, 44i32), 42); }", true);
 }
 
@@ -132,9 +188,15 @@ fn once_callback_calls_and_aliases_cannot_be_duplicated_in_generated_rust() {
 
 #[test]
 fn reusable_callback_calls_borrow_but_forwarding_still_moves_the_value() {
-    let fixture = Fixture::new("pub let alias (f : I32 -> I32) value = let saved = f in saved (saved value)");
-    fixture.run("fn main() { assert_eq!(callables::alias(|value| value + 1, 40), 42); }", true);
-    let invalid = Fixture::new("let apply (f : I32 -> I32) value = f value\npub let bad (f : I32 -> I32) value = let ignored = apply f value in apply f value");
+    let fixture =
+        Fixture::new("pub let alias (f : I32 -> I32) value = let saved = f in saved (saved value)");
+    fixture.run(
+        "fn main() { assert_eq!(callables::alias(|value| value + 1, 40), 42); }",
+        true,
+    );
+    let invalid = Fixture::new(
+        "let apply (f : I32 -> I32) value = f value\npub let bad (f : I32 -> I32) value = let ignored = apply f value in apply f value",
+    );
     let output = invalid.compile(true);
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
@@ -160,13 +222,84 @@ fn returned_or_runtime_selected_callable_values_remain_explicit_diagnostics() {
         "pub let returned (f : I32 -> I32) = f",
         "pub let choose flag (f : I32 -> I32) (g : I32 -> I32) value = let selected = if flag then f else g in selected value",
         "pub let accept (f : (I32 -> I32) -> I32) (g : I32 -> I32) = f g",
+        "open Core.Function\nopen Core.Ops (Neg)\npub let run (value : I32) = apply Neg.neg value",
+        "open Core.Function\ntrait Step { let step : Self -> Self }\nimpl Step for I32 { let step value = value + 1 }\npub let run (value : I32) = apply Step.step value",
+        "pub let borrowed (f : Unit -> &I32) = f ()",
+        "pub let ambiguous (f : (&I32 * &I32) -> &I32) (pair : &I32 * &I32) = f pair",
     ] {
         let fixture = Fixture::new(source);
         assert!(fixture.emit(true).is_err());
-        let output = Command::new(env!("CARGO_BIN_EXE_aremc")).current_dir(&fixture.root)
-            .args(["--emit-rust", "--no-std", "Main.arem", "-o", "generated.rs"]).output().unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
+            .current_dir(&fixture.root)
+            .args(["--emit-rust", "--no-std", "Main.arem", "-o", "generated.rs"])
+            .output()
+            .unwrap();
         assert!(!output.status.success());
         assert!(output.stdout.is_empty());
         assert!(!fixture.root.join("generated.rs").exists());
     }
+}
+
+#[test]
+fn branches_can_call_distinct_callback_types_without_merging_callable_values() {
+    let fixture = Fixture::new(
+        "pub let choose flag first second value = if flag then first value else second value",
+    );
+    fixture.run("fn main() { assert_eq!(callables::choose(true, |value| value + 1, |value| value * 2, 41), 42); assert_eq!(callables::choose(false, |text: String| text.len(), |text: String| text.len() + 1, String::from(\"owned\")), 6); }", true);
+}
+
+#[test]
+fn a_callback_result_stage_can_be_saved_and_called_locally() {
+    let fixture = Fixture::new(
+        "pub let run (f : I32 -> I32 -> I32) first second = let saved = f first in saved second",
+    );
+    fixture.run("fn main() { assert_eq!(callables::run(|first| move |second| first + second, 20, 22), 42); }", true);
+}
+
+#[test]
+fn bundled_option_higher_order_helpers_emit_native_generic_callbacks() {
+    let fixture = Fixture::new("");
+    let checked = aremc::project::check_core(&["Core".into(), "Option".into()]).unwrap();
+    let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(!rust.contains("extern crate alloc"));
+    fixture.write("generated.rs", &rust);
+    succeeds(fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=callables"],
+        "libcallables.rlib",
+    ));
+    succeeds(fixture.consumer("fn main() { let mapped = callables::map(|text: String| text.len(), callables::Option::Some(String::from(\"owned\"))); assert_eq!(callables::unwrap_or(mapped, 0usize), 5); let chained = callables::and_then(callables::Option::Some(41i32), |value| callables::Option::Some(value + 1)); assert_eq!(callables::unwrap_or(chained, 0), 42); let absent: callables::Option<i32> = callables::map(|_: String| panic!(\"must not run\"), callables::Option::None); assert!(callables::is_none(&absent)); }"));
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn the_complete_core_function_module_compiles_as_an_alloc_free_library() {
+    let fixture = Fixture::new("");
+    let checked = aremc::project::check_core(&["Core".into(), "Function".into()]).unwrap();
+    let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(!rust.contains("extern crate alloc"));
+    fixture.write("generated.rs", &rust);
+    succeeds(fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=callables"],
+        "libcallables.rlib",
+    ));
+    succeeds(fixture.consumer("struct Owned; fn main() { assert_eq!(callables::identity(String::from(\"owned\")), \"owned\"); assert_eq!(callables::apply(|value| value + 1, 41), 42); let saved = String::from(\"owned\"); assert_eq!(callables::apply_once(move |suffix: String| saved + &suffix, String::from(\" once\")), \"owned once\"); assert_eq!(callables::compose(|value| value + 1, |value| value * 2, 20), 41); assert_eq!(callables::compose_once(|value| value + 1, |value| value * 2, 20), 41); let _: Owned = callables::constant(Owned, ()); let value = String::from(\"borrowed\"); assert!(core::ptr::eq(callables::constant_ref(&value, ()), &value)); assert_eq!(callables::flip(|first| move |second| first - second, 2, 44), 42); }"));
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn named_generic_calls_can_immediately_invoke_their_callback_results() {
+    let fixture = Fixture::new(
+        "let identity value = value\nlet apply f value = f value\npub let run (f : I32 -> I32 -> I32) first second = apply f first second\npub let direct (f : I32 -> I32) value = identity f value\npub let once (f : FnOnce<Unit, I32>) = identity f ()",
+    );
+    fixture.run("fn main() { assert_eq!(callables::run(|first| move |second| first + second, 20, 22), 42); assert_eq!(callables::direct(|value| value + 1, 41), 42); let saved = String::from(\"owned\"); assert_eq!(callables::once(move |()| { drop(saved); 42 }), 42); }", true);
 }

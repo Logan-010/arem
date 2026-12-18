@@ -577,7 +577,7 @@ fn separately_compiled_library_and_consumer_respect_the_overflow_configuration()
 fn unsupported_checked_features_get_backend_diagnostics() {
     for (source, message) in [
         (
-            "pub let apply (f : I32 -> I32) x = f x",
+            "pub let returned (f : I32 -> I32) = f",
             "higher-order function types",
         ),
         ("pub let answer = 42", "top-level values"),

@@ -29,8 +29,10 @@ let main : IO<Unit> =
   else pure ()
 ```
 
-See [the runnable example](../examples/Function.arem). These helpers use the
-existing executable backend (`--emit-rust-bin`) for higher-order/generic emission.
+See [the runnable example](../examples/Function.arem). The executable backend
+supports the partials and returned functions above. Fully applied helpers now
+also emit as [native Rust-library callback APIs](library-callables.md), including
+the complete alloc-free Core.Function module in no_std mode.
 They are bundled with the compiler, so no local `Core/Function.arem` is needed.
 
 ## Why a reusable composition has a consuming intermediate stage

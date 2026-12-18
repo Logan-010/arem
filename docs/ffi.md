@@ -130,6 +130,10 @@ dependencies or `rustc --extern` linkage. The compiler does not inspect crates o
 resolve dependencies automatically. Typed callbacks use the generated runtime's
 fallible callback ABI, not an assumed plain Rust `Fn(A) -> B` ABI.
 
+The separate Rust-library backend now exposes pure [native Fn/FnOnce callback
+parameters](library-callables.md). Those infallible contracts are not implicit
+adapters to this foreign/runtime ABI; IO/error transport remains separate work.
+
 The emitted general Rust support module exposes output and typed exception
 transport helpers. Core uses these through the same foreign declarations as any
 project library; there is no module-name-based permission check or private IO

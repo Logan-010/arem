@@ -15,7 +15,8 @@ let text = composed "different types"
 
 `f x y` means `(f x) y`. Types use `A -> B -> R`, which means
 `A -> (B -> R)`. There is no new variadic callable type, tupled call syntax, or
-uncurried calling convention. `FnOnce<A, FnOnce<B, R>>` describes two consuming
+uncurried source calling convention (Rust library exports remain positional).
+`FnOnce<A, FnOnce<B, R>>` describes two consuming
 stages; `fun once first second -> ...` builds those nested stages.
 
 ## Let-polymorphism
@@ -40,7 +41,8 @@ can specialize at multiple types, using the existing recursive native factories.
 Function **parameters** still have one monomorphic type per invocation. The same
 let-bound `identity` may be called at different types, but `let invalid f = let
 first = f true in f 42i32` is a type error. Higher-rank `forall` arguments,
-callable-kind polymorphism, and implicit generic numeric operators are not added.
+and callable-kind polymorphism are not added. Ordinary numeric operator predicates
+are described in [operator contracts](operators.md).
 Explicit generic headers remain complete universal contracts.
 
 ## Strict initialization, not re-evaluation
@@ -111,10 +113,10 @@ native specialization remain supported. Staging/specialization depth is bounded
 at 128 with diagnostics before output creation.
 
 Generic non-callable values, polymorphic containers of functions, higher-rank
-parameters, and a higher-order public Rust-library ABI remain deferred. Generic
-first-order libraries are now supported; see [library data](library-data.md). As with the
-existing higher-order backend, these extensions require `--emit-rust-bin`, not
-the separate first-order `--emit-rust` library mode.
+parameters, and a first-class callable data/result library ABI remain deferred.
+Rust libraries now support [native Fn/FnOnce callback parameters](library-callables.md),
+forwarding, and curried callback calls. The broader staging/partial-application
+features above still require `--emit-rust-bin`.
 
 See [the runnable example](../examples/HigherOrder.arem).
 

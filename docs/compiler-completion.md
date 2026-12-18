@@ -22,6 +22,8 @@ checker-supported programs already transpile.
   associated outputs, source evidence, literal defaults, and explicit ownership.
 - Generalized [Core.Cmp and Prelude min/max](comparison.md) through the existing
   Ord bridge, retaining consuming partials and native non-Copy Rust contracts.
+- Added [native Rust callback parameters](library-callables.md), direct/curried
+  calls, forwarding, and unary function items without boxing or static lifetimes.
 
 See [library contracts](library-traits.md) for the supported API and its limits.
 
@@ -68,7 +70,7 @@ are proposals for user approval, not silently adopted language rules.
 ## Remaining acceptance work
 
 - Remaining generic Core.Num APIs (operators and Core.Cmp min/max are implemented).
-- First-class higher-order library exports, callable-containing data, partial
+- First-class callable library results, callable-containing data, partial
   application, IO exports, and strict initialization contexts.
 - Generic associated type library lowering, generic Monad constraints, explicit
   lifetimes, generic foreign types, and the approved polymorphic-value policy.

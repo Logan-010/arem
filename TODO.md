@@ -57,6 +57,9 @@ user before treating a proposed syntax or semantic rule as settled.
    partial application, IO exports, and strict module initialization.
    - [x] Fully apply contiguous returned function literals as native Rust arguments
      while retaining explicit Fn/FnOnce ownership checks and strict prefixes.
+   - [x] Add native Fn/FnOnce callback parameters, curried callback calls,
+     forwarding, and unary function items; verify separate Rust consumers and
+     ownership compile-fail tests without boxing or hidden bounds.
 4. [ ] Finish borrowing/lifetimes, generic foreign types, generic Monad constraints,
    and polymorphic-value contracts; record design decisions before implementation.
 5. [ ] Add release-contract documentation and CI; validate executable programs,
@@ -88,6 +91,15 @@ consumers verify non-Copy ownership, partial evaluation order, tie identity, flo
 rejection, and CLI output protection. Checked documentation preserves FnOnce
 and inferred bounds. Strict Clippy, formatting, and `git diff --check` pass.
 Full log: `target/core-cmp-workspace-verified.log`; see `docs/comparison.md`.
+
+Native callback follow-up: **622 tests pass across 31 workspace suites**, including
+19 new library-callback regressions. Separate hosted/no_std Rust consumers verify
+Fn/FnOnce calls, forwarding, curried stages, non-static environments, associated
+outputs, and ownership failures. Complete Core.Function and Core.Option library
+entries compile with native callback parameters; unsupported callable layouts,
+method values, and ambiguous borrow contracts fail before output creation.
+Strict Clippy, formatting, and `git diff --check` pass. Full log:
+`target/library-callables-workspace-verified.log`; see `docs/library-callables.md`.
 
 ### OCaml product types and tuple-backed lists
 

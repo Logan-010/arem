@@ -43,10 +43,10 @@ and is not implemented.
 Prelude opens `Core.IO` internally. Opens do not re-export names: programs still
 use `open Core.IO` for IO types and operations. Hosted printing and `IoError`
 now require `open Std.IO`; Core never imports Std or maps declarations to Rust
-`std`. `--emit-rust --no-std` supports the current first-order library subset,
+`std`. `--emit-rust --no-std` supports native data and generic callback parameters,
 using alloc for live String code, recursive layouts, and loaded String evidence.
-Higher-order/IO library ABI support remains
-unfinished; see [no_std support](../../docs/no-std.md).
+First-class callable layouts and IO library ABI support remain unfinished;
+see [no_std support](../../docs/no-std.md).
 
 The old lowercase Arem paths are not aliases. Use `Core.Cmp`, not `core.cmp` or
 `Core.cmp`. Rust's own crate name `core` is unchanged. The documentation option
@@ -66,8 +66,10 @@ Its implementation is `impl<'a> Monad for IO<'a>`, with no separate marker type.
 
 Option and Result are ordinary generic algebraic types, not special builtins or
 automatic Rust standard-type mappings. They require explicit opens. Their types
-and first-order helpers support library emission; higher-order helpers still need
-the executable backend. Select their type and constructors independently:
+and helpers support library emission when their callbacks use the supported
+[native Fn/FnOnce parameter contracts](../../docs/library-callables.md).
+First-class callable results/data still need the executable backend.
+Select their type and constructors independently:
 `open Core.Result (Result, Result (Ok, Err))`. Their `unwrap_or` helpers evaluate
 both arguments strictly, even if the fallback is not selected.
 
@@ -76,7 +78,9 @@ ordinary source-defined higher-order combinators with reusable arrow callbacks
 and explicit consuming stages where captures must move. `compose` produces a
 reusable composition, but its intermediate partial is consuming; `constant`
 returns an owned value once, while `constant_ref` is reusable over a shared
-reference. See [function combinators](../../docs/function.md) and
+reference. Fully applied helpers also emit as native callback-based Rust-library
+functions, without requiring alloc for the callback representation itself.
+See [function combinators](../../docs/function.md) and
 [the runnable example](../../examples/Function.arem).
 
 Module declarations are private unless marked `pub`. A public nonopaque type

@@ -61,8 +61,8 @@ foreign type paths are also available in function contracts and public aliases.
   arguments, including consuming stages. Generated closures still enforce their
   Fn/FnOnce capture contracts; uncurrying never supplies hidden clones or changes
   a reusable closure into a consuming one. Strict initializer prefixes are not
-  replayed or flattened. First-class callable data and partial application remain
-  separate work.
+  replayed or flattened. [Native Fn/FnOnce callback parameters](library-callables.md)
+  now work; first-class callable data and general partial application remain separate work.
 - Borrowed field layouts and ambiguous borrowed results still need explicit
   lifetime relationships. Rust validates supported borrowing and native moves.
 - IO exports and strict top-level value initialization remain unsupported in the

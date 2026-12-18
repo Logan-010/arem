@@ -1,4 +1,4 @@
-//! Native first-order Rust library backend.
+//! Native Rust library backend with first-order data and generic callback parameters.
 //!
 //! Supports constrained generic functions, static traits, nominal data, and matching. Unsupported checked
 //! constructs are diagnosed rather than erased, evaluated, or dynamically boxed.
@@ -13,8 +13,8 @@ use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError, SourceModule};
 use crate::syntax::{Binding, Expr, ExprKind, Item};
 
-mod patterns;
 mod callables;
+mod patterns;
 mod records;
 mod traits;
 
@@ -563,9 +563,9 @@ impl Generator<'_> {
                     "polymorphic local values need concrete annotations in Rust libraries",
                 )
             }),
-            Type::Function(..) => Err(error(
+            _ if ty.callable_parts().is_some() => Err(error(
                 span,
-                "higher-order function types are not supported by the initial Rust backend",
+                "higher-order function types outside native library callback parameters need a first-class callable representation, which is not implemented yet",
             )),
             Type::Named { name, arguments } if name == "@ref" => {
                 Ok(format!("&{}", self.native_type(&arguments[0], span)?))
@@ -679,10 +679,20 @@ impl Generator<'_> {
             body = following;
         }
         let result_type = self.native_type(result_type, binding.span)?;
-        let generics = generic_arguments(&self.variables.values().cloned()
-            .chain(self.callables.iter().map(|(name, _)| name.clone())).collect::<Vec<_>>());
+        let generics = generic_arguments(
+            &self
+                .variables
+                .values()
+                .cloned()
+                .chain(self.callables.iter().map(|(name, _)| name.clone()))
+                .collect::<Vec<_>>(),
+        );
         bounds.extend(self.callables.iter().map(|(_, bound)| bound.clone()));
-        let bounds = if bounds.is_empty() { String::new() } else { format!(" where {}", bounds.join(", ")) };
+        let bounds = if bounds.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", bounds.join(", "))
+        };
         self.uses_callable_contracts |= !stages.is_empty();
         let mut body = self.expression(body, &local)?;
         for (name, native, once) in stages.iter().rev() {
@@ -707,9 +717,23 @@ impl Generator<'_> {
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
         let span = expression.span;
-        if matches!(expression.kind, ExprKind::If { .. } | ExprKind::Match { .. })
-            && self.expression_types[&span].callable_parts().is_some() {
-            return Err(error(span, "runtime-selected callable values need a first-class library callable representation, which is not implemented yet"));
+        if self.module.generic_trait_methods.contains_key(&span)
+            || self.module.trait_methods.contains_key(&span)
+        {
+            return Err(error(
+                span,
+                "first-class trait method values need a library callable adapter; fully apply the method or forward it through a named unary function",
+            ));
+        }
+        if matches!(
+            expression.kind,
+            ExprKind::If { .. } | ExprKind::Match { .. }
+        ) && self.expression_types[&span].callable_parts().is_some()
+        {
+            return Err(error(
+                span,
+                "runtime-selected callable values need a first-class library callable representation, which is not implemented yet",
+            ));
         }
         match &expression.kind {
             ExprKind::Tuple(elements) => Ok(format!(
@@ -823,16 +847,19 @@ impl Generator<'_> {
                         "local function bindings are not supported by the initial Rust backend",
                     ));
                 }
+                // Resolve the RHS before installing the new name, preserving shadowing.
+                let value = self.expression(&binding.value, environment)?;
                 let ty = &self.module.binding_types[&binding.span];
                 if ty.callable_parts().is_some() {
                     let mut variables = BTreeSet::new();
                     type_variables(ty, &mut variables);
                     if variables.iter().any(|id| !self.variables.contains_key(id)) {
-                        return Err(error(binding.span, "polymorphic local callable values need concrete annotations in Rust libraries"));
+                        return Err(error(
+                            binding.span,
+                            "polymorphic local callable values need concrete annotations in Rust libraries",
+                        ));
                     }
                 }
-                // Resolve the RHS before installing the new name, preserving shadowing.
-                let value = self.expression(&binding.value, environment)?;
                 let name = self.local();
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), Symbol::Local(name.clone()));
@@ -957,7 +984,11 @@ impl Generator<'_> {
             }
             Some(Symbol::Function(function)) => function,
             Some(Symbol::Unsupported(declaration)) => return Err(self.unsupported(declaration)),
-            Some(Symbol::Local(name)) if self.expression_types[&callee.span].callable_parts().is_some() => {
+            Some(Symbol::Local(name))
+                if self.expression_types[&callee.span]
+                    .callable_parts()
+                    .is_some() =>
+            {
                 return self.callback_application(name, &arguments, environment);
             }
             Some(Symbol::Local(_)) => {
@@ -970,18 +1001,20 @@ impl Generator<'_> {
                 ));
             }
         };
-        if arguments.len() != function.arity {
+        if arguments.len() < function.arity {
             return Err(error(
                 expression.span,
-                "partial or over-applied function calls are not supported by the initial Rust backend",
+                "partial function calls are not supported by the initial Rust backend",
             ));
         }
         self.calls.insert(*function);
-        let arguments = arguments
-            .into_iter()
+        let extra = arguments.len() - function.arity;
+        let inputs = arguments[extra..]
+            .iter()
             .rev()
             .map(|argument| self.expression(argument, environment))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(format!("{}({})", function.path(), arguments.join(", ")))
+        let code = format!("{}({})", function.path(), inputs.join(", "));
+        self.callback_application(&code, &arguments[..extra], environment)
     }
 }

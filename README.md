@@ -63,7 +63,7 @@ The workspace contains five binary crates under `bin/`:
 - `aremdoc`: HTML API documentation generator.
 
 The compiler can parse and type-check a pure subset across source modules and
-emit native Rust libraries with generic first-order functions, records, enums,
+emit native Rust libraries with generic functions and native Fn/FnOnce callback parameters, records, enums,
 matching, and regular recursive data types. `aremdoc` can
 generate documentation for the supported syntax subset; `aremgo`, `aremfmt`, and
 `aremlsp` are currently placeholders. An initial typed executable backend supports
@@ -108,7 +108,7 @@ factories with immutable captures. It does not use a
 boxed-value interpreter. Polymorphic non-function
 values, inferred generic Monad constraints, explicit lifetime syntax, mutable cells, and
 concurrency are not implemented. Existing `--emit-rust` remains the separate
-first-order Rust library backend.
+Rust library backend, which also supports [native callback parameters](docs/library-callables.md).
 
 Functions are curried: `let compose f g x = f (g x)` supports partial application,
 and eligible bindings such as `let composed = compose identity identity` can be
@@ -129,7 +129,7 @@ and [the runnable library example](examples/Function.arem).
 opens portable `Core.IO` internally; opens do not re-export names, so explicitly
 open `Core.IO` for IO operations and `Std.IO` for `print_line`/`IoError`.
 
-Emit a portable first-order Rust library with:
+Emit a portable Rust library with:
 
 ```sh
 cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
@@ -141,8 +141,9 @@ Live String code, record fields, and loaded String implementation evidence use
 Generic records and enums support a [public Rust API](docs/library-data.md),
 including matching, nonopaque constructors, public fields, and consuming updates.
 Recursive layout edges use Box and alloc. Ordinary static traits and pure Rust
-bridges have [native library contracts](docs/library-traits.md). Higher-order
-exports, generic associated types, callable/borrowed field layouts, and IO exports remain unsupported. Hosted
+bridges have [native library contracts](docs/library-traits.md). Native callback
+parameters are supported; first-class callable results, generic associated types,
+callable/borrowed field layouts, and IO exports remain unsupported. Hosted
 executables still use `--emit-rust-bin`. See [no_std support](docs/no-std.md).
 
 ### Documentation
@@ -355,7 +356,7 @@ The program prints `42`. Omit `-o` to write Rust to stdout. The compiler refuses
 to overwrite an existing output file, including the input source; use a new
 filename when repeating the example.
 
-The library backend supports generic first-order function bindings, fully applied
+The library backend supports generic functions with native Fn/FnOnce parameters, fully applied
 calls, source imports, recursion, local values, conditionals, matching, records,
 enums, and primitive types. Arem
 Numeric types map to the matching native Rust types, and strings use owned Rust
@@ -368,7 +369,7 @@ the functions they transitively call. Unused imported functions and entire dead
 implementation modules are omitted, including unused `Core` helpers. All loaded
 source is still type-checked, and strict initializers are never silently discarded.
 
-Higher-order emission, partial applications, top-level values, generic associated
+First-class callable results/data, general partial applications, top-level values, generic associated
 type lowering, and IO entry points are not implemented. This produces a **Rust library**, not an
 Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.
