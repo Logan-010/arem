@@ -8,6 +8,7 @@ use super::*;
 pub(super) struct BindingSetup {
     scope: AnnotationVariables,
     given_start: usize,
+    monad_start: usize,
     declared: Vec<(String, Type, Span)>,
     predicates: Vec<Predicate>,
     obligation_start: usize,
@@ -119,9 +120,13 @@ impl Inferencer {
         let mut declared = Vec::new();
         for parameter in &binding.type_parameters {
             let ty = self.fresh();
-            self.explicit_type_scope
-                .insert(parameter.name.clone(), ty.clone());
-            declared.push((parameter.name.clone(), ty, parameter.span));
+            let name = if parameter.lifetime {
+                lifetime_key(&parameter.name)
+            } else {
+                parameter.name.clone()
+            };
+            self.explicit_type_scope.insert(name.clone(), ty.clone());
+            declared.push((name, ty, parameter.span));
         }
         let mut predicates = Vec::new();
         for parameter in &binding.type_parameters {
@@ -165,6 +170,7 @@ impl Inferencer {
         Ok(BindingSetup {
             scope,
             given_start,
+            monad_start: self.inferred_monad_targets.len(),
             declared,
             predicates,
             obligation_start: self.obligations.len(),
@@ -175,6 +181,7 @@ impl Inferencer {
     pub(super) fn end_generic_binding(&mut self, setup: BindingSetup) {
         self.explicit_type_scope = setup.scope;
         self.given_predicates.truncate(setup.given_start);
+        self.inferred_monad_targets.truncate(setup.monad_start);
         self.binding_depth -= 1;
     }
 
@@ -234,6 +241,7 @@ impl Inferencer {
         let generalized = self.generalize(environment, ty).variables;
         let mut distinct = BTreeSet::new();
         for (name, variable, span) in &setup.declared {
+            let name = name.strip_prefix("@lifetime:").unwrap_or(name);
             let resolved = self.resolve(variable);
             let Type::Variable(id) = resolved else {
                 return Err(self.error(
@@ -342,7 +350,16 @@ impl Inferencer {
                 _ => {}
             }
         }
-        bare_variables(&self.resolve(ty), &mut determined);
+        let resolved = self.resolve(ty);
+        bare_variables(&resolved, &mut determined);
+        let mut input_monads = BTreeSet::new();
+        let mut signature = &resolved;
+        while let Some((argument, result, _)) = signature.callable_parts() {
+            if let Some((target, _)) = monad_action_parts(argument) {
+                input_monads.insert(target.clone());
+            }
+            signature = result;
+        }
         let weak_numbers: BTreeSet<_> = self
             .numeric_constraints
             .keys()
@@ -395,9 +412,9 @@ impl Inferencer {
             for argument in &predicate.arguments {
                 argument.free_variables(&mut variables);
             }
-            let explicit_monad =
-                predicate.trait_name == "Core.Monad.Monad" && given.contains(&predicate);
-            if !explicit_monad && !variables.is_subset(&determined) {
+            let known_monad = predicate.trait_name == "Core.Monad.Monad"
+                && (given.contains(&predicate) || input_monads.contains(&predicate.self_type));
+            if !known_monad && !variables.is_subset(&determined) {
                 return Err(self.error(obligation.span, "ambiguous trait constraint: Self is not determined by the function type; associated projections are not injective"));
             }
             if variables.is_disjoint(&generalized)
@@ -461,19 +478,22 @@ impl Inferencer {
         selected.free_variables(&mut variables);
         let concrete_action =
             variables.is_empty() && self.expand_projection(name, expected).is_some();
-        let explicit_bound = payload == expected_payload && self.has_monad_bound(selected);
-        if !(concrete_action && (method_call || bounded_call) || explicit_bound && method_call) {
+        let known_family = payload == expected_payload && self.knows_monad_family(selected);
+        if !(concrete_action && (method_call || bounded_call) || known_family && method_call) {
             return Ok(false);
         }
         self.unify(inferred, selected, span)?;
         Ok(true)
     }
 
-    pub(super) fn has_monad_bound(&self, target: &Type) -> bool {
+    pub(super) fn knows_monad_family(&self, target: &Type) -> bool {
         self.given_predicates.iter().any(|predicate| {
             predicate.trait_name == "Core.Monad.Monad"
                 && self.resolve(&predicate.self_type) == *target
-        })
+        }) || self
+            .inferred_monad_targets
+            .iter()
+            .any(|ty| self.resolve(ty) == *target)
     }
 
     fn finish_projection_equalities(&mut self, start: usize) -> Result<(), Diagnostic> {

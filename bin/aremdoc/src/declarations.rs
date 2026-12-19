@@ -61,12 +61,15 @@ pub(super) fn type_signature(ty: &Type) -> String {
         TypeKind::Named { path, arguments } => {
             format!("{}{}", path.join("."), arguments_signature(arguments))
         }
-        TypeKind::Borrowed(inner) => {
+        TypeKind::Borrowed { lifetime, inner } => {
+            let prefix = lifetime
+                .as_ref()
+                .map_or_else(|| "&".into(), |name| format!("&'{name} "));
             let inner_text = type_signature(inner);
             if matches!(inner.kind, TypeKind::Function { .. } | TypeKind::Product(_)) {
-                format!("&({inner_text})")
+                format!("{prefix}({inner_text})")
             } else {
-                format!("&{inner_text}")
+                format!("{prefix}{inner_text}")
             }
         }
         TypeKind::Function { argument, result } => {
@@ -107,6 +110,12 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
             "",
         ),
         Item::Type(declaration) => {
+            let generics = declaration
+                .lifetimes
+                .iter()
+                .map(|name| format!("lifetime '{name}"))
+                .chain(declaration.parameters.iter().map(|name| format!("'{name}")))
+                .collect::<Vec<_>>();
             let head = format!(
                 "{}{}type {}{}",
                 visibility(declaration.public),
@@ -118,7 +127,11 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
                     ""
                 },
                 declaration.name,
-                parameters(&declaration.parameters)
+                if generics.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", generics.join(", "))
+                }
             );
             let (signature, note) = if let Some(rust) = &declaration.rust {
                 (

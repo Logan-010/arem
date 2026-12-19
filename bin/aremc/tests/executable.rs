@@ -666,7 +666,7 @@ let main =
         "Lift.arem",
         "open Core.Monad\n\
          pub let lift<'m: Monad, 'a> (value : 'a) : Monad.Action<'m, 'a> = Monad.pure value\n\
-         pub let sequence<'m: Monad, 'a, 'b> (action : Monad.Action<'m, 'a>) \
+         pub let sequence (action : Monad.Action<'m, 'a>) \
          : FnOnce<FnOnce<'a, Monad.Action<'m, 'b>>, Monad.Action<'m, 'b>> = \
          fun once next -> let* value = action in next value",
     );

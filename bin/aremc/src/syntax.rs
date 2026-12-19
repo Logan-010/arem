@@ -52,6 +52,7 @@ pub struct ImportSelector {
 pub struct TypeDeclaration {
     pub public: bool,
     pub name: String,
+    pub lifetimes: Vec<String>,
     pub parameters: Vec<String>,
     pub opaque: bool,
     pub constructors: Vec<ConstructorDeclaration>,
@@ -180,6 +181,7 @@ pub struct TraitBound {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GenericParameter {
     pub name: String,
+    pub lifetime: bool,
     pub bounds: Vec<TraitBound>,
     /// Includes the type variable and its bounds, but not commas or angle brackets.
     pub span: Span,
@@ -214,7 +216,10 @@ pub struct Type {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeKind {
     Product(Vec<Type>),
-    Borrowed(Box<Type>),
+    Borrowed {
+        lifetime: Option<String>,
+        inner: Box<Type>,
+    },
     Named {
         path: Vec<String>,
         arguments: Vec<Type>,

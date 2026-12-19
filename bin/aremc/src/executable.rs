@@ -74,6 +74,15 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
     let mut main = None;
     for path in &checked.project.order {
         let source = &checked.project.modules[path];
+        if let Some(item) = source.syntax.items.iter().find(|item| {
+            matches!(item, Item::Type(ty) if !ty.lifetimes.is_empty())
+                || matches!(item, Item::Let(binding) if binding.type_parameters.iter().any(|parameter| parameter.lifetime))
+        }) {
+            return Err(source.error(Diagnostic {
+                span: item.span(),
+                message: "explicit lifetimes currently require Rust library emission (--emit-rust)".into(),
+            }));
+        }
         let mut environment = Environment::new();
         let mut own = Environment::new();
         for item in &source.syntax.items {

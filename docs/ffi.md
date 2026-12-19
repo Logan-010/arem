@@ -135,5 +135,28 @@ allocator, and the Rust return type remains `IO<impl FnOnce(()) -> T>`.
 
 Within a library, fully applied foreign calls, `Core.IO` helpers, and `let*`
 with the standard IO instance can compose actions. Wrap foreign operations
-with `pub let` to give them a public Rust API. Direct `pub foreign` action exports,
-partial foreign calls, and IO parameters or fields remain unsupported.
+with `pub let` to give them a public Rust API. Direct `pub foreign` action exports
+and partial foreign calls remain unsupported.
+
+### Passing a deferred action to Arem
+
+An owned parameter such as `(action : IO<Result<I32, Bool>>)` is emitted as
+`IO<F>` with `F: FnOnce(()) -> Result<i32, bool>`. Rust callers can pass
+an inline or boxed action. Passing ownership does not run the thunk, and
+the parameter adds neither allocation nor a `'static` requirement. A function
+can return the action, compose it with `let*`, or run it explicitly with
+`unsafe_perform_io`. The caller cannot reuse the action after passing it.
+
+This applies to direct owned parameters of generated library functions. IO
+nested in callback signatures and IO payloads with borrowed results still
+require additional lowering.
+
+### Storing a deferred action in a record
+
+A record can store an owned `IO<T>` in a field. Rust receives
+`generated::__arem_io::BoxedIO<T>`, an `IO` containing a boxed consuming thunk.
+Arem literals and updates box assigned actions without running them. Rust
+callers can use `box_action` to convert an inline action for `Record::new`.
+The stored thunk must own its captures or borrow only `'static` data. Running
+the field consumes it, and any `Result` it returns is still a native Rust value.
+This storage uses `alloc` in `no_std` builds.

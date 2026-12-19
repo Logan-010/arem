@@ -12,8 +12,20 @@ fn borrowed_layout(ty: &Type) -> bool {
     }
 }
 
+fn elided_borrow(ty: &Type) -> bool {
+    match ty {
+        Type::Named { name, arguments } => {
+            (name == "@ref" && arguments.len() == 1) || arguments.iter().any(elided_borrow)
+        }
+        Type::Function(a, b) => elided_borrow(a) || elided_borrow(b),
+        Type::Variable(_) => false,
+    }
+}
+
 pub(super) fn boxed_recursive_field(ty: &Type, nominal: &str) -> bool {
-    ty.callable_parts().is_none() && crate::infer::recursive_edge(ty, nominal)
+    ty.callable_parts().is_none()
+        && io::action_result(ty).is_none()
+        && crate::infer::recursive_edge(ty, nominal)
 }
 
 pub(super) struct Record<'a> {
@@ -88,9 +100,10 @@ pub(super) fn emit(
     records: &BTreeMap<String, Record<'_>>,
     mut pending: BTreeSet<String>,
     no_std: bool,
-) -> Result<(String, bool), ProjectError> {
+) -> Result<(String, bool, bool), ProjectError> {
     let mut emitted = BTreeMap::new();
     let mut allocated = false;
+    let mut stored_io = false;
     while let Some(nominal) = pending.pop_first() {
         if nominal == crate::stdlib::RESULT_TYPE {
             continue;
@@ -99,6 +112,19 @@ pub(super) fn emit(
             continue;
         }
         let record = &records[&nominal];
+        let parameters = record
+            .definition
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                if index < record.definition.lifetime_count {
+                    format!("'l{index}")
+                } else {
+                    format!("T{index}")
+                }
+            })
+            .collect::<Vec<_>>();
         let mut generator = Generator {
             checked,
             definitions: &BTreeMap::new(),
@@ -124,25 +150,22 @@ pub(super) fn emit(
                 .definition
                 .parameters
                 .iter()
-                .enumerate()
-                .map(|(index, id)| (*id, format!("T{index}")))
+                .copied()
+                .zip(parameters.iter().cloned())
                 .collect(),
             callables: Vec::new(),
         };
         let generated = (|| -> Result<String, Diagnostic> {
-            let parameters = record
-                .definition
-                .parameters
-                .iter()
-                .enumerate()
-                .map(|(index, _)| format!("T{index}"))
-                .collect::<Vec<_>>();
             let generics = generic_arguments(&parameters);
             let phantom = format!(
                 "::core::marker::PhantomData<({})>",
                 parameters
                     .iter()
-                    .map(|name| format!("{name},"))
+                    .map(|name| if name.starts_with('\'') {
+                        format!("&{name} (),")
+                    } else {
+                        format!("{name},")
+                    })
                     .collect::<String>()
             );
             if record.definition.fields.is_none() {
@@ -198,7 +221,22 @@ pub(super) fn emit(
                 .enumerate()
             {
                 let span = record.declaration.fields.as_ref().unwrap()[index].span;
-                let parameter_type = if field.ty.callable_parts().is_some() {
+                let action = io::action_result(&field.ty);
+                let callable = field.ty.callable_parts().is_some();
+                let parameter_type = if let Some(result) = action {
+                    if crate::stdlib::by_path(&record.source.path)
+                        .is_some_and(|module| module.name[0] == "Core")
+                    {
+                        return Err(error(
+                            span,
+                            "IO record fields require allocation; define them outside Core",
+                        ));
+                    }
+                    let result = generator.native_type(result, span)?;
+                    stored_io = true;
+                    generator.uses_alloc = true;
+                    format!("super::__arem_io::BoxedIO<{result}>")
+                } else if callable {
                     if crate::stdlib::by_path(&record.source.path)
                         .is_some_and(|module| module.name[0] == "Core")
                     {
@@ -209,7 +247,7 @@ pub(super) fn emit(
                     }
                     generator.callable_field_type(&field.ty, span)?
                 } else {
-                    if borrowed_layout(&field.ty) {
+                    if elided_borrow(&field.ty) {
                         return Err(error(
                             span,
                             "borrowed record fields require explicit lifetimes and are not supported by the Rust library backend",
@@ -269,12 +307,13 @@ pub(super) fn emit(
         emitted.insert(nominal, code);
     }
     if emitted.is_empty() {
-        return Ok((String::new(), allocated));
+        return Ok((String::new(), allocated, stored_io));
     }
     let code = emitted.into_values().collect::<String>();
     Ok((
         format!("#[allow(dead_code, non_camel_case_types)]\nmod __arem_records {{\n{code}}}\n\n"),
         allocated,
+        stored_io,
     ))
 }
 
@@ -383,7 +422,10 @@ impl Generator<'_> {
                 .get(&field.name)
                 .cloned()
                 .map(|value| {
-                    if field.ty.callable_parts().is_some() || boxed_recursive_field(&field.ty, name)
+                    if io::action_result(&field.ty).is_some() {
+                        format!("super::__arem_io::box_action({value})")
+                    } else if field.ty.callable_parts().is_some()
+                        || boxed_recursive_field(&field.ty, name)
                     {
                         self.uses_alloc = true;
                         format!("::{}::boxed::Box::new({value})", self.allocation_crate())

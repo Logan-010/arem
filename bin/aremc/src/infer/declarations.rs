@@ -4,6 +4,7 @@ use super::*;
 pub struct DefinedType {
     pub public: bool,
     pub parameters: Vec<u32>,
+    pub lifetime_count: usize,
     pub constructors: Vec<DefinedConstructor>,
     pub fields: Option<Vec<DefinedField>>,
     pub opaque: bool,
@@ -82,13 +83,18 @@ impl Inferencer {
         }
         let mut variables = AnnotationVariables::new();
         let mut parameters = Vec::new();
-        for parameter in &declaration.parameters {
+        for parameter in declaration
+            .lifetimes
+            .iter()
+            .map(|name| lifetime_key(name))
+            .chain(declaration.parameters.iter().cloned())
+        {
             let ty = self.fresh();
             let Type::Variable(id) = ty else {
                 unreachable!()
             };
             parameters.push(id);
-            variables.insert(parameter.clone(), ty);
+            variables.insert(parameter, ty);
         }
         if let Some(rust) = &declaration.rust {
             validate_rust_path(rust).map_err(|message| self.error(declaration.span, message))?;
@@ -100,6 +106,7 @@ impl Inferencer {
             DefinedType {
                 public: declaration.public,
                 parameters: parameters.clone(),
+                lifetime_count: declaration.lifetimes.len(),
                 constructors: Vec::new(),
                 fields: None,
                 opaque: declaration.opaque,
@@ -540,11 +547,11 @@ fn validate_regular_recursion(
     match ty {
         Type::Named { name, arguments } => {
             if name == target
-                && arguments
-                    != &parameters
+                && (arguments.len() != parameters.len()
+                    || arguments
                         .iter()
-                        .map(|id| Type::Variable(*id))
-                        .collect::<Vec<_>>()
+                        .zip(parameters)
+                        .any(|(argument, id)| lifetime_parameter(argument) != &Type::Variable(*id)))
             {
                 return Err(
                     "type-changing recursive arguments are not supported; recursive uses must preserve the declared type parameters",

@@ -1,0 +1,7 @@
+/// An owned action with an erased, consuming thunk.
+pub type BoxedIO<A> = IO<::alloc::boxed::Box<dyn FnOnce(()) -> A + 'static>>;
+
+/// Store an action without running it.
+pub fn box_action<A, F: FnOnce(()) -> A + 'static>(action: IO<F>) -> BoxedIO<A> {
+    IO(::alloc::boxed::Box::new(action.0))
+}

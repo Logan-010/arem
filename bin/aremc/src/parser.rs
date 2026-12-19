@@ -422,7 +422,20 @@ impl Parser {
         let opaque = self.eat(&TokenKind::Opaque) || foreign;
         self.expect(&TokenKind::Type, "type")?;
         let name = self.identifier()?;
-        let parameters = self.type_parameters()?;
+        let header = self.binding_type_parameters()?;
+        if header.iter().any(|parameter| !parameter.bounds.is_empty()) {
+            return Err(self.error("type declarations do not take trait bounds"));
+        }
+        let (lifetimes, parameters): (Vec<_>, Vec<_>) =
+            header.into_iter().partition(|parameter| parameter.lifetime);
+        let lifetimes: Vec<_> = lifetimes
+            .into_iter()
+            .map(|parameter| parameter.name)
+            .collect();
+        let parameters = parameters
+            .into_iter()
+            .map(|parameter| parameter.name)
+            .collect();
         self.expect(&TokenKind::Equal, "= after type name")?;
         let fields = if !foreign && self.eat(&TokenKind::LeftBrace) {
             let mut fields = Vec::new();
@@ -451,6 +464,11 @@ impl Parser {
         } else {
             None
         };
+        if fields.is_none() && !lifetimes.is_empty() {
+            return Err(self.error(
+                "explicit lifetime parameters are currently supported only on record types",
+            ));
+        }
         let (constructors, rust) = if foreign {
             self.expect(&TokenKind::Rust, "rust")?;
             (Vec::new(), Some(self.string_literal()?))
@@ -484,6 +502,7 @@ impl Parser {
         Ok(TypeDeclaration {
             public: false,
             name,
+            lifetimes,
             parameters,
             opaque,
             constructors,
@@ -506,6 +525,11 @@ impl Parser {
             return Ok(parameters);
         }
         loop {
+            let start = self.position().start;
+            let lifetime = self.eat(&TokenKind::Identifier("lifetime".into()));
+            if lifetime && parameters.iter().any(|parameter| !parameter.lifetime) {
+                return Err(self.error("lifetime parameters must precede type parameters"));
+            }
             let token = self.bump()?;
             let TokenKind::TypeVariable(name) = token.kind else {
                 return Err(ParseError {
@@ -521,6 +545,9 @@ impl Parser {
             }
             let mut bounds: Vec<TraitBound> = Vec::new();
             if self.eat(&TokenKind::Colon) {
+                if lifetime {
+                    return Err(self.error("lifetime bounds are not supported yet"));
+                }
                 loop {
                     let start = self.position().start;
                     let path = self.path()?;
@@ -549,9 +576,10 @@ impl Parser {
             }
             parameters.push(GenericParameter {
                 name,
+                lifetime,
                 bounds,
                 span: Span {
-                    start: token.span.start,
+                    start,
                     end: self.previous_end(),
                 },
             });
@@ -645,13 +673,33 @@ impl Parser {
     fn type_atom(&mut self) -> Result<Type, ParseError> {
         let start = self.position().start;
         if self.eat(&TokenKind::Operator("&".into())) {
+            let lifetime = if let Some(TokenKind::TypeVariable(name)) = self.peek()
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| match &token.kind {
+                        TokenKind::Identifier(_)
+                        | TokenKind::TypeVariable(_)
+                        | TokenKind::LeftParen => true,
+                        TokenKind::Operator(operator) => operator == "&",
+                        _ => false,
+                    }) {
+                let name = name.clone();
+                self.bump()?;
+                Some(name)
+            } else {
+                None
+            };
             let inner = self.type_atom()?;
             return Ok(Type {
                 span: Span {
                     start,
                     end: inner.span.end,
                 },
-                kind: TypeKind::Borrowed(Box::new(inner)),
+                kind: TypeKind::Borrowed {
+                    lifetime,
+                    inner: Box::new(inner),
+                },
             });
         }
         if self.eat(&TokenKind::LeftParen) {

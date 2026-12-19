@@ -36,7 +36,7 @@ a leading unopen Core.Prelude opts out. Module APIs require pub declarations.
 No code is executed by the compiler. Executable emission supports deferred,
 consuming source-defined IO, Monad.bind let* sugar, explicit Rust foreign
 declarations, and native Result values. Blanket Rust imports, explicit lifetimes,
-inferred generic Monad constraints and concurrency are not implemented yet.
+and concurrency are not implemented in executable emission.
 Numeric primitives are U64/U32/U16/U8, I64/I32/I16/I8, F64/F32 (no Int alias).
 Suffixes such as 1u64 and 1.0f64 select a type; contextual literals default to I32/F64.
 Library modules do not need a main binding; executables require IO<Unit> main.";

@@ -358,7 +358,7 @@ fn main() {
 }
 
 #[test]
-fn rust_consumers_call_explicitly_monad_bounded_library_functions() {
+fn rust_consumers_call_explicit_and_inferred_monad_functions() {
     let fixture = Fixture::new(
         r#"
 open Core.Monad
@@ -382,6 +382,12 @@ pub let sequence (action : Wrap<'a>) (next : FnOnce<'a, Wrap<'b>>) =
 pub let sequence_generic<'m: Monad, 'a, 'b>
   (action : Monad.Action<'m, 'a>) (next : FnOnce<'a, Monad.Action<'m, 'b>>) =
   let* value = action in next value
+pub let sequence_inferred
+  (action : Monad.Action<'m, 'a>) (next : FnOnce<'a, Monad.Action<'m, 'b>>) =
+  let* value = action in next value
+pub let replace_inferred (action : Monad.Action<'m, 'a>) value =
+  let replaced = let* _ = action in Monad.pure value in
+  replaced
 pub let replace<'m: Monad, 'a, 'b> (action : Monad.Action<'m, 'a>) (value : 'b)
   : Monad.Action<'m, 'b> =
   let* _ = action in Monad.pure value
@@ -417,6 +423,11 @@ fn main() {
     assert_eq!(right, "replacement");
     let absent: Other<String> = traits::sequence_generic::<Other<()>, _, _, _>(
         Other::<i32>::Missing, |_| panic!("skipped continuation ran"));
+    assert!(matches!(absent, Other::Missing));
+    let replaced = traits::replace_inferred::<Wrap<()>, _, _>(Wrap::Wrap(7u8), String::from("inferred"));
+    assert_eq!(traits::unwrap(replaced), "inferred");
+    let absent: Other<String> = traits::sequence_inferred::<Other<()>, _, _, _>(
+        Other::<i32>::Missing, |_| panic!("skipped inferred continuation ran"));
     assert!(matches!(absent, Other::Missing));
     assert_eq!(traits::unwrap(traits::from_value::<Wrap<()>, _>(19)), 19);
 }

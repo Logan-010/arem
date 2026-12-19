@@ -254,6 +254,7 @@ impl Inferencer {
                 DefinedType {
                     public: declaration.public,
                     parameters,
+                    lifetime_count: 0,
                     constructors: Vec::new(),
                     fields: None,
                     opaque: true,

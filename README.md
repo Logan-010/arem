@@ -106,7 +106,7 @@ This backend uses concrete Rust types, typed boxed closures, and
 use-site specialization of function definitions, including typed recursive closure
 factories with immutable captures. It does not use a
 boxed-value interpreter. Polymorphic non-function
-values, inferred generic Monad constraints, explicit lifetime syntax, mutable cells, and
+values, explicit lifetime syntax, mutable cells, and
 concurrency are not implemented. Existing `--emit-rust` remains the separate
 Rust library backend, which also supports [native callback parameters](docs/library-callables.md).
 
@@ -144,8 +144,8 @@ Recursive layout edges use Box and alloc. Ordinary static traits and pure Rust
 bridges have [native library contracts](docs/library-traits.md). Native callback
 parameters, single-stage opaque closure results, and
 [generic Rust type mappings](docs/ffi.md#generic-rust-types) are supported.
-Records support [boxed single-stage callable fields](docs/library-data.md#callable-record-fields);
-stored borrowed values still require explicit lifetimes.
+Records support [boxed single-stage callable fields](docs/library-data.md#callable-record-fields)
+and [borrowed fields with explicit lifetimes](docs/library-data.md#borrowed-record-fields).
 Rust libraries can return [deferred IO actions](docs/ffi.md#exporting-a-deferred-action-to-rust), including actions selected by `if` or `match`. Hosted
 executables still use `--emit-rust-bin`. See [no_std support](docs/no-std.md).
 

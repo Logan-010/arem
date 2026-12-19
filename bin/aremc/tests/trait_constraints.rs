@@ -268,18 +268,36 @@ fn generic_associated_projection_arguments_follow_self() {
 }
 
 #[test]
-fn generic_let_bind_requires_one_explicit_action_family() {
+fn generic_let_bind_infers_only_an_identified_action_family() {
+    let checked = check(
+        "open Core.Monad\nlet lift_again (action : Monad.Action<'m, 'a>) = let* value = action in Monad.pure value",
+    );
+    assert_eq!(checked.bindings[0].predicates.len(), 1);
+    assert_eq!(
+        checked.bindings[0].predicates[0].trait_name,
+        "Core.Monad.Monad"
+    );
     rejects(
         "open Core.Monad\nlet bad<'m, 'a> (action : Monad.Action<'m, 'a>) = let* x = action in Monad.pure x",
-        "generic let* requires an explicit Monad bound",
+        "undeclared trait bound",
+    );
+    rejects(
+        "open Core.Monad\nlet bad value = let* x = Monad.pure value in Monad.pure x",
+        "ambiguous generic let*",
     );
     rejects(
         "open Core.Monad\nlet bad<'m: Monad, 'a> (action : Monad.Action<'m, 'a>) = let* x = action in x",
         "generic let* continuation must return a Monad.Action",
     );
     rejects(
-        "open Core.Monad\nlet bad<'m: Monad, 'n: Monad, 'a> \
+        "open Core.Monad\nlet bad \
          (action : Monad.Action<'m, 'a>) (next : Monad.Action<'n, 'a>) = let* _ = action in next",
+        "cannot prove associated type equality",
+    );
+    rejects(
+        "open Core.Monad\nlet bad flag (left : Monad.Action<'m, 'a>) \
+         (right : Monad.Action<'n, 'a>) = \
+         let* value = if flag then left else right in Monad.pure value",
         "cannot prove associated type equality",
     );
 }

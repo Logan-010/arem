@@ -215,6 +215,22 @@ impl Generator<'_> {
     }
 
     pub(super) fn parameter_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
+        if let Some(result) = io::action_result(ty) {
+            if explicit_borrows(result) != 0 {
+                return Err(error(
+                    span,
+                    "IO parameters with borrowed results require explicit lifetimes",
+                ));
+            }
+            let result = self.native_type(result, span)?;
+            let thunk = format!("F{}", self.callables.len());
+            self.callables.push((
+                thunk.clone(),
+                format!("{thunk}: ::core::ops::FnOnce(()) -> {result}"),
+            ));
+            self.io_support = self.io_support.max(io::Support::Inline);
+            return Ok(format!("super::__arem_io::IO<{thunk}>"));
+        }
         if ty.callable_parts().is_none() {
             return self.native_type(ty, span);
         }

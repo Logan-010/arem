@@ -35,6 +35,52 @@ Unused type parameters are represented with PhantomData. Generic enums may have
 an internal uninhabited marker variant; external Rust matches can include a
 wildcard for implementation details. No extra source constructor is introduced.
 
+## Strict library initialization
+
+A Rust library with concrete scalar top-level values exposes
+`__arem_initialization::initialize()`. Call it to evaluate the values, including
+unused ones, in dependency order and then in source order within each module.
+Loading the Rust library does not run them. Each call constructs a separate
+instance; public entry-module values are available as methods on that instance.
+
+```ocaml
+let base = 40i32
+pub let answer = base + 2
+```
+
+```rust
+let instance = generated::__arem_initialization::initialize();
+assert_eq!(instance.answer(), 42);
+```
+
+Accessors read the initialized value without evaluating its initializer again.
+Initializers can use earlier values and call context-free functions. This
+initial API supports Boolean, character, numeric, and Unit values. Functions
+that capture initialized slots and non-scalar stored top-level values require
+additional lowering. If an initializer panics, no instance is returned.
+
+## Borrowed record fields
+
+Put `lifetime 'name` before any type parameters and use `&'name T` for a
+borrowed field. Use the declared lifetime name in the record's type arguments.
+
+```ocaml
+pub type View<lifetime 'env, 'a> = { pub value: &'env 'a }
+
+pub let view<lifetime 'env, 'a> (value : &'env 'a) : View<'env, 'a> =
+  { value = value }
+```
+
+The Rust library exports `View<'env, T>`; its `new` constructor and the
+generated `view` function preserve the input borrow in the result. Rust
+consumers can use the record while that borrow is valid. Rust rejects a
+record that would outlive the borrowed value. `aremc --check` checks the
+lifetime names and their use; rustc checks the actual borrow.
+
+This syntax is currently for the Rust library backend. Lifetime bounds,
+stored borrowed callable environments, and borrowed variant payloads remain
+unsupported.
+
 ## Callable record fields
 
 Single-stage callable fields have a fixed Rust layout. A reusable `A -> B`
@@ -139,8 +185,9 @@ rustc --edition=2024 --crate-type=rlib --crate-name=data_library target/data_lib
 
 Native [Fn/FnOnce callback parameters](library-callables.md) are supported.
 Exports can also return a single [opaque closure](library-callables.md).
-Nested callable results, callable variant payloads, stored borrowed values,
-strict top-level value initializers, and IO fields or parameters remain
+Records can also store [owned deferred IO actions](ffi.md#exporting-a-deferred-action-to-rust).
+Nested callable results, callable variant payloads, fields with elided
+borrows, and non-scalar top-level value initializers remain
 unsupported. A callable record field cannot take another callable or return a
 borrowed value. Rust checks the storage lifetime, including when a generic
 callback is offered without a `'static` guarantee. The checker and executable

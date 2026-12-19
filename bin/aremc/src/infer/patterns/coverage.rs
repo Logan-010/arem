@@ -245,7 +245,7 @@ fn witness_columns(
             .parameters
             .iter()
             .copied()
-            .zip(arguments.iter().cloned())
+            .zip(arguments.iter().map(|ty| lifetime_parameter(ty).clone()))
             .collect();
         match first {
             Pattern::Record { .. } => child_types.extend(
@@ -393,6 +393,7 @@ mod tests {
                 public: true,
                 opaque: false,
                 parameters: vec![],
+                lifetime_count: 0,
                 constructors: vec![],
                 rust: None,
                 fields: Some(
@@ -461,6 +462,7 @@ mod tests {
                 fields: None,
                 opaque: false,
                 parameters: vec![0],
+                lifetime_count: 0,
                 rust: None,
                 constructors: vec![
                     declarations::DefinedConstructor {

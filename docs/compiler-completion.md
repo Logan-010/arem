@@ -33,12 +33,22 @@ checker-supported programs already transpile.
   `Monad.Action` annotations, including hosted IO and source action families.
 - Added generic `let*` under explicit Monad bounds, with native `FnOnce`
   continuations in Rust libraries and specialization in hosted executables.
+- Inferred `let*` Monad bounds when the input action identifies a generic
+  family, with diagnostics for unknown or incompatible families.
 - Added allocation-free runtime selection of deferred IO actions in Rust
   libraries, with native Result values verified by a separate consumer.
 - Added allocation-free runtime selection of single-stage library callables,
   preserving native `Fn` and `FnOnce` contracts.
 - Added boxed single-stage record fields, verifying repeatable `Fn` calls and
   consuming `FnOnce` moves across the Rust-library boundary.
+- Added owned deferred IO fields in records; separate Rust consumers verify
+  deferred execution, native Result, and consuming field ownership.
+- Added direct owned IO parameters with native generic thunks, verified with
+  a separate Rust consumer.
+- Added named lifetimes for borrowed record fields in the Rust library backend;
+  separate Rust consumers verify both valid borrows and rejected escapes.
+- Added explicit scalar library initialization, with source-ordered, per-instance
+  effects verified by a separate Rust consumer.
 
 See [library contracts](library-traits.md) for the supported API and its limits.
 
@@ -50,23 +60,22 @@ are proposals for user approval, not silently adopted language rules.
 1. **Rust-library initialization and error transport.** A Rust library has no
    automatic Arem entry point, particularly in no_std. Proposed direction:
    an explicit initializer constructs an owned module/program context in source
-   dependency order; exports capturing initialized values use that context.
+   dependency order. Scalar value accessors now use that context; functions
+   capturing initialized values and non-scalar slots still need an API.
    Context-free first-order pure functions retain their current native Rust APIs.
     Library IO factories return inline thunks and can select actions using
-    `if` or `match`. IO parameters and stored actions still need a general
-    representation. Rust Result is an ordinary native return value;
+    `if` or `match`. Records can store a boxed owned action, and direct owned
+    IO parameters accept inline or boxed thunks. Rust Result is an ordinary native return value;
    the executable backend has no exception channel.
-   Proposed repeated initialization creates separate program instances, not
-   process-global mutable state. Reusable exports borrow their context; owned
-   consuming exports move the required context/value. These ownership and
-   error-transport contracts need approval before changing generated Rust APIs.
+   Repeated scalar initialization creates separate program instances.
+   For broader contexts, the proposed reusable exports borrow their context,
+   and consuming exports move the required context or value. These ownership
+   and error-transport contracts need approval before changing generated Rust APIs.
 
-2. **Explicit lifetime syntax.** Borrowed results, callable environments, borrowed
-   record fields, and foreign layouts with lifetime parameters need named relationships. Rust-style
-   `&'env T` is a possible reference syntax, but generic lifetime declarations
-   must be distinguished from existing OCaml-style type variables such as `'a`.
-   One proposal is `lifetime 'env` in generic headers, retaining ordinary `'a`
-   parameters for types. No new syntax is implemented in this pass.
+2. **Broader lifetime support.** Borrowed Rust-library record fields and
+   their APIs now use `lifetime 'env` in generic headers and `&'env T` for
+   explicit references. Callable environments, foreign layouts, and the
+   executable backend still need lifetime support.
 
 3. **Owned polymorphic values.** Native Rust storage has one concrete type. A
    strict, owned value cannot be independently specialized at arbitrary types by
@@ -90,7 +99,7 @@ are proposals for user approval, not silently adopted language rules.
   Prelude abs/signum, operators, and Core.Cmp min/max are implemented.
 - Nested callable library results, broader callable-containing layouts, remaining partial
   application, IO exports, and strict initialization contexts.
-- Inferred Monad constraints, explicit lifetimes (including in
+- Broader lifetime support (including in
   foreign types), and the approved polymorphic-value policy.
 - A bounded v0.1 language contract and positive/negative compile-and-run tests
   for every promised executable/library feature combination.

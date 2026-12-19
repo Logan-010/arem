@@ -95,8 +95,19 @@ pub let sequence<'m: Monad, 'a, 'b>
 
 The library calls Rust's `Monad::bind` with a consuming continuation. The
 instance decides whether to invoke it, so an instance that short-circuits
-can skip the continuation. Inferred Monad bounds and foreign trait bridges
-with generic associated types remain separate work.
+can skip the continuation. The bound can also be inferred from an input
+action that names a single generic family:
+
+```ocaml
+pub let rewrap (action : Monad.Action<'m, 'a>) =
+  let* value = action in Monad.pure value
+```
+
+The compiler infers `'m: Monad`; it does not infer `Self` from an associated
+result type. An input such as `Monad.pure value` with no selected family is
+ambiguous, and the continuation cannot switch to an unrelated family.
+Explicit generic headers still require their bounds to be written.
+Foreign trait bridges with generic associated types remain separate work.
 
 ## Pure Rust bridges
 
@@ -134,8 +145,10 @@ appear in function contracts and be exported as Rust aliases.
   now work; first-class callable data and general partial application remain separate work.
 - Borrowed field layouts and ambiguous borrowed results still need explicit
   lifetime relationships. Rust validates supported borrowing and native moves.
-- Strict top-level value initialization and general IO parameters and storage
-  remain unsupported in the library backend.
+- [Strict scalar initialization](library-data.md#strict-library-initialization)
+  is explicit; exports that capture initialized state remain unsupported.
+  Direct owned [IO parameters](ffi.md#passing-a-deferred-action-to-arem)
+  use generic thunks.
 - [Operator predicate inference](operators.md), [Ord-generic Core.Cmp /
   Prelude min/max](comparison.md), and [Signed-generic Core.Num helpers](numeric-traits.md#signed-magnitude-and-sign) work.
 

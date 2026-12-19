@@ -39,6 +39,7 @@ impl Function {
 #[derive(Clone)]
 enum Symbol {
     Function(Function),
+    Initialized(Function),
     PureForeign {
         rust: String,
         argument: &'static str,
@@ -78,9 +79,8 @@ struct Definition<'a> {
 
 /// Emit one self-contained Rust library file from a fully checked project.
 /// The entry module's own public types and final function bindings form its Rust API.
-/// All public exports are roots; only their transitively called functions are
-/// lowered. Checking still precedes reachability, and top-level values remain
-/// unsupported rather than being discarded as if initialization were effect-free.
+/// Public exports and strict initializers are roots. Checking precedes
+/// reachability, and strict initializers run through an explicit Rust API.
 pub fn emit_rust(checked: &CheckedProject) -> Result<String, ProjectError> {
     emit_library(checked, false)
 }
@@ -130,6 +130,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let mut method_functions = BTreeMap::new();
     let mut exports_by_file: BTreeMap<PathBuf, Exports> = BTreeMap::new();
     let mut definitions = BTreeMap::new();
+    let mut initializers = BTreeSet::new();
     // Collect resolved definition-site environments first. Using source names
     // after this pass would break shadowing and conflate distinct definitions.
     for (module_id, path) in checked.project.order.iter().enumerate() {
@@ -296,10 +297,39 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             ));
                         }
                         if binding.parameters.is_empty() {
-                            return Err(error(
-                                binding.span,
-                                "Rust emission currently requires top-level function bindings; top-level values are not supported yet",
-                            ));
+                            if !matches!(&signature.ty, Type::Named { name, arguments }
+                                if arguments.is_empty() && (crate::numeric::NumericType::from_name(name).is_some()
+                                    || matches!(name.as_str(), "Bool" | "Char" | "Unit")))
+                            {
+                                return Err(error(
+                                    binding.span,
+                                    "Rust library initialization currently supports only concrete scalar top-level values",
+                                ));
+                            }
+                            let slot = Function {
+                                module: module_id,
+                                binding: binding_id,
+                                arity: 0,
+                            };
+                            initializers.insert(slot);
+                            definitions.insert(
+                                slot,
+                                Definition {
+                                    source,
+                                    binding,
+                                    ty: &signature.ty,
+                                    predicates: &signature.predicates,
+                                    environment: environment.clone(),
+                                },
+                            );
+                            let symbol = Symbol::Initialized(slot);
+                            environment.insert(binding.name.clone(), symbol.clone());
+                            if binding.public {
+                                exports.insert(binding.name.clone(), symbol);
+                            } else {
+                                exports.remove(&binding.name);
+                            }
+                            continue;
                         }
                         // An explicit single-stage callable result opts out of
                         // uncurrying, preserving it as a Rust return value.
@@ -364,6 +394,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         public_exports.push((rust_name, *function));
     }
     let mut pending: BTreeSet<_> = roots.values().copied().collect();
+    pending.extend(initializers.iter().copied());
     let mut pending_traits: BTreeSet<_> = public_traits
         .iter()
         .filter(|(_, name)| checked.entry().traits[name].rust.is_none())
@@ -371,6 +402,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         .collect();
     let mut compiled_traits = BTreeMap::new();
     let mut compiled = BTreeMap::new();
+    let mut compiled_initializers = BTreeMap::new();
     let mut uses_alloc = false;
     let mut uses_callable_contracts = false;
     let mut uses_callable_selection = false;
@@ -384,8 +416,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             if compiled_traits.contains_key(&name) {
                 continue;
             }
-            let (code, allocated, used, methods, dependencies) =
+            let (code, allocated, used, methods, dependencies, trait_io) =
                 traits::native_trait(checked, &records, &name, &method_functions, no_std)?;
+            io_support = io_support.max(trait_io);
             uses_alloc |= allocated;
             used_records.extend(used);
             pending.extend(methods);
@@ -394,7 +427,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             continue;
         }
         let function = pending.pop_first().unwrap();
-        if compiled.contains_key(&function) {
+        if compiled.contains_key(&function) || compiled_initializers.contains_key(&function) {
             continue;
         }
         let definition = &definitions[&function];
@@ -422,13 +455,29 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             variables: BTreeMap::new(),
             callables: Vec::new(),
         };
-        let generated = generator.function(
-            definition.binding,
-            definition.ty,
-            &function,
-            &definition.environment,
-            definition.predicates,
-        );
+        let is_initializer = initializers.contains(&function);
+        let mut initializer_type = None;
+        let generated = if is_initializer {
+            (|| {
+                initializer_type =
+                    Some(generator.native_type(definition.ty, definition.binding.span)?);
+                let mut environment = definition.environment.clone();
+                for symbol in environment.values_mut() {
+                    if let Symbol::Initialized(slot) = symbol {
+                        *symbol = Symbol::Local(initialized_slot(*slot));
+                    }
+                }
+                generator.expression(&definition.binding.value, &environment)
+            })()
+        } else {
+            generator.function(
+                definition.binding,
+                definition.ty,
+                &function,
+                &definition.environment,
+                definition.predicates,
+            )
+        };
         if let Some(declaration) = &generator.unsupported {
             return Err(checked.project.modules[&declaration.module]
                 .error(error(declaration.span, DECLARATION_LIMIT)));
@@ -444,7 +493,11 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         uses_hosted_io |= generator.uses_hosted_io;
         used_records.extend(generator.used_records);
         pending_traits.extend(generator.used_traits);
-        compiled.insert(function, code);
+        if let Some(ty) = initializer_type {
+            compiled_initializers.insert(function, (ty, code));
+        } else {
+            compiled.insert(function, code);
+        }
         for callee in generator.calls {
             if !compiled.contains_key(&callee) {
                 pending.insert(callee);
@@ -456,7 +509,8 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         traits::evidence(checked, &records, &method_functions, no_std)?;
     uses_alloc |= bridge_alloc;
     used_records.extend(bridge_records);
-    let (record_code, record_alloc) = records::emit(checked, &records, used_records, no_std)?;
+    let (record_code, record_alloc, stored_io) =
+        records::emit(checked, &records, used_records, no_std)?;
     uses_alloc |= record_alloc;
     let mut output = "// Generated by aremc. Do not edit.\n\n".to_owned();
     if no_std {
@@ -466,6 +520,13 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     if uses_alloc {
         output.push_str("extern crate alloc;\n");
     }
+    emit_initialization(
+        &mut output,
+        &compiled_initializers,
+        &exports_by_file[&checked.project.entry],
+        &checked.project.modules[&checked.project.entry],
+        &definitions,
+    )?;
     let mut current_module = None;
     output.push_str(&record_code);
     if uses_callable_selection || io_support == io::Support::Selection {
@@ -480,15 +541,20 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         )
         .unwrap();
     }
-    if io_support != io::Support::None {
+    if io_support != io::Support::None || stored_io {
         let selection = if io_support == io::Support::Selection {
             include_str!("io_selection.rs.txt")
         } else {
             ""
         };
+        let storage = if stored_io {
+            include_str!("io_storage.rs.txt")
+        } else {
+            ""
+        };
         writeln!(
             output,
-            "pub mod __arem_io {{\n{}\n{}\n{selection}}}\n",
+            "pub mod __arem_io {{\n{}\n{}\n{selection}{storage}}}\n",
             include_str!("io_type.rs.txt"),
             include_str!("io_library.rs.txt")
         )
@@ -600,6 +666,55 @@ mod __arem_callable_contracts {
     Ok(output)
 }
 
+fn initialized_slot(function: Function) -> String {
+    format!("__arem_value_{}_{}", function.module, function.binding)
+}
+
+fn emit_initialization(
+    output: &mut String,
+    compiled: &BTreeMap<Function, (String, String)>,
+    exports: &Exports,
+    source: &SourceModule,
+    definitions: &BTreeMap<Function, Definition<'_>>,
+) -> Result<(), ProjectError> {
+    if compiled.is_empty() {
+        return Ok(());
+    }
+    let mut fields = Vec::new();
+    let mut members = Vec::new();
+    let mut getters = Vec::new();
+    for (name, symbol) in exports {
+        if let Symbol::Initialized(slot) = symbol {
+            let field = initialized_slot(*slot);
+            let (ty, _) = &compiled[slot];
+            let name = export_name(name, definitions[slot].binding.span)
+                .map_err(|diagnostic| source.error(diagnostic))?;
+            fields.push(format!("{field}: {ty}"));
+            getters.push(format!("pub fn {name}(&self) -> {ty} {{ self.{field} }}"));
+            members.push(field);
+        }
+    }
+    writeln!(
+        output,
+        "#[allow(unused_parens, unused_braces)]\npub mod __arem_initialization {{"
+    )
+    .unwrap();
+    writeln!(output, "pub struct Instance {{ {} }}", fields.join(", ")).unwrap();
+    writeln!(output, "impl Instance {{ {} }}", getters.join("\n")).unwrap();
+    writeln!(output, "pub fn initialize() -> Instance {{").unwrap();
+    // Function keys sort by dependency order and then by source item index.
+    for (slot, (ty, expression)) in compiled {
+        writeln!(
+            output,
+            "let {}: {ty} = {expression};",
+            initialized_slot(*slot)
+        )
+        .unwrap();
+    }
+    writeln!(output, "Instance {{ {} }}\n}}\n}}", members.join(", ")).unwrap();
+    Ok(())
+}
+
 pub(crate) fn pure_scalar_call(rust: &str, argument: &str, result: &str, input: &str) -> String {
     let parameters = if argument == "()" { "" } else { argument };
     format!("{{ let __foreign: fn({parameters}) -> {result} = {rust}; __foreign({input}) }}")
@@ -648,6 +763,24 @@ fn function_type_variables(ty: &Type, predicates: &[crate::infer::Predicate]) ->
         }
     }
     variables
+}
+
+fn lifetime_variables(ty: &Type, lifetimes: &mut BTreeSet<u32>) {
+    match ty {
+        Type::Named { name, arguments } if name == "@lifetime" => {
+            type_variables(&arguments[0], lifetimes);
+        }
+        Type::Named { arguments, .. } => {
+            for argument in arguments {
+                lifetime_variables(argument, lifetimes);
+            }
+        }
+        Type::Function(argument, result) => {
+            lifetime_variables(argument, lifetimes);
+            lifetime_variables(result, lifetimes);
+        }
+        Type::Variable(_) => {}
+    }
 }
 
 /// Only contiguous function literals can be uncurried without replaying a strict
@@ -729,7 +862,7 @@ impl Generator<'_> {
         match ty {
             Type::Named { name, .. } if name == crate::stdlib::IO_TYPE => Err(error(
                 span,
-                "IO action parameters and stored IO layouts are not supported by Rust library emission",
+                "this IO position requires a nested action representation, which Rust library emission does not support",
             )),
             Type::Named { name, arguments } if name.starts_with("@rust:") => {
                 let arguments = arguments
@@ -776,7 +909,25 @@ impl Generator<'_> {
                 "higher-order function types outside native library callback parameters need a first-class callable representation, which is not implemented yet",
             )),
             Type::Named { name, arguments } if name == "@ref" => {
-                Ok(format!("&{}", self.native_type(&arguments[0], span)?))
+                let lifetime = arguments
+                    .get(1)
+                    .map(|ty| self.native_type(ty, span).map(|name| format!("{name} ")))
+                    .transpose()?
+                    .unwrap_or_default();
+                Ok(format!(
+                    "&{lifetime}{}",
+                    self.native_type(&arguments[0], span)?
+                ))
+            }
+            Type::Named { name, arguments } if name == "@lifetime" => {
+                let Type::Variable(id) = arguments[0] else {
+                    return Err(error(span, "expected a lifetime parameter"));
+                };
+                Ok(self
+                    .variables
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| "'_".into()))
             }
             Type::Named { name, arguments } if self.records.contains_key(name) => {
                 let record = &self.records[name];
@@ -823,10 +974,21 @@ impl Generator<'_> {
         environment: &Environment,
         predicates: &[crate::infer::Predicate],
     ) -> Result<String, Diagnostic> {
+        let mut lifetimes = BTreeSet::new();
+        lifetime_variables(ty, &mut lifetimes);
         self.variables = function_type_variables(ty, predicates)
             .into_iter()
             .enumerate()
-            .map(|(index, id)| (id, format!("T{index}")))
+            .map(|(index, id)| {
+                (
+                    id,
+                    if lifetimes.contains(&id) {
+                        format!("'l{index}")
+                    } else {
+                        format!("T{index}")
+                    },
+                )
+            })
             .collect();
         let mut bounds = predicates
             .iter()
@@ -884,6 +1046,12 @@ impl Generator<'_> {
             &self
                 .variables
                 .values()
+                .filter(|name| name.starts_with('\''))
+                .chain(
+                    self.variables
+                        .values()
+                        .filter(|name| !name.starts_with('\'')),
+                )
                 .cloned()
                 .chain(self.callables.iter().map(|(name, _)| name.clone()))
                 .collect::<Vec<_>>(),
@@ -949,6 +1117,10 @@ impl Generator<'_> {
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
                 Some(Symbol::Local(name)) => Ok(name.clone()),
+                Some(Symbol::Initialized(_)) => Err(error(
+                    span,
+                    "library functions cannot yet capture initialized top-level values; pass the value as an argument",
+                )),
                 Some(Symbol::PureForeign {
                     rust,
                     argument,
@@ -1238,7 +1410,7 @@ impl Generator<'_> {
             {
                 return self.callback_application(name, &arguments, environment);
             }
-            Some(Symbol::Local(_)) => {
+            Some(Symbol::Local(_) | Symbol::Initialized(_)) => {
                 return Err(error(callee.span, "expected a checked callable parameter"));
             }
             None => {
@@ -1278,19 +1450,25 @@ impl Generator<'_> {
             return Ok(path);
         };
         let definition = &self.definitions[&function];
+        let mut lifetimes = BTreeSet::new();
+        lifetime_variables(definition.ty, &mut lifetimes);
         let mut arguments = function_type_variables(definition.ty, definition.predicates)
             .into_iter()
+            .filter(|id| !lifetimes.contains(id))
             .map(|id| match witnesses.get(&id) {
                 Some(ty) => self.native_type(ty, span),
                 None => Ok("_".into()),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // Each callback stage on the callee's native input adds another Rust
-        // type parameter, after its Arem type parameters.
+        // Each IO input and callback stage adds a Rust type parameter after
+        // the callee's Arem type parameters.
         let mut signature = definition.ty;
         for _ in 0..function.arity {
             let (mut parameter, result, _) =
                 signature.callable_parts().expect("checked function arity");
+            if io::action_result(parameter).is_some() {
+                arguments.push("_".into());
+            }
             while let Some((_, output, _)) = parameter.callable_parts() {
                 arguments.push("_".into());
                 parameter = output;

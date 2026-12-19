@@ -216,6 +216,54 @@ fn field_identifiers_and_internal_marker_names_do_not_collide() {
 }
 
 #[test]
+fn explicit_record_lifetimes_preserve_borrows_and_reject_escape_in_rust() {
+    let fixture = Fixture::new(
+        r#"
+pub type View<lifetime 'env, 'a> = { pub value: &'env 'a }
+
+pub let view<lifetime 'env, 'a> (value : &'env 'a) : View<'env, 'a> =
+  { value = value }
+
+pub let read<lifetime 'env, 'a> (view : View<'env, 'a>) : &'env 'a =
+  match view with | { value = value } -> value
+
+pub let replace<lifetime 'env, 'a> (view : View<'env, 'a>) (value : &'env 'a)
+  : View<'env, 'a> = { view with value = value }
+"#,
+    );
+    fixture.run(
+        r#"
+fn main() {
+    let original = String::from("borrowed");
+    let replacement = String::from("replacement");
+    let view: records::View<'_, String> = records::view(&original);
+    assert!(core::ptr::eq(view.value, &original));
+    assert!(core::ptr::eq(records::read(records::replace(view, &replacement)), &replacement));
+    let number = 42;
+    assert!(core::ptr::eq(records::View::new(&number).value, &number));
+}
+"#,
+        true,
+    );
+    let output = fixture.consumer(
+        r#"
+fn escape<'a>() -> records::View<'a, String> {
+    let local = String::from("too short");
+    records::view(&local)
+}
+
+fn main() { let _ = escape(); }
+"#,
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot return value referencing local variable"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn unsupported_record_layouts_produce_source_diagnostics_not_rust_errors() {
     for (source, message) in [
         (
@@ -225,6 +273,14 @@ fn unsupported_record_layouts_produce_source_diagnostics_not_rust_errors() {
         (
             "pub type Callback = { pub function: I32 -> I32 -> I32 }",
             "callable record fields require a single-stage signature",
+        ),
+        (
+            "pub type View<lifetime 'env> = { pub value: &'other I32 }",
+            "undeclared lifetime `'other`",
+        ),
+        (
+            "pub type View<lifetime 'env> = { pub value: &'env I32 }\npub let bad (value : View<I32>) = value",
+            "expected a declared lifetime argument",
         ),
     ] {
         let fixture = Fixture::new(source);
@@ -348,6 +404,78 @@ fn main() {
     let built = records::make(1, String::from("owned"));
     let _ = (built.take)(());
     let _ = (built.take)(());
+}
+"#,
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
+}
+
+#[test]
+fn stored_io_fields_remain_deferred_and_consuming_for_rust_consumers() {
+    let fixture = Fixture::new(
+        r#"
+open Core.IO
+open Core.Result
+
+pub type Job<'a> = { pub action: IO<'a>; pub revision: I32 }
+
+pub let make fail (numerator : I32) (divisor : I32) : Job<Result<I32, Bool>> =
+  { action = if fail then pure (Err true)
+             else defer (fun once _ -> Ok (numerator / divisor));
+    revision = 0 }
+
+pub let revise (job : Job<'a>) (revision : I32) : Job<'a> =
+  { job with revision = revision }
+
+let forward (action : IO<'a>) =
+  let* result = action in pure result
+
+pub let execute (job : Job<'a>) = forward job.action
+
+pub let extract (job : Job<'a>) =
+  match job with | { action = action } -> action
+"#,
+    );
+    fixture.run(
+        r#"
+use records::__arem_io::{box_action, defer, unsafe_perform_io};
+use std::{cell::Cell, rc::Rc};
+
+fn main() {
+    drop(records::make(false, 1, 0));
+    let constructed = records::revise(records::make(false, 84, 2), 1);
+    assert_eq!(constructed.revision, 1);
+    let result: Result<i32, bool> = unsafe_perform_io(records::execute(constructed));
+    assert_eq!(result, Ok(42));
+    assert_eq!(unsafe_perform_io(records::extract(records::make(true, 1, 0))), Err(true));
+
+    let calls = Rc::new(Cell::new(0));
+    let make_job = || {
+        let observed = Rc::clone(&calls);
+        records::Job::new(box_action(defer(move |()| {
+            observed.set(observed.get() + 1);
+            Err::<i32, _>("failed")
+        })), 0)
+    };
+    drop(make_job());
+    assert_eq!(calls.get(), 0);
+    let revised = records::revise(make_job(), 2);
+    let action = records::extract(revised);
+    assert_eq!(calls.get(), 0);
+    assert_eq!(unsafe_perform_io(action), Err("failed"));
+    assert_eq!(calls.get(), 1);
+}
+"#,
+        true,
+    );
+    let output = fixture.consumer(
+        r#"
+use records::__arem_io::unsafe_perform_io;
+fn main() {
+    let job = records::make(false, 84, 2);
+    let _ = unsafe_perform_io(job.action);
+    let _ = unsafe_perform_io(job.action);
 }
 "#,
     );

@@ -285,6 +285,87 @@ fn main() {
 }
 
 #[test]
+fn owned_io_parameters_can_be_forwarded_composed_and_consumed_by_rust() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+open Core.Result
+
+pub let pass (action : IO<'a>) = action
+pub let execute (action : IO<Result<I32, Bool>>) = unsafe_perform_io (pass action)
+
+pub let sequence (first : IO<Unit>) (second : IO<'a>) =
+  let* _ = first in pass second
+
+pub let local value = execute (pure (Ok value))
+"#,
+    )]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let generated = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(!generated.contains("extern crate alloc"));
+    assert!(!generated.contains("Box<"));
+    fixture.write("generated.rs", &generated);
+    fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=actions"],
+        "libactions.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+use actions::__arem_io::{defer, unsafe_perform_io};
+use std::cell::RefCell;
+
+fn main() {
+    let events = RefCell::new(Vec::new());
+    let first = defer(|()| events.borrow_mut().push(1));
+    let second = defer(|()| {
+        events.borrow_mut().push(2);
+        Err(true)
+    });
+    let action = actions::pass(actions::sequence(first, second));
+    assert!(events.borrow().is_empty());
+    let result: Result<i32, bool> = actions::execute(action);
+    assert_eq!(result, Err(true));
+    assert_eq!(*events.borrow(), [1, 2]);
+
+    let owned = String::from("owned");
+    let action = actions::pass(defer(move |()| owned));
+    assert_eq!(unsafe_perform_io(action), "owned");
+    assert_eq!(actions::local(42), Ok(42));
+    drop(actions::pass(defer(|()| {
+        events.borrow_mut().push(3);
+    })));
+    assert_eq!(*events.borrow(), [1, 2]);
+}
+"#,
+    );
+    let linkage = ["--extern", "actions=libactions.rlib"];
+    fixture.rustc("consumer.rs", &linkage, "consumer");
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+
+    fixture.write(
+        "consumer.rs",
+        "fn main() { let action = actions::__arem_io::pure(Ok(42)); let _ = actions::execute(action); let _ = actions::execute(action); }",
+    );
+    let failure = Command::new("rustc")
+        .current_dir(&fixture.root)
+        .args(["--edition=2024", "consumer.rs", "--emit=metadata", "-o"])
+        .arg(fixture.root.join("invalid.rmeta"))
+        .args(linkage)
+        .output()
+        .unwrap();
+    fixture.files.insert(fixture.root.join("invalid.rmeta"));
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("moved value"));
+}
+
+#[test]
 fn library_io_helpers_can_capture_owned_values_and_borrows() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
@@ -444,9 +525,9 @@ fn pure_functions_in_mixed_dependencies_do_not_need_unused_declarations() {
 #[test]
 fn unused_mixed_dependencies_cannot_hide_strict_top_level_initializers() {
     for initializer in [
-        "let strict = unsafe_perform_io (print_line_or_panic \"do not discard\")",
+        "let strict = let ignored = unsafe_perform_io (print_line_or_panic \"do not discard\") in \"owned\"",
         "let action = print_line_or_panic \"deferred but still initialized\"",
-        "let value = 42i32",
+        "let value = { value = 42i32 }",
     ] {
         let source = format!("open Core.IO\npub type Record = {{ value: I32 }}\n{initializer}");
         let fixture = Fixture::new(&[
@@ -882,7 +963,7 @@ fn unsupported_checked_features_get_backend_diagnostics() {
             "pub let returned (f : I32 -> I32 -> I32) = f",
             "higher-order function types",
         ),
-        ("pub let answer = 42", "top-level values"),
+        ("pub let answer = \"owned\"", "top-level values"),
         (
             "pub let add x y = x + y\npub let partial x = let f = add x in f 1",
             "polymorphic local callable values",
@@ -1106,11 +1187,102 @@ fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
 fn unsupported_top_level_initializers_are_not_silently_discarded() {
     let fixture = Fixture::new(&[
         ("Main.arem", "open Helpers\npub let run x = x + 1"),
-        ("Helpers.arem", "pub let unused = 1 / 0"),
+        ("Helpers.arem", "pub let unused = (1 / 0, \"owned\")"),
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Helpers.arem"));
     assert!(error.diagnostic.message.contains("top-level values"));
+}
+
+#[test]
+fn explicit_library_initialization_runs_once_per_instance_in_source_order() {
+    let mut fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            r#"
+open Core.IO
+open Shared
+foreign observe : I32 -> IO<I32> = rust "probe::observe"
+
+pub let increment (value : I32) = value + 1
+let stage = unsafe_perform_io (observe Shared.start)
+pub let answer = unsafe_perform_io (observe (increment stage))
+let unused = unsafe_perform_io (observe 0)
+"#,
+        ),
+        (
+            "Shared.arem",
+            r#"
+open Core.IO
+foreign observe : I32 -> IO<I32> = rust "probe::observe"
+pub let start = unsafe_perform_io (observe 1)
+"#,
+        ),
+    ]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(!rust.contains("extern crate alloc"));
+    fixture.write("generated.rs", &rust);
+    fixture.write(
+        "probe.rs",
+        r#"
+#![no_std]
+use core::sync::atomic::{AtomicI32, Ordering};
+pub static CALLS: AtomicI32 = AtomicI32::new(0);
+pub fn observe(value: i32) -> i32 {
+    value * 10 + CALLS.fetch_add(1, Ordering::Relaxed) + 1
+}
+"#,
+    );
+    fixture.rustc("probe.rs", &["--crate-type=rlib"], "libprobe.rlib");
+    fixture.rustc(
+        "generated.rs",
+        &[
+            "--crate-type=rlib",
+            "--crate-name=library",
+            "--extern",
+            "probe=libprobe.rlib",
+        ],
+        "liblibrary.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+use library::__arem_initialization::initialize;
+use std::sync::atomic::Ordering;
+
+fn main() {
+    let calls = || probe::CALLS.load(Ordering::Relaxed);
+    assert_eq!(library::increment(41), 42);
+    assert_eq!(calls(), 0);
+    let first = initialize();
+    assert_eq!(first.answer(), 1133);
+    assert_eq!(first.answer(), 1133);
+    assert_eq!(calls(), 4);
+    let second = initialize();
+    assert_eq!(second.answer(), 1577);
+    assert_eq!(first.answer(), 1133);
+    assert_eq!(calls(), 8);
+}
+"#,
+    );
+    fixture.rustc(
+        "consumer.rs",
+        &[
+            "--extern",
+            "library=liblibrary.rlib",
+            "--extern",
+            "probe=libprobe.rlib",
+            "-L",
+            "dependency=.",
+        ],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
 }
 
 #[test]

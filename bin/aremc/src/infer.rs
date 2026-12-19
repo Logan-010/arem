@@ -2,9 +2,8 @@
 //! foreign signatures, and source-defined associated action families.
 //!
 //! Ordinary trait predicates and qualified associated projections are inferred.
-//! Pure Rust trait bridges and contextual callable signatures are checked;
-//! Explicit Monad bounds can select `Monad.pure` through an action projection.
-//! Inferred Monad constraints and automatic Rust imports remain deferred.
+//! Pure Rust trait bridges and contextual callable signatures are checked.
+//! A projected action can identify a Monad family for `let*`.
 //! In particular, an unknown name never acquires a guessed type.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -137,7 +136,14 @@ impl Type {
                 }
                 if name == "@ref" {
                     write!(f, "&")?;
+                    if let Some(lifetime) = arguments.get(1) {
+                        lifetime.format(f, names, false)?;
+                        write!(f, " ")?;
+                    }
                     return arguments[0].format(f, names, true);
+                }
+                if name == "@lifetime" {
+                    return arguments[0].format(f, names, false);
                 }
                 if let Some((trait_name, associated)) = traits::projection_parts(name) {
                     write!(f, "{trait_name}.{associated}")?;
@@ -296,6 +302,24 @@ impl Scheme {
 
 type Environment = BTreeMap<String, Scheme>;
 type AnnotationVariables = BTreeMap<String, Type>;
+
+fn lifetime_key(name: &str) -> String {
+    format!("@lifetime:{name}")
+}
+
+fn lifetime_type(parameter: Type) -> Type {
+    Type::Named {
+        name: "@lifetime".into(),
+        arguments: vec![parameter],
+    }
+}
+
+fn lifetime_parameter(ty: &Type) -> &Type {
+    match ty {
+        Type::Named { name, arguments } if name == "@lifetime" => &arguments[0],
+        _ => ty,
+    }
+}
 type Imports = BTreeMap<Vec<String>, Environment>;
 
 pub fn check(module: &Module) -> Result<CheckedModule, Diagnostic> {
@@ -380,6 +404,7 @@ struct Inferencer {
     binding_predicates: BTreeMap<Span, Vec<Predicate>>,
     explicit_type_scope: AnnotationVariables,
     given_predicates: Vec<Predicate>,
+    inferred_monad_targets: Vec<Type>,
     binding_depth: usize,
 }
 
@@ -489,6 +514,16 @@ impl Inferencer {
                 }
                 Ok(())
             }
+            (
+                Type::Named {
+                    name: a,
+                    arguments: args_a,
+                },
+                Type::Named {
+                    name: b,
+                    arguments: args_b,
+                },
+            ) if a == "@ref" && b == "@ref" => self.unify(&args_a[0], &args_b[0], span),
             _ => Err(self.error(
                 span,
                 format!("type mismatch: cannot unify {left} with {right}"),
@@ -966,11 +1001,20 @@ impl Inferencer {
                     .map(|ty| self.annotation(ty, variables))
                     .collect::<Result<Vec<_>, _>>()?,
             }),
-            TypeKind::Borrowed(inner) => Ok(Type::Named {
-                name: "@ref".into(),
-                arguments: vec![self.annotation(inner, variables)?],
-            }),
+            TypeKind::Borrowed { lifetime, inner } => {
+                let mut arguments = vec![self.annotation(inner, variables)?];
+                if let Some(name) = lifetime {
+                    arguments.push(self.annotation_lifetime(name, variables, annotation.span)?);
+                }
+                Ok(Type::Named {
+                    name: "@ref".into(),
+                    arguments,
+                })
+            }
             TypeKind::Variable(name) => {
+                if variables.contains_key(&lifetime_key(name)) {
+                    return Err(self.error(annotation.span, "a lifetime cannot be used as a type"));
+                }
                 if let Some(ty) = variables.get(name) {
                     return Ok(ty.clone());
                 }
@@ -1018,17 +1062,42 @@ impl Inferencer {
                         ),
                     ));
                 }
+                let lifetime_count = self.types.get(&name).map_or(0, |ty| ty.lifetime_count);
                 let ty = Type::Named {
                     name,
                     arguments: arguments
                         .iter()
-                        .map(|ty| self.annotation(ty, variables))
+                        .enumerate()
+                        .map(|(index, ty)| {
+                            if index < lifetime_count {
+                                let TypeKind::Variable(lifetime) = &ty.kind else {
+                                    return Err(self
+                                        .error(ty.span, "expected a declared lifetime argument"));
+                                };
+                                self.annotation_lifetime(lifetime, variables, ty.span)
+                            } else {
+                                self.annotation(ty, variables)
+                            }
+                        })
                         .collect::<Result<_, _>>()?,
                 };
                 traits::expand_aliases(&ty, &self.associated_aliases)
                     .map_err(|message| self.error(annotation.span, message))
             }
         }
+    }
+
+    fn annotation_lifetime(
+        &self,
+        name: &str,
+        variables: &AnnotationVariables,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        variables
+            .get(&lifetime_key(name))
+            .cloned()
+            .map(lifetime_type)
+            .ok_or_else(|| self.error(span, format!("undeclared lifetime `'{name}`")))
     }
 
     fn expression(
@@ -1184,18 +1253,36 @@ impl Inferencer {
                 if let Some((action_self, input)) = monad_action_parts(&action_ty) {
                     let context = expected.map(|ty| self.resolve(ty));
                     let context = context.as_ref().and_then(monad_action_parts);
-                    let target = if self.has_monad_bound(action_self) {
+                    let target = if self.knows_monad_family(action_self)
+                        || annotations
+                            .values()
+                            .any(|ty| self.resolve(ty) == *action_self)
+                        || environment.values().any(|scheme| {
+                            monad_action_parts(&self.resolve(&scheme.ty))
+                                .is_some_and(|(target, _)| target == action_self)
+                        }) {
                         action_self
                     } else if let Some((target, _)) = context
-                        && self.has_monad_bound(target)
+                        && self.knows_monad_family(target)
                     {
                         target
                     } else {
                         return Err(self.error(
                             span,
-                            "generic let* requires an explicit Monad bound for its action family",
+                            "ambiguous generic let*: annotate the input as Monad.Action with a known family or declare an explicit Monad bound",
                         ));
                     };
+                    if !self.knows_monad_family(target) {
+                        self.inferred_monad_targets.push(target.clone());
+                    }
+                    self.obligations.push(traits::Obligation {
+                        predicate: Predicate {
+                            trait_name: "Core.Monad.Monad".into(),
+                            self_type: target.clone(),
+                            arguments: Vec::new(),
+                        },
+                        span,
+                    });
                     let action_family = |payload: &Type| Type::Named {
                         name: traits::projection_name("Core.Monad.Monad", "Action"),
                         arguments: vec![target.clone(), payload.clone()],

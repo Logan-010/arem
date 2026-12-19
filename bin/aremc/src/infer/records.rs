@@ -64,8 +64,17 @@ impl Inferencer {
             ));
         }
         let name = candidates.into_iter().next().unwrap();
-        let arguments = (0..self.types[&name].parameters.len())
-            .map(|_| self.fresh())
+        let definition = &self.types[&name];
+        let lifetime_count = definition.lifetime_count;
+        let arguments = (0..definition.parameters.len())
+            .map(|index| {
+                let ty = self.fresh();
+                if index < lifetime_count {
+                    lifetime_type(ty)
+                } else {
+                    ty
+                }
+            })
             .collect();
         Ok(Type::Named { name, arguments })
     }
@@ -79,7 +88,7 @@ impl Inferencer {
             .parameters
             .iter()
             .copied()
-            .zip(arguments.iter().cloned())
+            .zip(arguments.iter().map(|ty| lifetime_parameter(ty).clone()))
             .collect();
         definition
             .fields

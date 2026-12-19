@@ -21,6 +21,7 @@ type NativeTrait = (
     BTreeSet<String>,
     BTreeSet<Function>,
     BTreeSet<String>,
+    io::Support,
 );
 
 pub(super) fn native_trait(
@@ -204,6 +205,7 @@ pub(super) fn native_trait(
         generator.used_records,
         generator.calls,
         generator.used_traits,
+        generator.io_support,
     ))
 }
 

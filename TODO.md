@@ -84,8 +84,16 @@ user-defined IO library exports remain open. See `docs/ffi.md`.
      verify strict construction, separate Rust execution, and native Result.
    - [x] Select deferred IO actions through `if` and `match` using an inline
      representation; verify strict selection and deferred native Result in Rust.
+   - [x] Store owned deferred IO in record fields and verify construction,
+     updates, native Result, and single consumption in Rust.
+   - [x] Accept direct owned IO parameters without boxing or requiring
+     `'static`, and verify deferred forwarding and single consumption in Rust.
+   - [x] Add explicit, source-ordered scalar library initialization and
+     verify independent instances from a separate Rust consumer.
 4. [ ] Finish borrowing/lifetimes, generic Monad constraints,
     and polymorphic-value contracts; record design decisions before implementation.
+   - [x] Lower explicit record and binding lifetimes in Rust libraries and
+     verify valid borrowed fields and rejected escapes in separate consumers.
    - [x] Lower opaque foreign types with positional type parameters in both
      backends and export native generic Rust aliases.
    - [x] Check and export explicitly Monad-bounded `Monad.pure` functions that
@@ -94,6 +102,8 @@ user-defined IO library exports remain open. See `docs/ffi.md`.
      annotations and run an executable using source and IO instances.
    - [x] Check generic `let*` under explicit Monad bounds and verify native
      `FnOnce` continuations with a separate Rust consumer.
+   - [x] Infer `let*` Monad bounds for a named generic input action family
+     and reject ambiguous or incompatible families.
 5. [ ] Add release-contract documentation and CI; validate executable programs,
    separate Rust consumers, ownership failures, and diagnostics for all promised APIs.
    - [x] Add compiler-contract CI for locked workspace tests, generated Rust
@@ -219,7 +229,7 @@ replaces the original private primitives and general let-operator proposal.
 - [x] Choose dedicated let* sugar for Monad.bind, not lexical bind lookup or general operators.
 - [x] Choose Rust-style generic associated action types and initially support only the standard IO instance.
 - [x] Add source-defined Monad traits/instances with a unary generic associated Action type.
-- [ ] Infer and generalize generic Monad constraints.
+- [x] Infer and generalize `let*` Monad constraints from projected input actions.
 - [x] Add a first runnable example using the selected let* syntax.
 - [x] Specify captured-value sharing and cross-module initializer ordering.
 - [x] Implement deferred action construction and a runtime that evaluates `main`.

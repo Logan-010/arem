@@ -129,7 +129,8 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
   implementations supply a generic associated `Action<'a>` type and generic
   bind. An [explicit `Monad` bound](library-traits.md#generic-associated-types-and-monad)
   also allows generic `let*`; the input and continuation result must use the
-  same action family. Monad bounds are not inferred.
+  same action family. Without an explicit generic header, `let*` can infer the
+  bound from an input typed as `Monad.Action<'m, 'a>`.
 - Bind executes the first action, then constructs and executes the continuation's
   action. Constructing the composed action does not execute either action or call
   its continuation.
@@ -515,7 +516,7 @@ The checker additionally supports ordinary algebraic/wrapper/marker types, opaci
 qualified imported types, explicit foreign declarations, source-defined Monad
 instances, [explicit Monad bounds for `Monad.pure`](library-traits.md#generic-associated-types-and-monad),
 ordinary static traits, and ordinary trait-bound inference.
-Blanket `open rust` imports, inferred Monad constraints,
+Blanket `open rust` imports,
 mutual recursion, and explicit higher-rank polymorphism are not checked yet.
 Unsupported features and unknown imported values are errors,
 not silently accepted externals. A successful check is not a successful
@@ -531,8 +532,9 @@ do not leave an output file or partial Rust on stdout.
 
 The initial supported subset is deliberately narrower than the checker:
 
-- Loaded top-level bindings must be function declarations: strict top-level value
-  initialization is not implemented. Only call-reachable functions are lowered;
+- Concrete scalar top-level values run through
+  [explicit library initialization](library-data.md#strict-library-initialization).
+  Only call-reachable functions are lowered;
   those functions may have ordinary trait-constrained type parameters and positional primitive,
   record, or algebraic parameters/results. Native Fn/FnOnce callback parameters
   retain independent Rust generic types and bounds. Public type declarations are also roots.
@@ -579,7 +581,7 @@ their checked curry stages and ownership contracts.
 Exports can return a single statically known closure as Rust `impl Fn` or
 `impl FnOnce`. An explicit callable result annotation keeps the Rust return stage.
 Callable data and nested return signatures, recursive or independently polymorphic local functions,
-unapplied multi-argument function items, top-level value initialization,
+unapplied multi-argument function items, non-scalar top-level value initialization,
 generic-associated-type library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
 See [native library callbacks](library-callables.md) for the supported pure

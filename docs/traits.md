@@ -163,8 +163,9 @@ cargo run -p aremc -- --check examples/Constrained.arem
 The Rust library backend emits ordinary static traits, bounds, and
 [generic associated types](library-traits.md#generic-associated-types-and-monad).
 Implementation methods cannot add undeclared generic method bounds. An explicit
-Monad bound can select `Monad.pure` through its projected result; inferred
-Monad constraints remain deferred. [Operator syntax](operators.md) now infers
+Monad bound can select `Monad.pure` through its projected result. A projected
+input action can also identify the family and infer a bound for `let*`.
+[Operator syntax](operators.md) now infers
 ordinary arithmetic/comparison predicates and associated outputs. Generic
 numeric literal conversions and associated-output equality bounds remain separate
 work; primitive literal widths/defaulting are preserved.

@@ -131,8 +131,9 @@ fields containing callables and actions. See [the runnable example](../examples/
 The library backend (`--emit-rust`, optionally `--no-std`) supports generic records,
 construction, field projection, consuming updates, and record-pattern matching.
 See [the Rust record API](#rust-library-api) below and
-[generic/recursive library data](library-data.md). Callable and borrowed field
-layouts still require broader library ABI/lifetime support.
+[generic/recursive library data](library-data.md). Library fields support
+[single-stage callables](library-data.md#callable-record-fields) and
+[explicitly named borrows](library-data.md#borrowed-record-fields).
 
 Direct regular recursive fields use automatic boxing in both backends. Mutual or
 type-changing recursion, field punning, mutable fields, automatic trait derivation,
