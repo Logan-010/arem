@@ -127,8 +127,9 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
   `Core.Monad.Monad.bind` method selected by the action family. It is not an
   extensible operator or lexical `bind` lookup. Ordinary source traits and
   implementations supply a generic associated `Action<'a>` type and generic
-  bind. The initial subset supports source-defined instances, but not inferred
-  generic Monad constraints.
+  bind. An [explicit `Monad` bound](library-traits.md#generic-associated-types-and-monad)
+  also allows generic `let*`; the input and continuation result must use the
+  same action family. Monad bounds are not inferred.
 - Bind executes the first action, then constructs and executes the continuation's
   action. Constructing the composed action does not execute either action or call
   its continuation.
@@ -205,7 +206,8 @@ Rebuild the tools after changing bundled sources.
 
 Core.Cmp and Prelude [min/max helpers](comparison.md) are Ord-generic, with
 consuming second stages and Rust's tie selection (left for min, right for max).
-Core.Num abs/signum remain I32-specific. `abs i32::MIN` panics with Rust overflow checks enabled
+Core.Num abs/signum use [Signed](numeric-traits.md#signed-magnitude-and-sign).
+The absolute value of a signed minimum panics with Rust overflow checks enabled
 and wraps to i32::MIN with checks disabled. Boolean helper calls evaluate both arguments strictly; only the
 language's `&&` and `||` operators short-circuit argument expressions.
 
@@ -261,8 +263,8 @@ type/trait documentation, and documentation tests remain planned work.
   as described below. Ordinary generic bounds and associated projections are
   checked; broader coherence and Rust trait
   compatibility remain staged work. Ordinary static traits now have public
-  [Rust source APIs](library-traits.md); generic associated type library APIs
-  remain unsupported.
+  [Rust source APIs](library-traits.md), including generic associated types
+  and the concrete Monad action families used by library `let*`.
 
 [Ordinary static traits](traits.md) now support `Self`, zero or more associated
 types, checked concrete implementations, and trait-qualified calls in typed
@@ -280,8 +282,8 @@ traits, Rust-profile integer overflow, and explicit numeric capabilities.
 Binding headers such as `let helper<'a: Trait> ...` are checked against their
 complete declared bounds. Rust-profile integer
 arithmetic, operator predicate inference, and initial source-defined Rust trait
-bridges are implemented. Generic numeric capabilities/conversions and library
-GAT APIs remain future work; see [operator contracts](operators.md).
+bridges are implemented. Additional numeric capabilities and conversions
+remain future work; see [operator contracts](operators.md).
 
 ### Modules
 
@@ -510,9 +512,10 @@ Defaults and arithmetic behavior are specified above; trait-driven arithmetic
 and explicit conversion facilities remain deferred.
 
 The checker additionally supports ordinary algebraic/wrapper/marker types, opacity,
-qualified imported types, explicit foreign declarations, and the initial
-source-defined Monad subset, ordinary static traits, and ordinary trait-bound inference.
-Blanket `open rust` imports, generic Monad constraints,
+qualified imported types, explicit foreign declarations, source-defined Monad
+instances, [explicit Monad bounds for `Monad.pure`](library-traits.md#generic-associated-types-and-monad),
+ordinary static traits, and ordinary trait-bound inference.
+Blanket `open rust` imports, inferred Monad constraints,
 mutual recursion, and explicit higher-rank polymorphism are not checked yet.
 Unsupported features and unknown imported values are errors,
 not silently accepted externals. A successful check is not a successful
@@ -534,7 +537,8 @@ The initial supported subset is deliberately narrower than the checker:
   record, or algebraic parameters/results. Native Fn/FnOnce callback parameters
   retain independent Rust generic types and bounds. Public type declarations are also roots.
 - Support literals, unary/binary operators, conditionals, local values (including
-  monomorphic callback aliases), optional annotations, fully applied named calls, recursion, and source
+  monomorphic callback aliases), nonrecursive local functions and anonymous
+  closures, optional annotations, fully applied named calls, recursion, and source
   imports. Rust signatures use ordinary multi-argument native functions for
   fully applied curried Arem calls.
 - Callback calls retain their unary curried stages, including returned callback
@@ -569,8 +573,13 @@ Contiguous returned function literals may also be fully applied as positional
 arguments; generated Rust still validates each explicit Fn/FnOnce capture contract.
 See [library traits](library-traits.md) for native static traits and pure bridges.
 
-Callable result/data signatures, general anonymous/local functions,
-curried named function values, general partial applications, top-level value initialization,
+Statically known named functions can be partially applied locally, retaining
+their checked curry stages and ownership contracts.
+
+Exports can return a single statically known closure as Rust `impl Fn` or
+`impl FnOnce`. An explicit callable result annotation keeps the Rust return stage.
+Callable data and nested return signatures, recursive or independently polymorphic local functions,
+unapplied multi-argument function items, top-level value initialization,
 generic-associated-type library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
 See [native library callbacks](library-callables.md) for the supported pure

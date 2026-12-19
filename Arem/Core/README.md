@@ -13,7 +13,7 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core.Bool` | `not`, `and_`, `or_` |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
 | `Core.Cmp` | Generic consuming `min`, `max` through Rust Ord (no floats) |
-| `Core.Num` | `abs`, `signum` (currently `I32`-specific) |
+| `Core.Num` | `Signed`, generic `abs` and `signum` for signed integers and floats |
 | `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `unsafe_perform_io` |
 | `Core.Clone` | Explicit cloning through Rust Clone evidence |
 | `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
@@ -101,11 +101,10 @@ Both native backends support `U64`/`U32`/`U16`/`U8`,
 `I64`/`I32`/`I16`/`I8`, and `F64`/`F32`, with Rust-style literals such as
 `1u64` and `1.0f64`. Contextual literals default to I32/F64 if unresolved; `Int`
 has been removed. Integer arithmetic follows Rust's overflow-check configuration;
-floats use native IEEE arithmetic/partial comparisons. Core.Num helpers currently
-take I32: `abs` of `i32::MIN` panics with overflow checks enabled and wraps to
-`i32::MIN` with checks disabled. Standard-library math functions are intended to become generic
-using Rust traits and appropriate per-operation bounds, rather than remaining
-`I32`-specific. Core.Cmp min/max are already [Ord-generic](../../docs/comparison.md),
+floats use native IEEE arithmetic/partial comparisons. Core.Num helpers use
+[Signed](../../docs/numeric-traits.md#signed-magnitude-and-sign): `abs` of a
+signed minimum panics with overflow checks enabled and wraps to itself with
+checks disabled. Core.Cmp min/max are [Ord-generic](../../docs/comparison.md),
 including consuming Prelude forwards. Broader generic numeric APIs remain deferred; see
 [the numeric roadmap](../docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
 Function arguments are strict, so `and_` and `or_` do not provide short-circuit

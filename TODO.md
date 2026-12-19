@@ -54,13 +54,15 @@ user-defined IO library exports remain open. See `docs/ffi.md`.
 2. [ ] Complete generic operators/numeric traits and constrained Rust-library exports.
    - [x] Add pure foreign-trait library bounds, projections, calls, concrete foreign
      types, and unconditional Rust validation of foreign implementation evidence.
-   - [x] Emit ordinary static Arem traits/implementations as Rust source APIs
-     (non-GAT, first-order contracts); retain generic associated types as follow-up.
+    - [x] Emit ordinary static Arem traits/implementations as Rust source APIs.
+    - [x] Lower generic associated types, including the bundled Monad API and
+      concrete source implementations used by library `let*`.
    - [x] Infer operator predicates, preserve associated outputs and literal
      defaults, and verify generated Rust in both backends.
    - [x] Generalize Core.Cmp min/max via Ord, preserve consuming Prelude stages,
      and verify executable partials plus separate hosted/no_std Rust consumers.
-   - [ ] Generalize the remaining Core.Num helpers.
+   - [x] Generalize Core.Num and Prelude abs/signum through Signed, preserving
+     Rust-profile overflow and native IEEE signed-zero and NaN semantics.
 3. [ ] Close library/executable gaps for higher-order functions, callable data,
    partial application, IO exports, and strict module initialization.
    - [x] Fully apply contiguous returned function literals as native Rust arguments
@@ -68,8 +70,30 @@ user-defined IO library exports remain open. See `docs/ffi.md`.
    - [x] Add native Fn/FnOnce callback parameters, curried callback calls,
      forwarding, and unary function items; verify separate Rust consumers and
      ownership compile-fail tests without boxing or hidden bounds.
-4. [ ] Finish borrowing/lifetimes, generic foreign types, generic Monad constraints,
-   and polymorphic-value contracts; record design decisions before implementation.
+   - [x] Lower anonymous closures and nonrecursive local functions without
+     boxing, preserving consuming stages, lexical scope, and strict evaluation.
+   - [x] Lower local partial applications of statically resolved named
+     functions, with strict argument evaluation and consuming captures.
+   - [x] Export single-stage statically known closures as Rust `impl Fn` or
+     `impl FnOnce` and test separate consumers, borrowed captures, and moves.
+   - [x] Select single-stage callables through `if` and `match` without boxing,
+     preserving `Fn` reuse and `FnOnce` consumption for Rust consumers.
+   - [x] Lower single-stage callable record fields to boxed Rust `Fn` and
+     `FnOnce` fields; verify reuse and move errors in a separate consumer.
+   - [x] Export statically known deferred IO actions through inline thunks;
+     verify strict construction, separate Rust execution, and native Result.
+   - [x] Select deferred IO actions through `if` and `match` using an inline
+     representation; verify strict selection and deferred native Result in Rust.
+4. [ ] Finish borrowing/lifetimes, generic Monad constraints,
+    and polymorphic-value contracts; record design decisions before implementation.
+   - [x] Lower opaque foreign types with positional type parameters in both
+     backends and export native generic Rust aliases.
+   - [x] Check and export explicitly Monad-bounded `Monad.pure` functions that
+     return `Monad.Action`, and link separate Rust consumers.
+   - [x] Specialize calls to those functions from concrete `Monad.Action`
+     annotations and run an executable using source and IO instances.
+   - [x] Check generic `let*` under explicit Monad bounds and verify native
+     `FnOnce` continuations with a separate Rust consumer.
 5. [ ] Add release-contract documentation and CI; validate executable programs,
    separate Rust consumers, ownership failures, and diagnostics for all promised APIs.
    - [x] Add compiler-contract CI for locked workspace tests, generated Rust
@@ -375,8 +399,7 @@ does not enable no_std executable emission.
 - [x] Choose explicit Zero/One/signed capabilities and Rust-compatible floating abs/signum behavior.
 - [x] Record the design, migration impact, and remaining interoperability decisions in docs/numeric-traits.md.
 - [x] Parse explicit binding type parameters and qualified, multiple trait bounds with spans.
-- [x] Replace syntax-only header rejection with checked ordinary bounds; keep
-  unsupported generic Monad bounds and generic dispatch lowering explicit.
+- [x] Replace syntax-only header rejection with checked explicit trait bounds.
 - [x] Test header parsing, byte spans, malformed/duplicate bounds, documentation escaping,
   and CLI failure without output; workspace tests (280) and strict Clippy pass.
 - [x] Generalize trait declarations/implementations beyond the Monad-specific representation.
@@ -384,7 +407,7 @@ does not enable no_std executable emission.
 - [ ] Implement ordinary Core-to-Rust trait bridges and coherence/effect checks.
 - [x] Migrate primitive integer overflow behavior to Rust's overflow-check configuration.
 - [ ] Lower constrained functions in both native backends.
-- [ ] Migrate Core.Cmp and Core.Num with explicit capabilities and float edge-case tests.
+- [x] Migrate Core.Cmp and Core.Num with Ord/Signed capabilities and float edge-case tests.
 - [ ] Test generic inference, invalid bounds, Rust consumers, overflow profiles, and compiled programs.
 
 - [x] Agree on ordinary static trait/implementation syntax and the concrete supported subset.

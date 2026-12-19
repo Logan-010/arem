@@ -114,6 +114,242 @@ impl Fixture {
         );
         assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
     }
+
+    fn run_consumer(
+        &mut self,
+        checked: &aremc::project::CheckedProject,
+        consumer: &str,
+        overflow_checks: bool,
+    ) -> std::process::Output {
+        let rust = aremc::codegen::emit_rust_no_std(checked).unwrap();
+        self.write("generated.rs", &rust);
+        self.write("consumer.rs", consumer);
+        for (source, extra, output) in [
+            (
+                "generated.rs",
+                ["--crate-type=rlib", "--crate-name=signed"],
+                "libsigned.rlib",
+            ),
+            (
+                "consumer.rs",
+                ["--extern", "signed=libsigned.rlib"],
+                "program",
+            ),
+        ] {
+            self.files.push(self.root.join(output));
+            let compiled = Command::new("rustc")
+                .current_dir(&self.root)
+                .args(["--edition=2024", "-Dwarnings", "-C"])
+                .arg(format!("overflow-checks={overflow_checks}"))
+                .arg(source)
+                .args(extra)
+                .args(["-o", output])
+                .output()
+                .unwrap();
+            assert!(
+                compiled.status.success(),
+                "{}",
+                String::from_utf8_lossy(&compiled.stderr)
+            );
+        }
+        Command::new(self.root.join("program")).output().unwrap()
+    }
+}
+
+#[test]
+fn signed_helpers_generalize_through_prelude_without_accepting_unsigned_types() {
+    let checked = aremc::check(
+        "let magnitude value = abs value\nlet sign value = signum value\n\
+         let small : I8 = abs (-3)\nlet wide = signum (-3i64)\nlet float = abs (-3.0)",
+    )
+    .unwrap();
+    assert_eq!(
+        checked.bindings[0].to_string(),
+        "magnitude : 'a -> 'a where 'a: Core.Num.Signed"
+    );
+    assert_eq!(
+        checked.bindings[1].to_string(),
+        "sign : 'a -> 'a where 'a: Core.Num.Signed"
+    );
+    assert_eq!(
+        checked.bindings[2..]
+            .iter()
+            .map(|b| b.ty.to_string())
+            .collect::<Vec<_>>(),
+        ["I8", "I64", "F64"]
+    );
+    rejects(
+        "let invalid = abs 1u8",
+        "no implementation of `Core.Num.Signed` for `U8`",
+    );
+    rejects(
+        "let invalid = signum 1u64",
+        "no implementation of `Core.Num.Signed` for `U64`",
+    );
+    rejects(
+        "let invalid<'a> (value : 'a) = abs value",
+        "undeclared trait bound",
+    );
+    assert!(
+        aremc::check(
+            "open Core.Num (Signed)\nlet magnitude<'a: Signed> (value : 'a) : 'a = abs value"
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn pure_foreign_scalar_contracts_keep_ordinary_foreign_calls_in_io() {
+    rejects(
+        "foreign bits : F32 -> U32 = rust \"core::primitive::f32::to_bits\"",
+        "must return the ordinary Core.IO.IO",
+    );
+    rejects(
+        "open Core.IO\npure foreign bits : F32 -> IO<U32> = rust \"core::primitive::f32::to_bits\"",
+        "concrete scalar",
+    );
+    rejects(
+        "pure foreign identity : 'a -> 'a = rust \"core::convert::identity\"",
+        "concrete scalar",
+    );
+    rejects("pure foreign impl Signed for I32 {}", "declare purity on");
+    let output = Fixture::new(
+        "pub pure foreign bits : F32 -> U32 = rust \"core::primitive::f32::to_bits\"\n\
+         pure foreign default_float : Unit -> F32 = rust \"core::primitive::f32::default\"\n\
+         pub let default_value (observe : Unit -> Unit) = default_float (observe ())",
+    )
+    .run(Some(
+        "let called = std::cell::Cell::new(false); \
+         assert_eq!(generated::default_value(|()| called.set(true)), 0.0); \
+         assert!(called.get()); assert_eq!(generated::bits(-0.0), (-0.0f32).to_bits());",
+    ));
+    assert!(output.status.success());
+}
+
+#[test]
+fn signed_helpers_execute_with_native_float_bits_and_each_integer_width() {
+    Fixture::new(
+        r#"
+open Core.IO
+pure foreign bits_f32 : F32 -> U32 = rust "core::primitive::f32::to_bits"
+pure foreign bits_f64 : F64 -> U64 = rust "core::primitive::f64::to_bits"
+pure foreign from_f32 : U32 -> F32 = rust "core::primitive::f32::from_bits"
+pure foreign from_f64 : U64 -> F64 = rust "core::primitive::f64::from_bits"
+let magnitude value = abs value
+let sign value = signum value
+let nan32 = from_f32 4_290_773_058u32
+let nan64 = from_f64 18_444_492_273_895_866_434u64
+let negative_nan32 = sign nan32
+let negative_nan64 = sign nan64
+let main =
+  if magnitude (-3i8) = 3i8 && magnitude (-4i16) = 4i16
+     && magnitude (-5i32) = 5i32 && magnitude (-6i64) = 6i64
+     && sign (-128i8) = -1i8 && sign 0i16 = 0i16 && sign 4i64 = 1i64
+     && bits_f32 (magnitude (-0.0f32)) = 0u32
+     && bits_f64 (magnitude (-0.0f64)) = 0u64
+     && bits_f32 (magnitude nan32) = 2_143_289_410u32
+     && bits_f64 (magnitude nan64) = 9_221_120_237_041_090_626u64
+     && sign (-0.0f32) = -1.0f32 && sign 0.0f32 = 1.0f32
+     && sign (-0.0f64) = -1.0f64 && sign 0.0f64 = 1.0f64
+     && negative_nan32 <> negative_nan32 && negative_nan64 <> negative_nan64
+  then print_line "signed"
+  else pure ()
+"#,
+    )
+    .stdout("signed\n");
+}
+
+#[test]
+fn separate_rust_consumers_use_signed_trait_bounds_and_primitive_semantics() {
+    let checked = aremc::project::check_bundled(&["Core".into(), "Num".into()]).unwrap();
+    for checks in [false, true] {
+        let output = Fixture::new("").run_consumer(&checked, r#"
+struct Foreign(i32);
+impl signed::Signed for Foreign {
+    fn abs(value: Self) -> Self { Self(value.0.abs()) }
+    fn signum(value: Self) -> Self { Self(value.0.signum()) }
+}
+
+macro_rules! integer {
+    ($ty:ty) => {{
+        assert_eq!(signed::abs(-42 as $ty), 42 as $ty);
+        assert_eq!(signed::signum(<$ty>::MIN), -1 as $ty);
+        assert_eq!(signed::signum(0 as $ty), 0 as $ty);
+        assert_eq!(signed::signum(<$ty>::MAX), 1 as $ty);
+        let minimum = std::hint::black_box(<$ty>::MIN);
+        if let Ok(result) = std::panic::catch_unwind(|| signed::abs(minimum)) {
+            assert_eq!(result, <$ty>::MIN);
+            println!("wrap");
+        } else {
+            println!("panic");
+        }
+    }};
+}
+
+macro_rules! float {
+    ($ty:ty, $bits:expr) => {{
+        for value in [0.0 as $ty, -0.0, 2.0, -2.0, <$ty>::INFINITY, <$ty>::NEG_INFINITY, <$ty>::from_bits($bits)] {
+            assert_eq!(signed::abs(value).to_bits(), value.abs().to_bits());
+            let actual = signed::signum(value);
+            if value.is_nan() { assert!(actual.is_nan()); }
+            else { assert_eq!(actual.to_bits(), value.signum().to_bits()); }
+        }
+    }};
+}
+
+fn main() {
+    integer!(i8);
+    integer!(i16);
+    integer!(i32);
+    integer!(i64);
+    float!(f32, 0xffc0_0042);
+    float!(f64, 0xfff8_0000_0000_0042);
+    assert_eq!(signed::abs(Foreign(-42)).0, 42);
+    assert_eq!(signed::signum(Foreign(-42)).0, -1);
+}
+"#, checks);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            if checks {
+                "panic\n".repeat(4)
+            } else {
+                "wrap\n".repeat(4)
+            }
+        );
+    }
+}
+
+#[test]
+fn executable_signed_minima_follow_the_rust_overflow_profile() {
+    for (ty, minimum) in [
+        ("i8", "-128"),
+        ("i16", "-32768"),
+        ("i32", "-2147483648"),
+        ("i64", "-9223372036854775808"),
+    ] {
+        let source = format!(
+            "open Core.IO\nlet value = abs ({minimum}{ty})\nlet main = if value = {minimum}{ty} then print_line \"wrapped\" else pure ()"
+        );
+        for checks in [false, true] {
+            let output = Fixture::new(&source).run_profile(None, checks, false);
+            assert_eq!(
+                output.status.success(),
+                !checks,
+                "{ty}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if checks {
+                assert!(String::from_utf8_lossy(&output.stderr).contains("overflow"));
+            } else {
+                assert_eq!(output.stdout, b"wrapped\n");
+            }
+        }
+    }
 }
 
 impl Drop for Fixture {

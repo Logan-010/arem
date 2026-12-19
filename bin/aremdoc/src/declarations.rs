@@ -196,13 +196,18 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
             "foreign",
             declaration.name.clone(),
             format!(
-                "{}foreign {} : {} = rust {:?}",
+                "{}{}foreign {} : {} = rust {:?}",
                 visibility(declaration.public),
+                if declaration.pure { "pure " } else { "" },
                 declaration.name,
                 type_signature(&declaration.signature),
                 declaration.rust
             ),
-            "Rust calls construct deferred IO actions; a Rust Result is returned as an ordinary value.",
+            if declaration.pure {
+                "Explicit purity promise for a Rust scalar function; rustc validates the signature."
+            } else {
+                "Rust calls construct deferred IO actions; a Rust Result is returned as an ordinary value."
+            },
         ),
         Item::Trait(declaration) => {
             for associated in &declaration.associated {

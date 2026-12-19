@@ -20,6 +20,24 @@ pub(super) fn is_projection(ty: &Type) -> bool {
     matches!(ty, Type::Named { name, .. } if projection_parts(name).is_some())
 }
 
+pub(crate) fn monad_action_parts(ty: &Type) -> Option<(&Type, &Type)> {
+    let Type::Named { name, arguments } = ty else {
+        return None;
+    };
+    let [target, payload] = arguments.as_slice() else {
+        return None;
+    };
+    (projection_parts(name) == Some(("Core.Monad.Monad", "Action"))).then_some((target, payload))
+}
+
+pub(crate) fn supported_trait_target(trait_name: &str, arguments: &[Type]) -> bool {
+    if trait_name == "Core.Monad.Monad" {
+        arguments.len() == 1
+    } else {
+        arguments.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeAlias {
     pub parameters: Vec<u32>,
@@ -62,7 +80,7 @@ pub fn normalize_type(
                         name: target,
                         arguments: target_args,
                     }) = arguments.first()
-                    && target_args.is_empty()
+                    && supported_trait_target(trait_name, target_args)
                     && let Some(definition) = traits.get(trait_name)
                     && arguments.len() > definition.parameters.len()
                     && let Some(instance) = instances.get(&(
@@ -114,9 +132,9 @@ pub fn normalize_type(
 }
 
 pub(super) struct PendingMethod {
-    trait_name: String,
+    pub(super) trait_name: String,
     method: String,
-    self_type: Type,
+    pub(super) self_type: Type,
     arguments: Vec<Type>,
     template: Type,
     ty: Type,
@@ -727,7 +745,11 @@ impl Inferencer {
                 self.deferred_trait_methods.push(usage);
                 continue;
             }
-            let Type::Named { name, .. } = self_type else {
+            let Type::Named {
+                name,
+                arguments: target_arguments,
+            } = self_type
+            else {
                 return Err(self.error(
                     usage.span,
                     "trait method dispatch requires a named Self type",
@@ -736,6 +758,7 @@ impl Inferencer {
             let instance = self
                 .trait_instances
                 .get(&(usage.trait_name.clone(), name.clone(), arguments.clone()))
+                .filter(|_| supported_trait_target(&usage.trait_name, &target_arguments))
                 .ok_or_else(|| {
                     self.error(
                         usage.span,

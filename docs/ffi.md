@@ -52,6 +52,33 @@ Plain Rust callbacks return values directly; fallible callbacks return Rust
 `Result` as their ordinary result. See [library callbacks](library-callables.md)
 for the allocation-free native generic callable boundary.
 
+For scalar functions like Rust's native float methods, `pure foreign` makes an
+explicit purity promise and calls Rust immediately:
+
+```ocaml
+pure foreign float_abs : F64 -> F64 = rust "core::primitive::f64::abs"
+```
+
+This bridge accepts one concrete scalar argument and a concrete scalar result;
+`Unit` denotes a nullary Rust function, but its Arem argument is still evaluated.
+Rust checks the declared function signature; the author is responsible for
+purity. Ordinary `foreign` remains deferred and requires `IO<T>`.
+
+## Generic Rust types
+
+```ocaml
+pub foreign type Maybe<'a> = rust "core::option::Option"
+pub let keep (value : Maybe<'a>) : Maybe<'a> = value
+```
+
+`Maybe<T>` is opaque in Arem. It lowers to `core::option::Option<T>` in
+executables and libraries, and the public declaration emits a Rust type alias.
+The quoted Rust path names the type constructor; Arem supplies the type
+arguments in declaration order. Arem checks its declared arity at each use,
+and rustc checks that the resulting application is valid for the Rust type.
+These declarations accept type parameters; explicit Rust lifetime and const
+parameters are outside this syntax.
+
 ## Allocation boundaries
 
 Core uses Rust `core` only. Alloc may additionally use Rust `alloc`; it contains
@@ -70,4 +97,43 @@ Its Rust `IO<F>` stores a concrete consuming thunk inline. `defer`, `pure`,
 can supply operations without a `std` dependency. The hosted Arem executable
 backend uses that same marker layout with boxed thunks for general callable
 values, so an arbitrary hosted program is not guaranteed allocation-free.
-General Arem IO exports from user-defined Rust libraries are still separate work.
+
+## Exporting a deferred action to Rust
+
+A user library can export a `pub let` function that returns a deferred action.
+For example, a hosted library can forward console output:
+
+```ocaml
+open Core.IO
+open Core.Result (Result)
+open Std.IO (IoError, print_line)
+
+pub let line (message : String) : IO<Result<Unit, IoError>> =
+  print_line message
+```
+
+`--emit-rust` returns an inline `IO<impl FnOnce(()) -> Result<(), std::io::Error>>`
+from the generated `line` function. A separate Rust consumer can run it:
+
+```rust
+let action = generated::line(String::from("hello"));
+let result: std::io::Result<()> = generated::__arem_io::unsafe_perform_io(action);
+```
+
+Calling `line` evaluates the arguments and builds the action; the write starts
+only when the consumer runs it. Dropping an action does not run it. Running it
+moves the action, so Rust rejects a second run. A foreign `Err` remains a native
+Rust value. `--no-std` supports the same inline representation when the
+dependencies and payload are portable.
+
+An `if` or `match` can select between deferred actions with the same result
+type, including `IO<Result<T, E>>`. The condition or scrutinee, any necessary
+guards, and the chosen branch's action construction evaluate immediately.
+The generated Rust stores that action in an inline enum and runs it only when
+the returned thunk is consumed. Selection requires neither boxing nor an
+allocator, and the Rust return type remains `IO<impl FnOnce(()) -> T>`.
+
+Within a library, fully applied foreign calls, `Core.IO` helpers, and `let*`
+with the standard IO instance can compose actions. Wrap foreign operations
+with `pub let` to give them a public Rust API. Direct `pub foreign` action exports,
+partial foreign calls, and IO parameters or fields remain unsupported.

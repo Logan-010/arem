@@ -15,7 +15,13 @@ pub(super) fn trait_identifier(checked: &CheckedProject, name: &str) -> String {
     )
 }
 
-type NativeTrait = (String, bool, BTreeSet<String>, BTreeSet<Function>);
+type NativeTrait = (
+    String,
+    bool,
+    BTreeSet<String>,
+    BTreeSet<Function>,
+    BTreeSet<String>,
+);
 
 pub(super) fn native_trait(
     checked: &CheckedProject,
@@ -27,6 +33,9 @@ pub(super) fn native_trait(
     let definition = &checked.entry().traits[name];
     let mut generator = Generator {
         checked,
+        definitions: &BTreeMap::new(),
+        expanding_partials: Vec::new(),
+        partial_error: None,
         module: checked.entry(),
         method_functions,
         used_traits: BTreeSet::new(),
@@ -37,6 +46,9 @@ pub(super) fn native_trait(
         no_std,
         uses_alloc: false,
         uses_callable_contracts: false,
+        uses_callable_selection: false,
+        io_support: io::Support::None,
+        uses_hosted_io: false,
         records,
         used_records: BTreeSet::new(),
         checked_patterns: &checked.entry().checked_patterns,
@@ -73,12 +85,6 @@ pub(super) fn native_trait(
     let generated = (|| -> Result<String, Diagnostic> {
         let mut names = BTreeMap::from([(definition.self_name.clone(), "Self".into())]);
         for (local, canonical) in &definition.associated {
-            if !checked.entry().types[canonical].parameters.is_empty() {
-                return Err(error(
-                    span,
-                    "trait-constrained library functions with generic associated types require GAT library emission, which is not implemented yet",
-                ));
-            }
             names.insert(canonical.clone(), format!("Self::r#{local}"));
         }
         generator.variables = definition
@@ -90,52 +96,55 @@ pub(super) fn native_trait(
         let parameters =
             generic_arguments(&generator.variables.values().cloned().collect::<Vec<_>>());
         let mut output = format!("pub trait {identifier}{parameters}: Sized {{\n");
-        for local in definition.associated.keys() {
-            writeln!(output, "type r#{local};").unwrap();
+        for (local, canonical) in &definition.associated {
+            let generics =
+                type_parameters(checked.entry().types[canonical].parameters.iter().copied());
+            writeln!(output, "type r#{local}{generics};").unwrap();
         }
         for (method, signature) in &definition.methods {
             let signature = rename_types(signature, &names);
             let mut free = BTreeSet::new();
             type_variables(&signature, &mut free);
             free.retain(|id| !definition.parameters.contains(id));
-            let generics =
-                generic_arguments(&free.iter().map(|id| format!("T{id}")).collect::<Vec<_>>());
-            generator
-                .variables
-                .extend(free.iter().map(|id| (*id, format!("T{id}"))));
-            let (inputs, result) = native_signature(&mut generator, &signature, span)?;
-            writeln!(
-                output,
-                "fn r#{method}{generics}({}) -> {result};",
-                inputs.join(", ")
-            )
-            .unwrap();
+            let (signature, _) = native_method(&mut generator, method, &signature, &free, span)?;
+            writeln!(output, "{signature};").unwrap();
         }
         output.push_str("}\n");
-        for ((trait_name, target, arguments), instance) in &checked.entry().trait_instances {
-            if trait_name != name {
-                continue;
-            }
+        let instances = checked
+            .entry()
+            .trait_instances
+            .iter()
+            // Core.IO has a different concrete thunk type for each action.
+            .filter(|((trait_name, _, _), instance)| {
+                trait_name == name && instance.module != std::path::Path::new("Core/IO.arem")
+            });
+        for ((_, _, arguments), instance) in instances {
             let generated = (|| -> Result<(), Diagnostic> {
                 let span = instance.span;
-                let target = generator.native_type(
-                    &Type::Named {
-                        name: target.clone(),
-                        arguments: vec![],
-                    },
-                    span,
-                )?;
+                let target = &instance.aliases[&definition.self_name].value;
+                let mut parameters = BTreeSet::new();
+                type_variables(target, &mut parameters);
+                let scope: BTreeMap<_, _> = parameters
+                    .iter()
+                    .map(|id| (*id, format!("T{id}")))
+                    .collect();
+                generator.variables = scope.clone();
+                let generics = type_parameters(parameters);
+                let target = generator.native_type(target, span)?;
                 let path = generator.trait_path(name, arguments, span)?;
-                writeln!(output, "impl {path} for {target} {{").unwrap();
+                writeln!(output, "impl{generics} {path} for {target} {{").unwrap();
                 for (local, canonical) in &definition.associated {
-                    let value = crate::infer::expand_trait_aliases(
-                        &instance.aliases[canonical].value,
-                        &instance.aliases,
-                    )
-                    .map_err(|message| error(span, message))?;
+                    let alias = &instance.aliases[canonical];
+                    let value = crate::infer::expand_trait_aliases(&alias.value, &instance.aliases)
+                        .map_err(|message| error(span, message))?;
+                    generator.variables = scope.clone();
+                    generator
+                        .variables
+                        .extend(alias.parameters.iter().map(|id| (*id, format!("T{id}"))));
+                    let generics = type_parameters(alias.parameters.iter().copied());
                     writeln!(
                         output,
-                        "type r#{local} = {};",
+                        "type r#{local}{generics} = {};",
                         generator.native_type(&value, span)?
                     )
                     .unwrap();
@@ -147,23 +156,22 @@ pub(super) fn native_trait(
                     .zip(arguments.iter().cloned())
                     .collect();
                 for (method, signature) in &definition.methods {
-                    let signature = crate::infer::expand_trait_aliases(
-                        &signature.replace(&replacements),
-                        &instance.aliases,
-                    )
-                    .map_err(|message| error(span, message))?;
+                    let signature = signature.replace(&replacements);
                     let mut free = BTreeSet::new();
+                    // A GAT alias can ignore a parameter. Keep the method's
+                    // generic arity even when an implementation erases it.
                     type_variables(&signature, &mut free);
-                    generator.variables = free.iter().map(|id| (*id, format!("T{id}"))).collect();
-                    let generics = generic_arguments(
-                        &generator.variables.values().cloned().collect::<Vec<_>>(),
-                    );
-                    let (inputs, result) = native_signature(&mut generator, &signature, span)?;
-                    let arguments = (0..inputs.len())
+                    let signature =
+                        crate::infer::expand_trait_aliases(&signature, &instance.aliases)
+                            .map_err(|message| error(span, message))?;
+                    generator.variables = scope.clone();
+                    let (signature, arity) =
+                        native_method(&mut generator, method, &signature, &free, span)?;
+                    let arguments = (0..arity)
                         .map(|index| format!("arg{index}"))
                         .collect::<Vec<_>>();
                     let function = method_functions[&instance.methods[method]];
-                    if inputs.len() != function.arity {
+                    if arity != function.arity {
                         return Err(error(
                             span,
                             "library implementation methods currently require explicit parameters for every argument",
@@ -172,8 +180,7 @@ pub(super) fn native_trait(
                     generator.calls.insert(function);
                     writeln!(
                         output,
-                        "fn r#{method}{generics}({}) -> {result} {{ {}({}) }}",
-                        inputs.join(", "),
+                        "{signature} {{ {}({}) }}",
                         function.path(),
                         arguments.join(", ")
                     )
@@ -196,6 +203,7 @@ pub(super) fn native_trait(
         generator.uses_alloc,
         generator.used_records,
         generator.calls,
+        generator.used_traits,
     ))
 }
 
@@ -215,22 +223,60 @@ fn rename_types(ty: &Type, names: &BTreeMap<String, String>) -> Type {
     }
 }
 
-fn native_signature(
+fn type_parameters(ids: impl IntoIterator<Item = u32>) -> String {
+    generic_arguments(
+        &ids.into_iter()
+            .map(|id| format!("T{id}"))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn native_method(
     generator: &mut Generator<'_>,
+    name: &str,
     ty: &Type,
+    variables: &BTreeSet<u32>,
     span: Span,
-) -> Result<(Vec<String>, String), Diagnostic> {
+) -> Result<(String, usize), Diagnostic> {
+    generator.callables.clear();
+    generator
+        .variables
+        .extend(variables.iter().map(|id| (*id, format!("T{id}"))));
     let mut result = ty;
     let mut inputs = Vec::new();
     while let Some((argument, following, _)) = result.callable_parts() {
         inputs.push(format!(
             "arg{}: {}",
             inputs.len(),
-            generator.native_type(argument, span)?
+            generator.parameter_type(argument, span)?
         ));
         result = following;
     }
-    Ok((inputs, generator.native_type(result, span)?))
+    let result = generator.native_type(result, span)?;
+    let generics = generic_arguments(
+        &variables
+            .iter()
+            .map(|id| format!("T{id}"))
+            .chain(generator.callables.iter().map(|(name, _)| name.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let bounds = generator
+        .callables
+        .iter()
+        .map(|(_, bound)| bound.as_str())
+        .collect::<Vec<_>>();
+    let bounds = if bounds.is_empty() {
+        String::new()
+    } else {
+        format!(" where {}", bounds.join(", "))
+    };
+    Ok((
+        format!(
+            "fn r#{name}{generics}({}) -> {result}{bounds}",
+            inputs.join(", ")
+        ),
+        inputs.len(),
+    ))
 }
 
 impl Generator<'_> {
@@ -269,15 +315,17 @@ impl Generator<'_> {
             .rsplit_once("::")
             .unwrap();
         let arity = self.checked.entry().traits[trait_name].parameters.len();
-        if arguments.len() != arity + 1 {
-            return Err(error(
-                span,
-                "generic associated type library projections are not implemented yet",
-            ));
-        }
         let target = self.native_type(&arguments[0], span)?;
-        let path = self.trait_path(trait_name, &arguments[1..], span)?;
-        Ok(format!("<{target} as {path}>::r#{associated}"))
+        let (trait_arguments, associated_arguments) = arguments[1..].split_at(arity);
+        let path = self.trait_path(trait_name, trait_arguments, span)?;
+        let associated_arguments = associated_arguments
+            .iter()
+            .map(|ty| self.native_type(ty, span))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(format!(
+            "<{target} as {path}>::r#{associated}{}",
+            generic_arguments(&associated_arguments)
+        ))
     }
 
     pub(super) fn trait_application(
@@ -336,6 +384,9 @@ pub(super) fn evidence(
     let mut output = String::from("#[allow(dead_code, unused_variables)]\nmod __arem_evidence {\n");
     let mut generator = Generator {
         checked,
+        definitions: &BTreeMap::new(),
+        expanding_partials: Vec::new(),
+        partial_error: None,
         module: checked.entry(),
         method_functions,
         used_traits: BTreeSet::new(),
@@ -346,6 +397,9 @@ pub(super) fn evidence(
         no_std,
         uses_alloc: false,
         uses_callable_contracts: false,
+        uses_callable_selection: false,
+        io_support: io::Support::None,
+        uses_hosted_io: false,
         records,
         used_records: BTreeSet::new(),
         checked_patterns: &checked.entry().checked_patterns,

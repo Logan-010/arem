@@ -139,6 +139,222 @@ fn main() {
 }
 
 #[test]
+fn inline_and_runtime_selected_library_actions_are_deferred_and_return_native_results() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+open Core.Result
+foreign checked_add : I32 -> I32 -> IO<Result<I32, Bool>> = rust "probe::checked_add"
+
+pub let make (observe : I32 -> I32) (value : I32) =
+  checked_add (observe value) (observe 1)
+
+pub let forward (value : I32) = checked_add value 1
+
+pub let recovered (value : I32) =
+  let* result = forward value in
+  defer (fun once (_ : Unit) -> match result with | Ok n -> n | Err _ -> 42)
+
+pub let choose (condition : Unit -> Bool) (observe : I32 -> I32) (value : I32) =
+  if condition () then checked_add (observe value) 1 else checked_add (observe 0) value
+
+pub let choose_arm tag (observe : I32 -> I32) =
+  match tag with
+  | 0i32 when observe 10 = 10 -> forward (observe 20)
+  | 1i32 -> checked_add (observe 30) 12
+  | _ -> pure (Err (observe 40 = 40))
+"#,
+    )]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let rust = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(rust.contains("IO<impl ::core::ops::FnOnce(()) -> ::core::result::Result<i32, bool>>"));
+    assert!(!rust.contains("extern crate alloc"));
+    assert!(!rust.contains("Box<"));
+    fixture.write("generated.rs", &rust);
+    fixture.write(
+        "probe.rs",
+        r#"
+#![no_std]
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+pub static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn checked_add(left: i32, right: i32) -> Result<i32, bool> {
+    CALLS.fetch_add(1, Ordering::Relaxed);
+    left.checked_add(right).ok_or(true)
+}
+"#,
+    );
+    fixture.rustc("probe.rs", &["--crate-type=rlib"], "libprobe.rlib");
+    fixture.rustc(
+        "generated.rs",
+        &[
+            "--crate-type=rlib",
+            "--crate-name=actions",
+            "--extern",
+            "probe=libprobe.rlib",
+        ],
+        "libactions.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+use actions::__arem_io::unsafe_perform_io;
+use std::{cell::RefCell, sync::atomic::Ordering};
+
+fn main() {
+    let events = RefCell::new(Vec::new());
+    let action = actions::make(|value| { events.borrow_mut().push(value); value }, 41);
+    assert_eq!(*events.borrow(), [41, 1]);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 0);
+    let result: Result<i32, bool> = unsafe_perform_io(action);
+    assert_eq!(result, Ok(42));
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 1);
+
+    let action = actions::forward(i32::MAX);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 1);
+    assert_eq!(unsafe_perform_io(action), Err(true));
+    let action = actions::recovered(i32::MAX);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 2);
+    assert_eq!(unsafe_perform_io(action), 42);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 3);
+
+    let abandoned = actions::forward(0);
+    drop(abandoned);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 3);
+
+    let observe = |value| { events.borrow_mut().push(value); value };
+    events.borrow_mut().clear();
+    let action = actions::choose(|()| { observe(-1); true }, observe, i32::MAX);
+    assert_eq!(*events.borrow(), [-1, i32::MAX]);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 3);
+    let result: Result<i32, bool> = unsafe_perform_io(action);
+    assert_eq!(result, Err(true));
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 4);
+    events.borrow_mut().clear();
+    let action = actions::choose(|()| { observe(-1); false }, observe, 42);
+    assert_eq!(*events.borrow(), [-1, 0]);
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 4);
+    assert_eq!(unsafe_perform_io(action), Ok(42));
+
+    for (tag, expected_events, expected_result, calls) in [
+        (0, &[10, 20][..], Ok(21), 6),
+        (1, &[30][..], Ok(42), 7),
+        (2, &[40][..], Err(true), 7),
+    ] {
+        events.borrow_mut().clear();
+        let before = probe::CALLS.load(Ordering::Relaxed);
+        let action = actions::choose_arm(tag, observe);
+        assert_eq!(*events.borrow(), expected_events);
+        assert_eq!(probe::CALLS.load(Ordering::Relaxed), before);
+        assert_eq!(unsafe_perform_io(action), expected_result);
+        assert_eq!(probe::CALLS.load(Ordering::Relaxed), calls);
+    }
+    drop(actions::choose_arm(1, observe));
+    assert_eq!(probe::CALLS.load(Ordering::Relaxed), 7);
+}
+"#,
+    );
+    let linkage = [
+        "--extern",
+        "actions=libactions.rlib",
+        "--extern",
+        "probe=libprobe.rlib",
+        "-L",
+        "dependency=.",
+    ];
+    fixture.rustc("consumer.rs", &linkage, "consumer");
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+
+    fixture.write("consumer.rs", "fn main() { let action = actions::forward(41); let _ = actions::__arem_io::unsafe_perform_io(action); let _ = actions::__arem_io::unsafe_perform_io(action); }");
+    let failure = Command::new("rustc")
+        .current_dir(&fixture.root)
+        .args(["--edition=2024", "consumer.rs", "--emit=metadata", "-o"])
+        .arg(fixture.root.join("invalid.rmeta"))
+        .args(linkage)
+        .output()
+        .unwrap();
+    fixture.files.insert(fixture.root.join("invalid.rmeta"));
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("moved value"));
+}
+
+#[test]
+fn library_io_helpers_can_capture_owned_values_and_borrows() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+pub let capture value = pure value
+pub let get (value : &I32) = defer (fun once (_ : Unit) -> *value)
+pub let sequence value =
+  bind (pure value) (fun once next -> pure (next + 1))
+pub let run value = unsafe_perform_io (sequence value)
+"#,
+    )]);
+    succeeds(fixture.run(
+        r#"
+use generated::__arem_io::unsafe_perform_io;
+let owned = generated::capture(String::from("owned"));
+assert_eq!(unsafe_perform_io(owned), "owned");
+let value = 42;
+assert_eq!(unsafe_perform_io(generated::get(&value)), 42);
+assert_eq!(generated::run(41), 42);
+"#,
+        true,
+    ));
+}
+
+#[test]
+fn runtime_selected_io_actions_preserve_borrowed_captures_through_bind() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+pub let choose flag (left : &I32) (right : &I32) =
+  let* value =
+    if flag then defer (fun once (_ : Unit) -> *left)
+    else defer (fun once (_ : Unit) -> *right)
+  in pure (value + 1)
+"#,
+    )]);
+    succeeds(fixture.run(
+        r#"
+use generated::__arem_io::unsafe_perform_io;
+let left = 20;
+let right = 41;
+assert_eq!(unsafe_perform_io(generated::choose(true, &left, &right)), 21);
+assert_eq!(unsafe_perform_io(generated::choose(false, &left, &right)), 42);
+"#,
+        true,
+    ));
+}
+
+#[test]
+fn hosted_library_actions_use_std_io_without_running_at_construction() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        "open Std.IO\npub let line message = Std.IO.print_line message",
+    )]);
+    let output = fixture.run(
+        r#"
+let action = generated::line(String::from("deferred"));
+println!("constructed");
+let output: Result<(), std::io::Error> = generated::__arem_io::unsafe_perform_io(action);
+assert!(output.is_ok());
+"#,
+        true,
+    );
+    assert_eq!(output.stdout, b"constructed\ndeferred\n");
+    succeeds(output);
+}
+
+#[test]
 fn bundled_core_library_surfaces_do_not_reference_alloc() {
     let mut fixture = Fixture::new(&[("Main.arem", "")]);
     for module in [
@@ -297,7 +513,7 @@ fn reachable_unsupported_foreign_values_cannot_resolve_to_shadowed_old_functions
         ),
         (
             "Shared.arem",
-            "open Core.IO\npub let operation (value : I32) : I32 = value + 100\npub foreign operation : I32 -> IO<I32> = rust \"std::convert::identity\"",
+            "open Core.IO\npub let operation (value : I32) : I32 = value + 100\npub foreign operation : I32 -> I32 -> IO<I32> = rust \"core::cmp::max\"",
         ),
     ]);
     let error = fixture.emit().unwrap_err();
@@ -663,29 +879,29 @@ fn separately_compiled_library_and_consumer_respect_the_overflow_configuration()
 fn unsupported_checked_features_get_backend_diagnostics() {
     for (source, message) in [
         (
-            "pub let returned (f : I32 -> I32) = f",
+            "pub let returned (f : I32 -> I32 -> I32) = f",
             "higher-order function types",
         ),
         ("pub let answer = 42", "top-level values"),
         (
             "pub let add x y = x + y\npub let partial x = let f = add x in f 1",
-            "partial",
+            "polymorphic local callable values",
         ),
         (
-            "pub let f x = let local y = y + 1 in local x",
-            "local function bindings",
+            "pub let f x = let rec local y = local y in local x",
+            "recursive local function bindings",
         ),
         (
-            "pub let f x = let local = fun y -> y + 1 in local x",
-            "anonymous functions",
+            "pub let f (x : I32) = let local = fun y -> y in local x",
+            "polymorphic local callable values",
         ),
         (
             "pub let add x y = x + y\npub let f x = let alias = add in alias x 1",
             "first-class function values",
         ),
         (
-            "pub let a x = x + 1\npub let f x = (if true then a else a) x",
-            "only named",
+            "pub let choose (f : I32 -> I32 -> I32) (g : I32 -> I32 -> I32) x = (if true then f else g) x 1",
+            "runtime-selected library callables require a single-stage signature",
         ),
         (
             "pub type IO<'a> = IO of (Unit -> 'a)\npub let rec action (x : Unit) : IO<Unit> = action x",
@@ -735,7 +951,12 @@ fn dependency_backend_errors_keep_the_original_source_location() {
     ]);
     let error = fixture.emit().unwrap_err();
     assert!(error.path.ends_with("Shared.arem"));
-    assert!(error.diagnostic.message.contains("anonymous functions"));
+    assert!(
+        error
+            .diagnostic
+            .message
+            .contains("polymorphic local callable values")
+    );
 }
 
 #[test]

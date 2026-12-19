@@ -11,8 +11,8 @@ projections use `Combine.Output<'a>`, with Self as the first argument.
 Generic trait-method executable specialization and explicit pure Rust bridges now
 work. `Core.Ops`, `Core.Clone`, `Core.Cmp.PartialOrd`, and `Core.Cmp.Ord` provide
 initial bridge APIs. [Operator syntax](operators.md) now infers ordinary
-arithmetic/comparison predicates and associated outputs. The generic helper
-examples below still require their capability/supertrait/equality contracts.
+arithmetic/comparison predicates and associated outputs. `Core.Num.Signed`
+and `Core.Cmp.Ord.Ord` provide the capabilities used by the generic helpers.
 
 ## Approved direction
 
@@ -57,13 +57,31 @@ such as `let add x y = x + y` are constrained-polymorphic, retaining independent
 operand types and an associated result. Literal-driven primitive functions still
 use contextual widths and I32/F64 defaults; generic literal conversions remain
 separate work. Core.Cmp and Prelude min/max now use Ord with consuming second
-stages; Core.Num abs/signum remain I32-specific. Both backends emit native Rust arithmetic
+stages; Core.Num and Prelude `abs`/`signum` now infer `Core.Num.Signed`.
+Both backends emit native Rust arithmetic
 trait calls (`core::ops::Add::add`, `Sub::sub`, `Mul::mul`, `Div::div`, and
 `Neg::neg`). For primitive integers these inherit Rust's overflow-check setting;
 floats retain IEEE behavior. Inference uses the ordinary source-defined Core
 bridges, also loading and checking their implementation evidence.
 
-The calls also preserve runtime behavior for literal-only expressions such as
+## Signed magnitude and sign
+
+`open Core.Num (Signed)` makes the capability available for explicit bounds.
+`abs` and `signum` infer `'a -> 'a where 'a: Core.Num.Signed`. Signed
+integer widths and F32/F64 implement it; unsigned types do not.
+Integer `abs` uses native negation when needed: a signed minimum panics with
+overflow checks enabled and wraps to itself with checks disabled. Integer
+`signum` returns −1, 0, or 1 without negating the input.
+
+Float implementations call Rust's inherent `abs`/`signum` methods.
+`abs` clears the sign bit, preserving the remaining bits even for NaN;
+`signum` returns NaN for NaN, −1 for negative zero, and 1 for positive zero.
+The Core.Num Rust-library export exposes the native `Signed` trait; separate
+Rust consumers can implement it for their own types. The emitted Core.Num
+library requires neither `alloc` nor `std`. Separate generic Zero and One traits
+and numeric conversions are outside this capability.
+
+The arithmetic calls also preserve runtime behavior for literal-only expressions such as
 `255u8 + 1`: these compile without suppressing Rust's constant-overflow lints,
 then panic or wrap when evaluated according to the Rust compilation setting.
 Division traps remain runtime panics. Optimized and unoptimized test builds
@@ -84,11 +102,6 @@ rustc --edition=2024 -C overflow-checks=off target/arem_overflow.rs -o target/ar
 Both executables print `Incrementing 255u8` first. The checked build then panics
 with nonzero status; the wrapping build prints `Wrapped to 0u8` and succeeds.
 As with other compiler examples, the emitted `.rs` output path must be new.
-
-Current Core.Num uses comparisons for abs/signum. The approved float behavior
-does not come from mechanically generalizing that implementation: comparison
-branches would mishandle NaN and signed zero. Signed integer abs at the minimum
-value already follows the Rust-profile overflow policy through ordinary negation.
 
 Binding headers accept named trait bounds, not parameterized trait bounds or
 associated-output equalities. Their parameters are checked universally and their
@@ -115,9 +128,9 @@ unchanged; `aremdoc` remains syntax-based.
    specialize them. Generic associated type library APIs remain separate work.
    Operator syntax now infers predicates and preserves associated outputs;
    primitive integers retain the selected profile behavior.
-6. Core.Cmp/Prelude min/max are now Ord-generic, preserving consuming ownership
-   in both backends and tested with separate non-Copy Rust consumers. Migrate
-   abs/signum next; preserve IEEE edge cases and both overflow-check settings.
+6. Core.Cmp/Prelude min/max are Ord-generic; Core.Num/Prelude abs/signum use
+   Signed. Executable and separate Rust-consumer tests cover IEEE edge cases
+   and both overflow-check settings.
 
 ## Still requires design before implementation
 

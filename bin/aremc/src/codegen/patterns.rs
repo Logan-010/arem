@@ -12,12 +12,13 @@ impl Generator<'_> {
         value: &Expr,
         arms: &[MatchArm],
         environment: &Environment,
+        selection: Option<(selection::Selection<'_>, Span)>,
     ) -> Result<String, Diagnostic> {
         let borrowed = matches!(&self.expression_types[&value.span], Type::Named { name, .. } if name == "@ref");
         let value = self.expression(value, environment)?;
         let subject = self.local();
         let mut branches = Vec::new();
-        for arm in arms {
+        for (index, arm) in arms.iter().enumerate() {
             let pattern = self.checked_patterns[&arm.pattern.span].clone();
             let mut local = environment.clone();
             let mut conditions = Vec::new();
@@ -39,12 +40,22 @@ impl Generator<'_> {
             )?;
             let guard = format!(" if {{ {guard} }}");
             let body = self.box_body(&boxes, &local, &arm.body, borrowed, arm.pattern.span)?;
+            let body = if let Some((selection, _)) = selection {
+                selection.branch(format!("{{ {body} }}"), index, arms.len())
+            } else {
+                body
+            };
             branches.push(format!("{pattern}{guard} => {{ {body} }}"));
         }
-        Ok(format!(
+        let matched = format!(
             "{{ let {subject} = {value}; #[allow(unreachable_patterns)] match {subject} {{ {}, _ => unreachable!(\"checked exhaustive Arem match\") }} }}",
             branches.join(", ")
-        ))
+        );
+        if let Some((selection, span)) = selection {
+            self.selected(selection, &matched, span)
+        } else {
+            Ok(matched)
+        }
     }
 
     fn native_pattern(
@@ -96,7 +107,7 @@ impl Generator<'_> {
                     .map(|field| {
                         Ok((
                             export_name(&field.name, span)?,
-                            crate::infer::recursive_edge(&field.ty, nominal),
+                            records::boxed_recursive_field(&field.ty, nominal),
                         ))
                     })
                     .collect::<Result<Vec<_>, Diagnostic>>()?;

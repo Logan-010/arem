@@ -641,6 +641,39 @@ fn opaque_wrappers_and_source_defined_monad_bind_need_no_core_privileges() {
 }
 
 #[test]
+fn executable_calls_a_bounded_helper_with_explicit_concrete_monad_actions() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+open Core.Monad
+open Lift
+type Wrap<'a> = Wrap of 'a
+impl<'a> Monad for Wrap<'a> {
+  type Action<'a> = Wrap<'a>;
+  let pure value = Wrap value;
+  let bind (action : Wrap<'a>) =
+    fun once (next : FnOnce<'a, Wrap<'b>>) -> match action with | Wrap value -> next value
+}
+let wrapped : Monad.Action<Wrap<Unit>, String> = Lift.lift "wrapped"
+let main =
+  let* message = (Lift.sequence (pure "deferred") (fun once text -> pure text)
+                  : Monad.Action<IO<Unit>, String>) in
+  match wrapped with | Wrap text ->
+    let* _ = print_line text in print_line message
+"#,
+    );
+    fixture.write(
+        "Lift.arem",
+        "open Core.Monad\n\
+         pub let lift<'m: Monad, 'a> (value : 'a) : Monad.Action<'m, 'a> = Monad.pure value\n\
+         pub let sequence<'m: Monad, 'a, 'b> (action : Monad.Action<'m, 'a>) \
+         : FnOnce<FnOnce<'a, Monad.Action<'m, 'b>>, Monad.Action<'m, 'b>> = \
+         fun once next -> let* value = action in next value",
+    );
+    fixture.stdout("wrapped\ndeferred\n");
+}
+
+#[test]
 fn opaque_constructors_are_not_available_for_construction_or_matching() {
     let mut fixture = Fixture::new("open Core.IO\nlet main = IO (fun _ -> ())");
     assert!(fixture.emit().unwrap_err().contains("unbound value `IO`"));
@@ -658,6 +691,23 @@ fn foreign_calls_are_deferred_and_nonthrowing_rust_functions_work() {
     // generic identity is a valid owned-argument function with no Result mapping.
     Fixture::new("open Core.IO\nforeign copy : String -> IO<String> = rust \"std::convert::identity\"\nlet main = let* text = copy \"owned\" in print_line text")
         .stdout("owned\n");
+}
+
+#[test]
+fn executable_foreign_calls_carry_generic_native_values() {
+    Fixture::new(
+        r#"
+open Core.IO
+foreign type Maybe<'a> = rust "core::option::Option"
+foreign some : String -> IO<Maybe<String>> = rust "core::option::Option::Some"
+foreign unwrap : Maybe<String> -> IO<String> = rust "core::option::Option::unwrap"
+let main =
+  let* value = some "native generic" in
+  let* text = unwrap value in
+  print_line text
+"#,
+    )
+    .stdout("native generic\n");
 }
 
 #[test]

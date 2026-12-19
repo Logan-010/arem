@@ -131,17 +131,20 @@ impl Parser {
             }
             let item_start = self.position().start;
             let public = self.eat(&TokenKind::Pub);
-            let pure_trait = matches!(self.peek(), Some(TokenKind::Identifier(name)) if name == "pure")
+            let pure_foreign = matches!(self.peek(), Some(TokenKind::Identifier(name)) if name == "pure")
                 && self
                     .tokens
                     .get(self.cursor + 1)
-                    .is_some_and(|token| token.kind == TokenKind::Foreign)
+                    .is_some_and(|token| token.kind == TokenKind::Foreign);
+            let pure_trait = pure_foreign
                 && self
                     .tokens
                     .get(self.cursor + 2)
                     .is_some_and(|token| token.kind == TokenKind::Trait);
-            if pure_trait {
+            if pure_foreign {
                 self.bump()?;
+            }
+            if pure_trait {
                 self.bump()?;
             }
             let foreign_impl = self.peek() == Some(&TokenKind::Foreign)
@@ -150,6 +153,11 @@ impl Parser {
                     .get(self.cursor + 1)
                     .is_some_and(|token| token.kind == TokenKind::Impl);
             if foreign_impl {
+                if pure_foreign {
+                    return Err(
+                        self.error("declare purity on a foreign trait, not its implementation")
+                    );
+                }
                 if public {
                     return Err(self.error("implementations do not take pub"));
                 }
@@ -185,6 +193,9 @@ impl Parser {
                 self.bump()?;
                 let start = item_start;
                 if self.peek() == Some(&TokenKind::Type) {
+                    if pure_foreign {
+                        return Err(self.error("foreign types do not take a purity declaration"));
+                    }
                     let mut declaration = self.type_declaration(true)?;
                     declaration.public = public;
                     declaration.span.start = start;
@@ -201,6 +212,7 @@ impl Parser {
                     let rust = self.string_literal()?;
                     items.push(Item::Foreign(ForeignDeclaration {
                         public,
+                        pure: pure_foreign,
                         name,
                         signature,
                         rust,
@@ -440,9 +452,6 @@ impl Parser {
             None
         };
         let (constructors, rust) = if foreign {
-            if !parameters.is_empty() {
-                return Err(self.error("generic foreign types are not supported yet"));
-            }
             self.expect(&TokenKind::Rust, "rust")?;
             (Vec::new(), Some(self.string_literal()?))
         } else if fields.is_some() {

@@ -142,8 +142,11 @@ Generic records and enums support a [public Rust API](docs/library-data.md),
 including matching, nonopaque constructors, public fields, and consuming updates.
 Recursive layout edges use Box and alloc. Ordinary static traits and pure Rust
 bridges have [native library contracts](docs/library-traits.md). Native callback
-parameters are supported; first-class callable results, generic associated types,
-callable/borrowed field layouts, and IO exports remain unsupported. Hosted
+parameters, single-stage opaque closure results, and
+[generic Rust type mappings](docs/ffi.md#generic-rust-types) are supported.
+Records support [boxed single-stage callable fields](docs/library-data.md#callable-record-fields);
+stored borrowed values still require explicit lifetimes.
+Rust libraries can return [deferred IO actions](docs/ffi.md#exporting-a-deferred-action-to-rust), including actions selected by `if` or `match`. Hosted
 executables still use `--emit-rust-bin`. See [no_std support](docs/no-std.md).
 
 ### Documentation
@@ -218,7 +221,8 @@ cargo run -p aremdoc -- --core Core.Cmp --output target/aremdoc-core-cmp
 
 Comparison helpers `min`/`max` are now [Ord-generic](docs/comparison.md), with
 consuming partial applications; floats require partial comparisons instead.
-Numeric helpers `abs`/`signum` remain I32-specific. Generic `Core.Option` and
+Numeric helpers `abs`/`signum` use [Signed](docs/numeric-traits.md#signed-magnitude-and-sign)
+for signed integers and floats. Generic `Core.Option` and
 `Core.Result` now provide algebraic types and pure helpers. Broader native traits,
 iterators, collections, and concurrency APIs are planned,
 not implemented standard-library parity with Rust. See [Core's scope](Core/README.md).
@@ -241,7 +245,7 @@ design, checked explicit bounds, and inferred ordinary trait predicates. Primiti
 Rust-profile overflow, executable trait specialization, initial source-defined
 Core-to-Rust bridges, and ordinary static library trait contracts are implemented.
 Trait-driven [operator inference](docs/operators.md) and Ord-generic Core.Cmp /
-Prelude min/max now work; broader generic Core.Num helper APIs remain planned.
+Prelude min/max and Signed-generic Core.Num / Prelude abs/signum now work.
 
 [Ordinary static traits](docs/traits.md) now support `Self`, associated types,
 and concrete trait-qualified calls such as `Combine.combine 20i32 22` in typed
@@ -369,7 +373,7 @@ the functions they transitively call. Unused imported functions and entire dead
 implementation modules are omitted, including unused `Core` helpers. All loaded
 source is still type-checked, and strict initializers are never silently discarded.
 
-First-class callable results/data, general partial applications, top-level values, generic associated
+Nested or runtime-selected closure results, callable data, top-level values, generic associated
 type lowering, and IO entry points are not implemented. This produces a **Rust library**, not an
 Arem executable; the Rust consumer above has its own host-side `main`. See
 [backend limits](docs/language.md#initial-native-rust-backend) for details.

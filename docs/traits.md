@@ -23,7 +23,7 @@ let answer = Combine.combine 20i32 22
 See [the runnable example](../examples/Traits.arem), emitted with
 `aremc --emit-rust-bin`. The first-order library backend also supports ordinary
 static [native Rust trait contracts](library-traits.md), including associated
-outputs and pure Rust bridges; generic associated type APIs remain separate work.
+outputs, generic associated types, and pure Rust bridges.
 
 ## Declarations and implementations
 
@@ -160,9 +160,10 @@ Check [the constrained example](../examples/Constrained.arem) with:
 cargo run -p aremc -- --check examples/Constrained.arem
 ```
 
-The first-order Rust library backend emits ordinary static traits and bounds;
-generic associated type library declarations remain unsupported.
-Implementation methods cannot add undeclared generic method bounds, and generic
+The Rust library backend emits ordinary static traits, bounds, and
+[generic associated types](library-traits.md#generic-associated-types-and-monad).
+Implementation methods cannot add undeclared generic method bounds. An explicit
+Monad bound can select `Monad.pure` through its projected result; inferred
 Monad constraints remain deferred. [Operator syntax](operators.md) now infers
 ordinary arithmetic/comparison predicates and associated outputs. Generic
 numeric literal conversions and associated-output equality bounds remain separate

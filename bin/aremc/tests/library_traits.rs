@@ -55,6 +55,9 @@ impl Fixture {
     }
     fn run(&self, source: &str, no_std: bool) {
         succeeds(self.compile(no_std));
+        self.run_consumer(source);
+    }
+    fn run_consumer(&self, source: &str) {
         self.write("consumer.rs", source);
         succeeds(self.rustc(
             "consumer.rs",
@@ -200,19 +203,226 @@ fn concrete_foreign_types_are_exported_as_native_rust_aliases() {
 }
 
 #[test]
-fn unsupported_live_gat_contracts_fail_before_cli_output() {
-    let fixture = Fixture::new("pub trait Family { type Value<'a>; let wrap : 'a -> Value<'a> }");
-    let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
-        .current_dir(&fixture.root)
-        .args(["--emit-rust", "Main.arem", "-o", "generated.rs"])
-        .output()
-        .unwrap();
+fn generic_foreign_types_preserve_nested_native_arguments_for_rust_consumers() {
+    let fixture = Fixture::new(
+        r#"
+open Shapes (Maybe)
+pub foreign type Outcome<'value, 'error> = rust "core::result::Result"
+pub foreign type Owned<'a> = rust "alloc::boxed::Box"
+pub let keep (value : Outcome<Maybe<Owned<'a>>, 'e>) = value
+"#,
+    );
+    fixture.write(
+        "Shapes.arem",
+        r#"pub foreign type Maybe<'a> = rust "core::option::Option""#,
+    );
+    fixture.run(
+        r#"
+struct Payload(String);
+
+fn main() {
+    let owned: traits::Owned<Payload> = Box::new(Payload(String::from("owned")));
+    let value: traits::Outcome<Option<Box<Payload>>, bool> = Ok(Some(owned));
+    assert_eq!(traits::keep(value).unwrap().unwrap().0, "owned");
+    assert_eq!(traits::keep::<i32, _>(Err("error")), Err("error"));
+}
+"#,
+        true,
+    );
+}
+
+#[test]
+fn generic_foreign_type_arity_is_checked_at_both_boundaries() {
+    let declaration = r#"pub foreign type Maybe<'a> = rust "core::option::Option""#;
+    let error =
+        aremc::check(&format!("{declaration}\nlet keep (value : Maybe) = value")).unwrap_err();
+    assert!(error.message.contains("expects 1 type argument"));
+
+    let fixture = Fixture::new(r#"pub foreign type Wrong<'a, 'b> = rust "core::option::Option""#);
+    let output = fixture.compile(true);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Main.arem:1:"), "{stderr}");
-    assert!(stderr.contains("generic associated types"), "{stderr}");
-    assert!(output.stdout.is_empty());
-    assert!(!fixture.root.join("generated.rs").exists());
+    assert!(stderr.contains("E0107"), "{stderr}");
+}
+
+#[test]
+fn associated_type_arguments_follow_rust_trait_arguments() {
+    let fixture = Fixture::new(
+        r#"
+pub trait Wrap<'tag> {
+  type Wrapped<'a, 'b>;
+  type Fixed<'a>;
+  let wrap : Self -> 'a -> 'b -> Wrapped<'a, 'b>;
+  let fixed : Self -> Fixed<'a>
+}
+impl Wrap<I32> for Bool {
+  type Wrapped<'a, 'b> = 'b * 'a;
+  type Fixed<'a> = Bool;
+  let wrap _ first second = (second, first);
+  let fixed value = value
+}
+pub let lift<'s: Wrap<I32>, 'a, 'b> (target : 's) (first : 'a) (second : 'b)
+  : Wrap.Wrapped<'s, I32, 'a, 'b> = Wrap.wrap target first second
+"#,
+    );
+    fixture.run(
+        r#"
+fn main() {
+    let actual: <bool as traits::Wrap<i32>>::Wrapped<String, u8> =
+        traits::lift(true, String::from("owned"), 42u8);
+    assert_eq!(actual, (42, String::from("owned")));
+    assert!(<bool as traits::Wrap<i32>>::fixed::<String>(true));
+}
+"#,
+        true,
+    );
+}
+
+#[test]
+fn bundled_monad_gat_accepts_a_rust_implementation_and_consuming_continuation() {
+    let fixture = Fixture::new("");
+    let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
+        .current_dir(&fixture.root)
+        .args([
+            "--emit-rust",
+            "--no-std",
+            "--bundled",
+            "Core.Monad",
+            "-o",
+            "generated.rs",
+        ])
+        .output()
+        .unwrap();
+    succeeds(output);
+    succeeds(fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=traits"],
+        "libtraits.rlib",
+    ));
+    fixture.run_consumer(
+        r#"
+use traits::Monad;
+
+struct Maybe;
+impl Monad for Maybe {
+    type Action<T> = Option<T>;
+    fn pure<T>(value: T) -> Option<T> { Some(value) }
+    fn bind<A, B, F>(action: Option<A>, next: F) -> Option<B>
+    where F: FnOnce(A) -> Option<B> {
+        action.and_then(next)
+    }
+}
+
+fn main() {
+    let captured = String::from("owned");
+    let action: <Maybe as Monad>::Action<u8> = Maybe::pure(42);
+    assert_eq!(Maybe::bind(action, |value| Some((value, captured))),
+               Some((42, String::from("owned"))));
+}
+"#,
+    );
+}
+
+#[test]
+fn source_family_implementations_export_generic_rust_trait_methods() {
+    let fixture = Fixture::new(
+        r#"
+pub trait Flow {
+  type Action<'a>;
+  let pure : 'a -> Action<'a>;
+  let bind : Action<'a> -> FnOnce<FnOnce<'a, Action<'b>>, Action<'b>>
+}
+pub type Wrap<'a> = Wrap of 'a
+impl<'a> Flow for Wrap<'a> {
+  type Action<'a> = Wrap<'a>;
+  let pure value = Wrap value;
+  let bind (action : Wrap<'a>) =
+    fun once (next : FnOnce<'a, Wrap<'b>>) -> match action with | Wrap value -> next value
+}
+pub let unwrap action = match action with | Wrap value -> value
+"#,
+    );
+    fixture.run(
+        r#"
+use traits::{Flow, Wrap};
+
+fn main() {
+    let action = Wrap::<()>::pure(42);
+    let owned = String::from("owned");
+    let action = Wrap::<bool>::bind(action, |value| Wrap::<()>::pure((value, owned)));
+    assert_eq!(traits::unwrap(action), (42, String::from("owned")));
+}
+"#,
+        true,
+    );
+}
+
+#[test]
+fn rust_consumers_call_explicitly_monad_bounded_library_functions() {
+    let fixture = Fixture::new(
+        r#"
+open Core.Monad
+pub type Wrap<'a> = Wrap of 'a
+impl<'a> Monad for Wrap<'a> {
+  type Action<'a> = Wrap<'a>;
+  let pure value = Wrap value;
+  let bind (action : Wrap<'a>) =
+    fun once (next : FnOnce<'a, Wrap<'b>>) -> match action with | Wrap value -> next value
+}
+pub type Other<'a> = Other of 'a | Missing
+impl<'a> Monad for Other<'a> {
+  type Action<'a> = Other<'a>;
+  let pure value = Other value;
+  let bind (action : Other<'a>) =
+    fun once (next : FnOnce<'a, Other<'b>>) ->
+      match action with | Other value -> next value | Missing -> Missing
+}
+pub let sequence (action : Wrap<'a>) (next : FnOnce<'a, Wrap<'b>>) =
+  let* value = action in next value
+pub let sequence_generic<'m: Monad, 'a, 'b>
+  (action : Monad.Action<'m, 'a>) (next : FnOnce<'a, Monad.Action<'m, 'b>>) =
+  let* value = action in next value
+pub let replace<'m: Monad, 'a, 'b> (action : Monad.Action<'m, 'a>) (value : 'b)
+  : Monad.Action<'m, 'b> =
+  let* _ = action in Monad.pure value
+pub let from_value<'m: Monad, 'a> (value : 'a) : Monad.Action<'m, 'a> =
+  let* lifted = Monad.pure value in
+  let* again = Monad.pure lifted in Monad.pure again
+pub let lift<'m: Monad, 'a> (value : 'a) : Monad.Action<'m, 'a> = Monad.pure value
+pub let build (value : U32) : Monad.Action<Wrap<Unit>, U32> = lift value
+pub let pair<'left: Monad, 'right: Monad, 'a, 'b>
+  (action : Monad.Action<'left, 'a>) (value : 'b)
+  : Monad.Action<'left, 'a> * Monad.Action<'right, 'b> = (action, Monad.pure value)
+pub let unwrap action = match action with | Wrap value -> value
+"#,
+    );
+    fixture.run(
+        r#"
+use traits::{Other, Wrap};
+
+fn main() {
+    let action: Wrap<i32> = traits::lift::<Wrap<()>, _>(42);
+    assert_eq!(traits::unwrap(traits::build(19)), 19);
+    let captured = String::from("owned");
+    let action = traits::sequence_generic::<Wrap<()>, _, _, _>(
+        action, |value| Wrap::Wrap((value, captured)));
+    let action = traits::sequence(action, Wrap::Wrap);
+    assert_eq!(traits::unwrap(action), (42, String::from("owned")));
+    let (left, right) = traits::pair::<Wrap<()>, Other<()>, _, _>(
+        Wrap::Wrap(7u8), String::from("second"));
+    assert_eq!(traits::unwrap(left), 7);
+    let Other::Other(right) =
+        traits::replace::<Other<()>, _, _>(right, String::from("replacement"))
+        else { panic!("present action returned no value"); };
+    assert_eq!(right, "replacement");
+    let absent: Other<String> = traits::sequence_generic::<Other<()>, _, _, _>(
+        Other::<i32>::Missing, |_| panic!("skipped continuation ran"));
+    assert!(matches!(absent, Other::Missing));
+    assert_eq!(traits::unwrap(traits::from_value::<Wrap<()>, _>(19)), 19);
+}
+"#,
+        true,
+    );
 }
 
 #[test]

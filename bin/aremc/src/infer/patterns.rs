@@ -35,27 +35,28 @@ pub(super) struct PendingMatch {
 
 impl CheckedPattern {
     pub(super) fn resolve(self, inferencer: &Inferencer) -> Self {
+        self.map_types(&|ty| inferencer.resolve(ty))
+    }
+
+    pub(crate) fn map_types(self, map: &impl Fn(&Type) -> Type) -> Self {
         match self {
             Self::Tuple(elements) => Self::Tuple(
                 elements
                     .into_iter()
-                    .map(|element| element.resolve(inferencer))
+                    .map(|element| element.map_types(map))
                     .collect(),
             ),
             Self::Record { nominal, fields } => Self::Record {
                 nominal,
                 fields: fields
                     .into_iter()
-                    .map(|field| field.resolve(inferencer))
+                    .map(|field| field.map_types(map))
                     .collect(),
             },
-            Self::Binding { name, ty } => Self::Binding {
-                name,
-                ty: inferencer.resolve(&ty),
-            },
+            Self::Binding { name, ty } => Self::Binding { name, ty: map(&ty) },
             Self::Number { literal, ty } => Self::Number {
                 literal,
-                ty: inferencer.resolve(&ty),
+                ty: map(&ty),
             },
             Self::Constructor {
                 nominal,
@@ -64,7 +65,7 @@ impl CheckedPattern {
             } => Self::Constructor {
                 nominal,
                 variant,
-                payload: payload.map(|pattern| Box::new(pattern.resolve(inferencer))),
+                payload: payload.map(|pattern| Box::new(pattern.map_types(map))),
             },
             pattern => pattern,
         }

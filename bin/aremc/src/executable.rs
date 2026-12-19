@@ -346,13 +346,6 @@ impl Generator<'_> {
                 "{{ let __foreign: {native} = ::std::boxed::Box::new(move |{parameter}: {argument}| {{ {body} }}); __foreign }}"
             ));
         }
-        let Type::Named {
-            arguments: result, ..
-        } = ty
-        else {
-            unreachable!()
-        };
-        let result = &result[0];
         let nullary = arguments.len() == 1
             && matches!(&arguments[0].1,Type::Named { name, .. } if name == "Unit");
         let args = if nullary {
@@ -364,6 +357,25 @@ impl Generator<'_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        if definition.declaration.pure {
+            let (argument, result) = crate::infer::pure_scalar_signature(
+                &self.checked.modules[module].binding_types[&span],
+            )
+            .expect("checked pure scalar signature");
+            return Ok(crate::codegen::pure_scalar_call(
+                &definition.declaration.rust,
+                argument,
+                result,
+                &args,
+            ));
+        }
+        let Type::Named {
+            arguments: result, ..
+        } = ty
+        else {
+            unreachable!()
+        };
+        let result = &result[0];
         let call = format!("{}({args})", definition.declaration.rust);
         let thunk_type = Type::once(
             Type::Named {
@@ -441,9 +453,15 @@ impl Generator<'_> {
             Type::Named { name, .. } if name.starts_with("@native:") => Ok(name[8..].into()),
             Type::Named { name, arguments } if self.checked.entry().types.contains_key(name) => {
                 let definition = &self.checked.entry().types[name];
-                if let Some(rust) = &definition.rust { return Ok(rust.clone()); }
-                let index = self.type_index(name);
                 let arguments = arguments.iter().map(|ty| self.native(module,span,ty)).collect::<Result<Vec<_>,_>>()?;
+                if let Some(rust) = &definition.rust {
+                    return if arguments.is_empty() {
+                        Ok(rust.clone())
+                    } else {
+                        Ok(format!("{rust}<{}>", arguments.join(", ")))
+                    };
+                }
+                let index = self.type_index(name);
                 Ok(format!("__AremType{index}<{}{}>", self.lifetime, if arguments.is_empty() { String::new() } else { format!(", {}", arguments.join(", ")) }))
             }
             Type::Named { name, arguments } if arguments.is_empty() => crate::stdlib::builtin_type(name)
@@ -470,6 +488,17 @@ impl Generator<'_> {
                 captured.insert(
                     format!("@trait_capture:{}", span.start),
                     Symbol::TraitCaptures(method.trait_name.clone()),
+                );
+            }
+        }
+        for (span, target) in &self.checked.modules[module].bind_methods {
+            if *target == crate::infer::BindTarget::Generic
+                && binding.span.start <= span.start
+                && span.end <= binding.span.end
+            {
+                captured.insert(
+                    format!("@trait_capture:{}", span.start),
+                    Symbol::TraitCaptures("Core.Monad.Monad".into()),
                 );
             }
         }
@@ -600,6 +629,15 @@ impl Generator<'_> {
                     &definition.substitutions,
                 );
                 let mut substitutions = definition.substitutions.clone();
+                if let Some(arguments) =
+                    self.checked.modules[module].monad_call_arguments.get(&span)
+                {
+                    substitutions.extend(
+                        arguments
+                            .iter()
+                            .map(|(id, argument)| (*id, argument.clone())),
+                    );
+                }
                 loop {
                     let before = substitutions.clone();
                     let normalized = crate::infer::normalize_type(
@@ -895,7 +933,9 @@ impl Generator<'_> {
                         .entry()
                         .trait_instances
                         .get(&(method.trait_name.clone(), target.clone(), trait_arguments))
-                        .filter(|_| arguments.is_empty())
+                        .filter(|_| {
+                            crate::infer::supported_trait_target(&method.trait_name, arguments)
+                        })
                         .ok_or_else(|| {
                             self.error(
                                 module,
@@ -1016,22 +1056,51 @@ impl Generator<'_> {
                 ..
             } => {
                 let action_ty = self.ty(module, action.span, substitutions);
-                let Type::Named { arguments, .. } = action_ty else {
-                    unreachable!()
+                let Type::Named { name, arguments } = &action_ty else {
+                    return Err(self.error(
+                        module,
+                        span,
+                        "let* specialization requires a concrete action type",
+                    ));
                 };
+                let method =
+                    match &self.checked.modules[module].bind_methods[&span] {
+                        crate::infer::BindTarget::Concrete(method) => method,
+                        crate::infer::BindTarget::Generic => {
+                            let key = ("Core.Monad.Monad".into(), name.clone(), vec![]);
+                            let instance =
+                                self.checked.entry().trait_instances.get(&key).ok_or_else(
+                                    || {
+                                        self.error(
+                                            module,
+                                            span,
+                                            format!(
+                                                "no executable Monad implementation for {action_ty}"
+                                            ),
+                                        )
+                                    },
+                                )?;
+                            &instance.methods["bind"]
+                        }
+                    };
                 let continuation_ty = Type::once(
                     arguments[0].clone(),
                     self.ty(module, body.span, substitutions),
                 );
                 let bind_ty = Type::Function(
-                    Box::new(self.ty(module, action.span, substitutions)),
+                    Box::new(action_ty),
                     Box::new(Type::once(
                         continuation_ty.clone(),
                         self.ty(module, body.span, substitutions),
                     )),
                 );
-                let method = &self.checked.modules[module].bind_methods[&span];
-                let symbol = self.methods[method].clone();
+                let symbol = self.methods.get(method).cloned().ok_or_else(|| {
+                    self.error(
+                        module,
+                        span,
+                        "Monad implementation is not initialized before this use",
+                    )
+                })?;
                 let bind = self.symbol(module, span, &symbol, &bind_ty)?;
                 let action = self.expression(module, action, environment, substitutions)?;
                 let continuation = self.closure(

@@ -12,6 +12,10 @@ fn borrowed_layout(ty: &Type) -> bool {
     }
 }
 
+pub(super) fn boxed_recursive_field(ty: &Type, nominal: &str) -> bool {
+    ty.callable_parts().is_none() && crate::infer::recursive_edge(ty, nominal)
+}
+
 pub(super) struct Record<'a> {
     pub index: usize,
     pub definition: &'a DefinedType,
@@ -97,6 +101,9 @@ pub(super) fn emit(
         let record = &records[&nominal];
         let mut generator = Generator {
             checked,
+            definitions: &BTreeMap::new(),
+            expanding_partials: Vec::new(),
+            partial_error: None,
             module: checked.entry(),
             method_functions: &BTreeMap::new(),
             used_traits: BTreeSet::new(),
@@ -107,6 +114,9 @@ pub(super) fn emit(
             no_std,
             uses_alloc: false,
             uses_callable_contracts: false,
+            uses_callable_selection: false,
+            io_support: io::Support::None,
+            uses_hosted_io: false,
             records,
             used_records: BTreeSet::new(),
             checked_patterns: &checked.entry().checked_patterns,
@@ -188,24 +198,38 @@ pub(super) fn emit(
                 .enumerate()
             {
                 let span = record.declaration.fields.as_ref().unwrap()[index].span;
-                if borrowed_layout(&field.ty) {
-                    return Err(error(
-                        span,
-                        "borrowed record fields require explicit lifetimes and are not supported by the Rust library backend",
-                    ));
-                }
-                let ty = generator.native_type(&field.ty, span)?;
-                let recursive = crate::infer::recursive_edge(&field.ty, &nominal);
+                let parameter_type = if field.ty.callable_parts().is_some() {
+                    if crate::stdlib::by_path(&record.source.path)
+                        .is_some_and(|module| module.name[0] == "Core")
+                    {
+                        return Err(error(
+                            span,
+                            "callable record fields require allocation; define them outside Core",
+                        ));
+                    }
+                    generator.callable_field_type(&field.ty, span)?
+                } else {
+                    if borrowed_layout(&field.ty) {
+                        return Err(error(
+                            span,
+                            "borrowed record fields require explicit lifetimes and are not supported by the Rust library backend",
+                        ));
+                    }
+                    generator.native_type(&field.ty, span)?
+                };
+                let recursive = boxed_recursive_field(&field.ty, &nominal);
                 let ty = if recursive {
                     generator.uses_alloc = true;
-                    format!("::{}::boxed::Box<{ty}>", generator.allocation_crate())
+                    format!(
+                        "::{}::boxed::Box<{parameter_type}>",
+                        generator.allocation_crate()
+                    )
                 } else {
-                    ty
+                    parameter_type.clone()
                 };
                 let name = export_name(&field.name, span)?;
                 let visibility = if field.public { "pub" } else { "pub(crate)" };
                 fields.push(format!("{visibility} {name}: {ty}"));
-                let parameter_type = generator.native_type(&field.ty, span)?;
                 parameters.push(format!("__field{index}: {parameter_type}"));
                 values.push(format!(
                     "{name}: {}",
@@ -255,6 +279,23 @@ pub(super) fn emit(
 }
 
 impl Generator<'_> {
+    fn callable_field_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
+        let Some((argument, result, once)) = callables::single_callable(ty) else {
+            return Err(error(
+                span,
+                "callable record fields require a single-stage signature without callable data or borrowed results",
+            ));
+        };
+        let kind = if once { "FnOnce" } else { "Fn" };
+        let argument = self.native_type(argument, span)?;
+        let result = self.native_type(result, span)?;
+        self.uses_alloc = true;
+        Ok(format!(
+            "::{}::boxed::Box<dyn ::core::ops::{kind}({argument}) -> {result} + 'static>",
+            self.allocation_crate()
+        ))
+    }
+
     pub(super) fn constructor(
         &mut self,
         expression: &Expr,
@@ -342,7 +383,8 @@ impl Generator<'_> {
                 .get(&field.name)
                 .cloned()
                 .map(|value| {
-                    if crate::infer::recursive_edge(&field.ty, name) {
+                    if field.ty.callable_parts().is_some() || boxed_recursive_field(&field.ty, name)
+                    {
                         self.uses_alloc = true;
                         format!("::{}::boxed::Box::new({value})", self.allocation_crate())
                     } else {

@@ -5,6 +5,251 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+#[test]
+fn rust_consumers_call_opaque_closure_exports_without_allocation() {
+    let fixture = Fixture::new(
+        "pub let increment (offset : I32) : I32 -> I32 = fun value -> offset + value\n\
+         pub let own value : FnOnce<Unit, 'a> = fun once _ -> value\n\
+         pub let forward (callback : I32 -> I32) : I32 -> I32 = fun value -> callback value\n\
+         pub let positional (offset : I32) = fun (value : I32) -> offset + value",
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            "fn main() { let add = callables::increment(20); \
+             assert_eq!(add(21), 41); assert_eq!(add(22), 42); \
+             let owned = callables::own(String::from(\"owned\")); assert_eq!(owned(()), \"owned\"); \
+             let text = String::from(\"borrowed\"); \
+             let forwarded = callables::forward(|value| value + text.len() as i32); \
+             assert_eq!(forwarded(34), 42); \
+             assert_eq!(callables::positional(20, 22), 42); }",
+            no_std,
+        );
+    }
+    let rust = fixture.emit(true).unwrap();
+    assert!(rust.contains("impl ::core::ops::Fn(i32) -> i32"));
+    assert!(rust.contains("impl ::core::ops::FnOnce(()) -> T0"));
+    assert!(!rust.contains("extern crate alloc"));
+}
+
+#[test]
+fn exported_closure_factories_run_strict_prefixes_before_returning() {
+    let fixture = Fixture::new(
+        "pub let build (observe : I32 -> I32) = \
+           let offset = observe 1 in fun (value : I32) -> offset + observe value\n\
+         pub let run observe = build observe 41",
+    );
+    fixture.run(
+        "fn main() { let events = std::cell::RefCell::new(Vec::new()); \
+         let callback = |value| { events.borrow_mut().push(value); value }; \
+         let saved = callables::build(callback); assert_eq!(*events.borrow(), [1]); \
+         assert_eq!(saved(41), 42); assert_eq!(saved(42), 43); \
+         assert_eq!(*events.borrow(), [1, 41, 42]); \
+         assert_eq!(callables::run(callback), 42); }",
+        true,
+    );
+}
+
+#[test]
+fn opaque_closure_exports_forward_imported_partials_and_keep_source_calls_curried() {
+    let fixture = Fixture::new(
+        "open Helpers\n\
+         pub let make (offset : I32) : I32 -> I32 = Helpers.add offset\n\
+         pub let run (offset : I32) (value : I32) = make offset value",
+    );
+    fixture.write("Helpers.arem", "pub let add (a : I32) (b : I32) = a + b");
+    fixture.run("fn main() { let saved = callables::make(20); assert_eq!(saved(22), 42); assert_eq!(callables::run(40, 2), 42); }", true);
+}
+
+#[test]
+fn consuming_closure_exports_are_single_use_in_rust_consumers() {
+    let fixture = Fixture::new(
+        "pub let captured value : FnOnce<Unit, 'a> = fun once _ -> value\n\
+         pub let capture_free (_ : Unit) : FnOnce<I32, I32> = fun once value -> value",
+    );
+    succeeds(fixture.compile(true));
+    for source in [
+        "fn main() { let saved = callables::captured(String::from(\"owned\")); let _ = saved(()); let _ = saved(()); }",
+        "fn main() { let saved = callables::capture_free(()); let _ = saved(1); let _ = saved(2); }",
+    ] {
+        let output = fixture.consumer(source);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
+    }
+}
+
+#[test]
+fn reusable_closure_exports_cannot_consume_owned_captures() {
+    let fixture =
+        Fixture::new("pub let invalid (value : String) : Unit -> String = fun _ -> value");
+    let output = fixture.compile(true);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("FnOnce") || stderr.contains("cannot move"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn closure_exports_capture_shared_borrows_without_requiring_static() {
+    let fixture = Fixture::new("pub let read (value : &I32) : Unit -> I32 = fun _ -> *value");
+    fixture.run(
+        "fn main() { let value = 42; let read = callables::read(&value); \
+         assert_eq!(read(()), 42); assert_eq!(read(()), 42); }",
+        true,
+    );
+    let output = fixture.consumer(
+        "fn main() { let read = { let value = 42; callables::read(&value) }; let _ = read(()); }",
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("does not live long enough"));
+}
+
+#[test]
+fn named_partials_evaluate_arguments_once_and_strict_prefixes_in_order() {
+    let fixture = Fixture::new(
+        "let build (observe : I32 -> I32) = \
+           let first = observe 1 in fun (value : I32) -> first + value\n\
+         let combine (a : I32) (b : I32) (c : I32) = a + b + c\n\
+         pub let run (observe : I32 -> I32) (later : I32 -> I32) = \
+           let pair = combine (later 0) in \
+           let finish = pair (later 2) in \
+           let saved = build observe in \
+           let first = saved (later 3) in first + saved 4 + finish 5",
+    );
+    fixture.run(
+        "fn main() { let events = std::cell::RefCell::new(Vec::new()); \
+         let observe = |value| { events.borrow_mut().push(value); value }; \
+         assert_eq!(callables::run(observe, observe), 16); \
+         assert_eq!(*events.borrow(), [0, 2, 1, 3]); }",
+        true,
+    );
+}
+
+#[test]
+fn imported_named_partials_preserve_definition_site_and_reusable_borrows() {
+    let fixture = Fixture::new(
+        "open Helpers\nlet count (value : I32) = value + 100\n\
+         pub let run (callback : I32 -> I32) n = \
+           let saved = Helpers.apply callback in saved n + saved 20",
+    );
+    fixture.write("Helpers.arem", "let count (value : I32) = value + 1\npub let apply (callback : I32 -> I32) value = count (callback value)");
+    fixture.run("fn main() { let owned = String::from(\"a\"); let callback = move |value| value + owned.len() as i32; assert_eq!(callables::run(callback, 18), 42); }", true);
+}
+
+#[test]
+fn consuming_named_partials_move_captures_and_cannot_be_reused() {
+    let source = "let keep value = fun once (_ : Unit) -> value";
+    Fixture::new(&format!(
+        "{source}\npub let run value = let saved = keep value in saved ()"
+    ))
+    .run(
+        "fn main() { assert_eq!(callables::run(String::from(\"owned\")), \"owned\"); }",
+        true,
+    );
+    for invalid in [
+        "pub let run (value : String) = let saved = keep value in let first = saved () in saved ()",
+        "pub let run (value : I32) = let saved = keep value in let first = saved () in saved ()",
+        "pub let run (value : String) = let saved = keep value in (saved (), value)",
+    ] {
+        let fixture = Fixture::new(&format!("{source}\n{invalid}"));
+        let output = fixture.compile(true);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
+    }
+}
+
+#[test]
+fn annotated_generic_partials_preserve_trait_dispatch_and_recursive_calls() {
+    let fixture = Fixture::new(
+        "open Core.Ops (Add)\n\
+         let combine left right = Add.add left right\n\
+         let rec repeat (count : I32) (value : I32) = \
+           if count = 0 then value else repeat (count - 1) (value + 1)\n\
+         pub let number value = let saved : I32 -> I32 = combine 20i32 in saved value\n\
+         pub let float value = let saved : F64 -> F64 = combine 1.0f64 in saved value\n\
+         pub let count value = let saved = repeat 2i32 in saved value",
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            "fn main() { assert_eq!(callables::number(22), 42); \
+             assert_eq!(callables::float(0.5), 1.5); assert_eq!(callables::count(40), 42); }",
+            no_std,
+        );
+    }
+}
+
+#[test]
+fn source_closures_pass_to_callbacks_and_keep_outer_generic_types() {
+    let fixture = Fixture::new(
+        "open Core.Function\npub let tag value = apply (fun owned -> (owned, true)) value\n\
+         pub let increase value = (fun (number : I32) -> number + 1) value\n\
+         pub let own value = apply_once (fun once (_ : Unit) -> value) ()",
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            "fn main() { let (value, flag) = callables::tag(String::from(\"owned\")); \
+             assert_eq!(value, \"owned\"); assert!(flag); assert_eq!(callables::increase(41), 42); \
+             assert_eq!(callables::own(String::from(\"once\")), \"once\"); }",
+            no_std,
+        );
+    }
+    assert!(!fixture.emit(true).unwrap().contains("extern crate alloc"));
+}
+
+#[test]
+fn local_functions_preserve_shadowing_and_curried_stages() {
+    let fixture = Fixture::new(
+        "pub let run (offset : I32) (value : I32) = \
+         let change (number : I32) (extra : I32) = number + extra + offset in \
+         let old = change value in \
+         let change (number : I32) = old number in change 2 + change 3",
+    );
+    fixture.run("fn main() { assert_eq!(callables::run(1, 10), 27); }", true);
+}
+
+#[test]
+fn source_closure_stages_keep_strict_effect_order_at_the_rust_boundary() {
+    let fixture = Fixture::new(
+        "pub let run (observe : I32 -> Unit) (argument : Unit -> I32) = \
+         let left = observe 0 in \
+         let stage = fun once (value : I32) -> \
+           let first = observe 1 in fun once (extra : I32) -> \
+             let second = observe 3 in value + extra in \
+         stage 20 (argument ())",
+    );
+    fixture.run(
+        "fn main() { let events = std::cell::RefCell::new(Vec::new()); \
+         let result = callables::run(|step| events.borrow_mut().push(step), \
+             |()| { events.borrow_mut().push(2); 22 }); \
+         assert_eq!(result, 42); assert_eq!(*events.borrow(), [0, 1, 2, 3]); }",
+        true,
+    );
+}
+
+#[test]
+fn local_once_literals_cannot_be_reused_even_without_owned_captures() {
+    for expression in ["value", "value + offset"] {
+        let fixture = Fixture::new(&format!(
+            "pub let invalid (offset : I32) = \
+             let run = fun once (value : I32) -> {expression} in \
+             let first = run 20 in first + run 22"
+        ));
+        let output = fixture.compile(true);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
+    }
+}
+
+#[test]
+fn reusable_local_functions_cannot_consume_an_owned_capture() {
+    let fixture =
+        Fixture::new("pub let invalid (owned : String) = let run (_ : Unit) = owned in run ()");
+    let output = fixture.compile(true);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("FnOnce"));
+}
+
 struct Fixture {
     root: PathBuf,
 }
@@ -217,10 +462,10 @@ fn rust_once_or_mutable_only_closures_cannot_satisfy_a_reusable_contract() {
 }
 
 #[test]
-fn returned_or_runtime_selected_callable_values_remain_explicit_diagnostics() {
+fn unsupported_callable_shapes_remain_explicit_diagnostics() {
     for source in [
-        "pub let returned (f : I32 -> I32) = f",
-        "pub let choose flag (f : I32 -> I32) (g : I32 -> I32) value = let selected = if flag then f else g in selected value",
+        "pub let returned (f : I32 -> I32 -> I32) = f",
+        "pub let choose flag (f : I32 -> I32 -> I32) (g : I32 -> I32 -> I32) = if flag then f else g",
         "pub let accept (f : (I32 -> I32) -> I32) (g : I32 -> I32) = f g",
         "open Core.Function\nopen Core.Ops (Neg)\npub let run (value : I32) = apply Neg.neg value",
         "open Core.Function\ntrait Step { let step : Self -> Self }\nimpl Step for I32 { let step value = value + 1 }\npub let run (value : I32) = apply Step.step value",
@@ -238,6 +483,97 @@ fn returned_or_runtime_selected_callable_values_remain_explicit_diagnostics() {
         assert!(output.stdout.is_empty());
         assert!(!fixture.root.join("generated.rs").exists());
     }
+}
+
+#[test]
+fn runtime_selected_callables_preserve_native_fn_and_fn_once_contracts() {
+    let fixture = Fixture::new(
+        r#"
+pub let reusable (test : Unit -> Bool) (observe : I32 -> I32) =
+  if test () then
+    let offset = observe 1 in fun (value : &I32) -> *value + offset
+  else
+    let offset = observe 2 in fun (value : &I32) -> *value - offset
+
+pub let consuming tag (first : FnOnce<Unit, 'a>) (second : FnOnce<Unit, 'a>) (fallback : FnOnce<Unit, 'a>) =
+  match tag with
+  | 0i32 -> first
+  | 1i32 -> second
+  | _ -> fallback
+
+pub let apply_selected flag (f : I32 -> I32) (g : I32 -> I32) value =
+  (if flag then f else g) value
+
+pub let twice_selected flag (f : I32 -> I32) (g : I32 -> I32) value =
+  let selected = if flag then f else g in selected (selected value)
+
+pub let select_capture flag owned fallback =
+  if flag then fun once (_ : Unit) -> owned else fun once (_ : Unit) -> fallback
+"#,
+    );
+    let rust = fixture.emit(true).unwrap();
+    assert!(rust.contains("mod __arem_choice"));
+    assert!(!rust.contains("Box<"));
+    assert!(!rust.contains("extern crate alloc"));
+    fixture.run(
+        r#"
+use std::cell::{Cell, RefCell};
+
+fn reused(f: impl Fn(&i32) -> i32) -> (i32, i32) {
+    (f(&20), f(&41))
+}
+
+fn consumed(f: impl FnOnce(()) -> String) -> String {
+    f(())
+}
+
+fn main() {
+    let events = RefCell::new(Vec::new());
+    let trace = &events;
+    let select = |flag| callables::reusable(
+        move |()| { trace.borrow_mut().push(0); flag },
+        move |n| { trace.borrow_mut().push(n); n },
+    );
+    let left = select(true);
+    let right = select(false);
+    assert_eq!(*events.borrow(), [0, 1, 0, 2]);
+    assert_eq!(reused(left), (21, 42));
+    assert_eq!(reused(right), (18, 39));
+    assert_eq!(*events.borrow(), [0, 1, 0, 2]);
+    assert_eq!(callables::apply_selected(false, |x| x - 1, |x| x + 1, 41), 42);
+    assert_eq!(callables::twice_selected(true, |x| x + 1, |x| x - 1, 40), 42);
+
+    let calls = Cell::new(0);
+    for (tag, expected, count) in [(0, "first", 1), (1, "second", 2), (2, "fallback", 2)] {
+        let first = String::from("first");
+        let second = String::from("second");
+        let before = calls.get();
+        let chosen = callables::consuming(
+            tag,
+            |()| { calls.set(calls.get() + 1); first },
+            |()| { calls.set(calls.get() + 1); second },
+            |()| String::from("fallback"),
+        );
+        assert_eq!(calls.get(), before);
+        assert_eq!(consumed(chosen), expected);
+        assert_eq!(calls.get(), count);
+    }
+    assert_eq!(consumed(callables::select_capture(true, String::from("owned"), String::new())), "owned");
+}
+"#,
+        true,
+    );
+    let failure = fixture.consumer(
+        r#"
+fn main() {
+    let chosen = callables::consuming(0, |()| String::new(), |()| String::new(), |()| String::new());
+    let _ = chosen(());
+    let _ = chosen(());
+}
+"#,
+    );
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("moved value"));
 }
 
 #[test]

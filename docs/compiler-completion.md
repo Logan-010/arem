@@ -10,7 +10,8 @@ checker-supported programs already transpile.
 - Added ordinary static native Rust traits and implementations, constrained
   library functions, associated outputs, and pure Rust-trait bridges.
 - Kept foreign implementation evidence live and checked by rustc, even when no
-  exported function calls it. Added native concrete foreign type aliases.
+   exported function calls it. Added native foreign type aliases, including
+   type-only generic mappings in both backends.
 - Added fully applied contiguous returned function literals, preserving explicit
   Fn/FnOnce capture contracts instead of introducing hidden cloning.
 - Added separate Rust-consumer, no_std, ownership-failure, evidence-failure,
@@ -24,6 +25,20 @@ checker-supported programs already transpile.
   Ord bridge, retaining consuming partials and native non-Copy Rust contracts.
 - Added [native Rust callback parameters](library-callables.md), direct/curried
   calls, forwarding, and unary function items without boxing or static lifetimes.
+- Lowered [generic associated types](library-traits.md#generic-associated-types-and-monad)
+  to Rust, including the bundled Monad API and library `let*` for concrete instances.
+- Added explicit Monad-bounded library exports that call `Monad.pure`, verified
+  with separate Rust consumers.
+- Specialized Arem calls to Monad-bounded helpers using explicit concrete
+  `Monad.Action` annotations, including hosted IO and source action families.
+- Added generic `let*` under explicit Monad bounds, with native `FnOnce`
+  continuations in Rust libraries and specialization in hosted executables.
+- Added allocation-free runtime selection of deferred IO actions in Rust
+  libraries, with native Result values verified by a separate consumer.
+- Added allocation-free runtime selection of single-stage library callables,
+  preserving native `Fn` and `FnOnce` contracts.
+- Added boxed single-stage record fields, verifying repeatable `Fn` calls and
+  consuming `FnOnce` moves across the Rust-library boundary.
 
 See [library contracts](library-traits.md) for the supported API and its limits.
 
@@ -37,8 +52,9 @@ are proposals for user approval, not silently adopted language rules.
    an explicit initializer constructs an owned module/program context in source
    dependency order; exports capturing initialized values use that context.
    Context-free first-order pure functions retain their current native Rust APIs.
-   General library IO APIs still need a representation for user-defined
-   callable action types. Rust Result is now an ordinary native return value;
+    Library IO factories return inline thunks and can select actions using
+    `if` or `match`. IO parameters and stored actions still need a general
+    representation. Rust Result is an ordinary native return value;
    the executable backend has no exception channel.
    Proposed repeated initialization creates separate program instances, not
    process-global mutable state. Reusable exports borrow their context; owned
@@ -46,7 +62,7 @@ are proposals for user approval, not silently adopted language rules.
    error-transport contracts need approval before changing generated Rust APIs.
 
 2. **Explicit lifetime syntax.** Borrowed results, callable environments, borrowed
-   record fields, and generic foreign layouts need named relationships. Rust-style
+   record fields, and foreign layouts with lifetime parameters need named relationships. Rust-style
    `&'env T` is a possible reference syntax, but generic lifetime declarations
    must be distinguished from existing OCaml-style type variables such as `'a`.
    One proposal is `lifetime 'env` in generic headers, retaining ordinary `'a`
@@ -70,11 +86,12 @@ are proposals for user approval, not silently adopted language rules.
 
 ## Remaining acceptance work
 
-- Remaining generic Core.Num APIs (operators and Core.Cmp min/max are implemented).
-- First-class callable library results, callable-containing data, partial
+- Separate generic Zero/One and conversion APIs; Signed-generic Core.Num and
+  Prelude abs/signum, operators, and Core.Cmp min/max are implemented.
+- Nested callable library results, broader callable-containing layouts, remaining partial
   application, IO exports, and strict initialization contexts.
-- Generic associated type library lowering, generic Monad constraints, explicit
-  lifetimes, generic foreign types, and the approved polymorphic-value policy.
+- Inferred Monad constraints, explicit lifetimes (including in
+  foreign types), and the approved polymorphic-value policy.
 - A bounded v0.1 language contract and positive/negative compile-and-run tests
   for every promised executable/library feature combination.
 - Full workspace and generated-Rust validation after each milestone. Adding CI

@@ -58,6 +58,30 @@ A named generic helper returning an opaque value can be immediately followed by
 callback calls when that value is a callable at the call site: `identity f value`
 and `apply f first second` preserve the prefix call before following arguments.
 
+Anonymous closures and nonrecursive local functions can be passed to callbacks
+or invoked locally. Their types may refer to enclosing generic parameters, but
+the library does not specialize independently polymorphic local bindings.
+Reusable closures cannot move owned captures out of their bodies. `fun once`
+closures consume even when capture-free or when all captures are Copy.
+
+### Named partial applications
+
+Inside a library function, a statically resolved named function can be
+partially applied and stored or called locally:
+
+```ocaml
+let keep value = fun once (_ : Unit) -> value
+pub let run value =
+  let saved = keep value in
+  saved ()
+```
+
+Arguments and strict initializer prefixes run at their original curry stages,
+once per application. Imports keep their definition-site names. A reusable
+partial can own a Rust callback and borrow it on repeated calls; a consuming
+partial moves its captures and may be invoked only once. No boxing is required.
+Local generic partials may need annotations to select a single checked type.
+
 Fully applied Core.Function combinators now emit as Rust-library APIs, as do
 Core.Option's higher-order map/and_then helpers. Their native Rust callback
 bounds preserve their existing inferred or annotated kinds; this milestone does
@@ -65,27 +89,65 @@ not change a reusable source callback into FnOnce merely because one path calls
 it only once.
 
 Pure Rust callbacks return values directly, including native Rust `Result` when
-the result type calls for it. General IO exports and effectful source functions
-remain unsupported in this backend. A Rust callback's Fn bound is not a purity
+the result type calls for it. [IO action exports](ffi.md#exporting-a-deferred-action-to-rust)
+use a separate inline-thunk representation. A Rust callback's Fn bound is not a purity
 proof: Rust hosts must honor Arem's purity contract. Rust panics remain panics.
+
+## Returning closures from Rust-library exports
+
+A function can return a single-stage closure using Rust's `impl Fn` or
+`impl FnOnce`. This works in hosted and `no_std` libraries without boxing.
+
+```ocaml
+pub let increment (offset : I32) : I32 -> I32 = fun value -> offset + value
+pub let keep value : FnOnce<Unit, 'a> = fun once _ -> value
+```
+
+Rust callers use `increment(1)(41)` or save the result for reuse. Calling
+`keep(value)` transfers ownership to the returned closure, which can be called
+once even when `value` is Copy. Captures may borrow from the caller for an
+ordinary Rust lifetime. Rust rejects an escaping borrow and rejects an `Fn`
+closure that moves an owned capture out.
+
+A callable result annotation preserves a separate return stage where a
+contiguous literal would otherwise be uncurried. Unannotated contiguous
+literals keep their positional Rust API. If a strict prefix must run before a
+closure is returned, the compiler can infer the return stage; that prefix runs
+during the factory call. Arem calls still use standard curried syntax.
+
+### Selecting a callable
+
+An `if` or `match` can select a single-stage callable. All branches must have
+the same Arem signature and callable kind, but their native Rust closure
+types and captures can differ.
+
+```ocaml
+pub let choose flag (first : I32 -> I32) (second : I32 -> I32) =
+  if flag then first else second
+```
+
+The condition or scrutinee, guards, and the chosen branch's construction
+evaluate before the call. The compiler stores the selected callable in an inline
+enum. The returned `Fn` borrows it on each call; the returned `FnOnce` consumes
+it. The selected value can also be bound or called locally.
 
 ## Remaining limits
 
-- Arem signatures explicitly exposing callable results/data, and runtime merging of
-  different callable values still need a library representation. Calling different
-  callbacks in scalar-result branches is supported; selecting a callback value
-  first and then calling it receives a diagnostic.
+- [Single-stage record fields](library-data.md#callable-record-fields) use boxed
+  storage. Nested callable returns, standalone explicit borrowed callback
+  outputs, and runtime selection of multi-stage callables still lack a library
+  representation.
   Ordinary opaque Rust type parameters may still carry Rust callable values;
   this does not create a first-class structural Arem callable representation.
-- Explicit callbacks taking callable arguments, native trait method callback
+- Closures returned by exports cannot take callable arguments. Native trait method callback
   contracts, and borrowed callable layouts remain separate work.
 - Curried named function values and first-class trait methods/constructors still
   need adapters. Fully apply them or forward a method through a unary function.
 - Local polymorphic callable aliases need concrete annotations; library emission
   does not replay their initializer or invent higher-rank parameters.
-- Anonymous/local source functions and general library partial applications are
-  not enabled. Contiguous returned source literals can still be fully applied
-  through the existing uncurrying support.
+- Recursive local functions, cyclic partial expansion, and partials whose
+  remaining parameters require a first-class callable layout are not enabled.
+  Fully applied exports retain their positional Rust ABI.
 
 Tests: `bin/aremc/tests/library_callables.rs` compiles separate hosted/no_std Rust
 consumers, whole bundled Core.Function/Core.Option libraries, native ownership

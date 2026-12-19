@@ -181,7 +181,10 @@ fn explicit_type_parameters_cannot_specialize_merge_or_escape_the_header() {
         ),
         ("let bad<'a> (x : 'a) = x + 1", "undeclared trait bound"),
         ("let bad<'a> x = x", "unused or constrained"),
-        ("let bad<'a> (x : 'a) = abs x", "cannot specialize"),
+        (
+            "let fixed (x : I32) = x\nlet bad<'a> (x : 'a) = fixed x",
+            "cannot specialize",
+        ),
         (
             "let outer captured = let inner<'a> (value : 'a) : 'a = captured in inner",
             "captured monomorphic",
@@ -261,6 +264,52 @@ fn generic_associated_projection_arguments_follow_self() {
             .ty
             .to_string()
             .ends_with("Option<String>")
+    );
+}
+
+#[test]
+fn generic_let_bind_requires_one_explicit_action_family() {
+    rejects(
+        "open Core.Monad\nlet bad<'m, 'a> (action : Monad.Action<'m, 'a>) = let* x = action in Monad.pure x",
+        "generic let* requires an explicit Monad bound",
+    );
+    rejects(
+        "open Core.Monad\nlet bad<'m: Monad, 'a> (action : Monad.Action<'m, 'a>) = let* x = action in x",
+        "generic let* continuation must return a Monad.Action",
+    );
+    rejects(
+        "open Core.Monad\nlet bad<'m: Monad, 'n: Monad, 'a> \
+         (action : Monad.Action<'m, 'a>) (next : Monad.Action<'n, 'a>) = let* _ = action in next",
+        "cannot prove associated type equality",
+    );
+}
+
+#[test]
+fn monad_projection_context_requires_explicit_evidence_and_keeps_types_distinct() {
+    rejects(
+        "open Core.Monad\nlet lift value = Monad.pure value",
+        "ambiguous trait constraint",
+    );
+    rejects(
+        "open Core.Monad\nlet lift<'m, 'a> (value : 'a) : Monad.Action<'m, 'a> = Monad.pure value",
+        "cannot prove associated type equality",
+    );
+    rejects(
+        "open Core.Monad\nlet convert<'m: Monad, 'n: Monad, 'a> (action : Monad.Action<'m, 'a>) : Monad.Action<'n, 'a> = action",
+        "cannot prove associated type equality",
+    );
+    rejects(
+        "open Core.Monad\nlet convert<'m: Monad, 'a, 'b> (value : 'a) : Monad.Action<'m, 'b> = Monad.pure value",
+        "cannot prove associated type equality",
+    );
+    let lift = "open Core.IO\nopen Core.Monad\nlet lift<'m: Monad, 'a> (value : 'a) : Monad.Action<'m, 'a> = Monad.pure value\n";
+    rejects(
+        &format!("{lift}let action : IO<I32> = lift 1i32"),
+        "cannot prove associated type equality",
+    );
+    rejects(
+        &format!("{lift}let action : Monad.Action<IO<Unit>, Bool> = lift 1i32"),
+        "cannot unify I32 with Bool",
     );
 }
 

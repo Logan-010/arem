@@ -124,6 +124,7 @@ pub enum PatternLiteral {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignDeclaration {
     pub public: bool,
+    pub pure: bool,
     pub name: String,
     pub signature: Type,
     pub rust: String,

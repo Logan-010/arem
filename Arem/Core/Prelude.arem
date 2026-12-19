@@ -16,8 +16,8 @@ pub let min left = fun once right -> Core.Cmp.min left right
 (** Consumes two totally ordered values and returns the larger one. See Core.Cmp.max. *)
 pub let max left = fun once right -> Core.Cmp.max left right
 
-(** Returns the absolute integer value. See Core.Num.abs. *)
-pub let abs (value : I32) : I32 = Core.Num.abs value
+(** Returns the absolute value of a signed number. See Core.Num.abs. *)
+pub let abs value = Core.Num.abs value
 
-(** Returns the integer's sign. See Core.Num.signum. *)
-pub let signum (value : I32) : I32 = Core.Num.signum value
+(** Returns a signed number's sign. See Core.Num.signum. *)
+pub let signum value = Core.Num.signum value

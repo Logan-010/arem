@@ -102,7 +102,10 @@ impl Generator<'_> {
                         name,
                         arguments: target_arguments,
                     } = target
-                        && target_arguments.is_empty()
+                        && crate::infer::supported_trait_target(
+                            &method.trait_name,
+                            &target_arguments,
+                        )
                         && let Some(instance) = self.checked.entry().trait_instances.get(&(
                             method.trait_name.clone(),
                             name.clone(),

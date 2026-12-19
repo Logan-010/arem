@@ -3,7 +3,8 @@
 //!
 //! Ordinary trait predicates and qualified associated projections are inferred.
 //! Pure Rust trait bridges and contextual callable signatures are checked;
-//! generic Monad constraints and automatic Rust imports remain deferred.
+//! Explicit Monad bounds can select `Monad.pure` through an action projection.
+//! Inferred Monad constraints and automatic Rust imports remain deferred.
 //! In particular, an unknown name never acquires a guessed type.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,8 +26,10 @@ mod records;
 mod traits;
 pub use declarations::{DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition};
 pub use patterns::CheckedPattern;
-pub(crate) use traits::expand_aliases as expand_trait_aliases;
 pub use traits::{TraitInstance, TypeAlias, normalize_type};
+pub(crate) use traits::{
+    expand_aliases as expand_trait_aliases, monad_action_parts, supported_trait_target,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
@@ -180,6 +183,22 @@ pub(crate) fn recursive_edge(ty: &Type, nominal: &str) -> bool {
     declarations::contains_named(ty, nominal)
 }
 
+pub(crate) fn pure_scalar_signature(ty: &Type) -> Option<(&'static str, &'static str)> {
+    fn scalar(ty: &Type) -> Option<&'static str> {
+        let Type::Named { name, arguments } = ty else {
+            return None;
+        };
+        if !arguments.is_empty() || name == "String" {
+            return None;
+        }
+        crate::stdlib::builtin_type(name)?.native_rust
+    }
+    let Type::Function(argument, result) = ty else {
+        return None;
+    };
+    Some((scalar(argument)?, scalar(result)?))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedBinding {
     pub public: bool,
@@ -241,11 +260,19 @@ pub struct CheckedModule {
     pub type_exports: BTreeMap<String, String>,
     pub type_names: BTreeMap<Span, String>,
     pub trait_exports: BTreeMap<String, String>,
-    pub bind_methods: BTreeMap<Span, MethodRef>,
+    pub bind_methods: BTreeMap<Span, BindTarget>,
     pub trait_methods: BTreeMap<Span, MethodRef>,
     pub generic_trait_methods: BTreeMap<Span, GenericTraitMethod>,
     pub traits: BTreeMap<String, TraitDefinition>,
     pub trait_instances: BTreeMap<(String, String, Vec<Type>), TraitInstance>,
+    /// Call-site Self substitutions that are erased when Action is normalized.
+    pub(crate) monad_call_arguments: BTreeMap<Span, BTreeMap<u32, Type>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BindTarget {
+    Concrete(MethodRef),
+    Generic,
 }
 
 #[derive(Clone)]
@@ -338,9 +365,10 @@ struct Inferencer {
     trait_scope: BTreeMap<String, String>,
     traits: BTreeMap<String, TraitDefinition>,
     instances: Vec<MonadInstance>,
-    bind_methods: BTreeMap<Span, MethodRef>,
+    bind_methods: BTreeMap<Span, BindTarget>,
     type_names: BTreeMap<Span, String>,
     trait_instances: BTreeMap<(String, String, Vec<Type>), traits::TraitInstance>,
+    monad_call_arguments: BTreeMap<Span, BTreeMap<u32, Type>>,
     implemented_traits: BTreeSet<(String, String, Vec<Type>)>,
     associated_aliases: BTreeMap<String, traits::TypeAlias>,
     pending_trait_methods: Vec<traits::PendingMethod>,
@@ -363,15 +391,25 @@ impl Inferencer {
     }
 
     fn resolve(&self, ty: &Type) -> Type {
+        self.resolve_type(ty, false)
+    }
+
+    fn resolve_type(&self, ty: &Type, preserve_monad_action: bool) -> Type {
         match ty {
-            Type::Variable(id) => self
-                .substitutions
-                .get(id)
-                .map_or_else(|| ty.clone(), |ty| self.resolve(ty)),
+            Type::Variable(id) => self.substitutions.get(id).map_or_else(
+                || ty.clone(),
+                |ty| self.resolve_type(ty, preserve_monad_action),
+            ),
             Type::Named { name, arguments } => {
-                let arguments: Vec<_> = arguments.iter().map(|ty| self.resolve(ty)).collect();
-                if let Some(expanded) = self.expand_projection(name, &arguments) {
-                    self.resolve(&expanded)
+                let arguments: Vec<_> = arguments
+                    .iter()
+                    .map(|ty| self.resolve_type(ty, preserve_monad_action))
+                    .collect();
+                if !(preserve_monad_action
+                    && traits::projection_parts(name) == Some(("Core.Monad.Monad", "Action")))
+                    && let Some(expanded) = self.expand_projection(name, &arguments)
+                {
+                    self.resolve_type(&expanded, preserve_monad_action)
                 } else {
                     Type::Named {
                         name: name.clone(),
@@ -379,9 +417,10 @@ impl Inferencer {
                     }
                 }
             }
-            Type::Function(argument, result) => {
-                Type::function(self.resolve(argument), self.resolve(result))
-            }
+            Type::Function(argument, result) => Type::function(
+                self.resolve_type(argument, preserve_monad_action),
+                self.resolve_type(result, preserve_monad_action),
+            ),
         }
     }
 
@@ -399,8 +438,10 @@ impl Inferencer {
     fn unify(&mut self, left: &Type, right: &Type, span: Span) -> Result<(), Diagnostic> {
         self.primitive_output_context(&self.resolve(left), &self.resolve(right), span)?;
         self.primitive_output_context(&self.resolve(right), &self.resolve(left), span)?;
-        let left = self.resolve(left);
-        let right = self.resolve(right);
+        // Keep the Self written in a Monad.Action annotation until call
+        // evidence is selected; normalization erases it from the action type.
+        let left = self.resolve_type(left, true);
+        let right = self.resolve_type(right, true);
         if left == right {
             return Ok(());
         }
@@ -421,7 +462,7 @@ impl Inferencer {
                         format!("infinite type: a type variable occurs within {ty}"),
                     ));
                 }
-                self.numeric_binding(*id, ty, span)?;
+                self.numeric_binding(*id, &self.resolve(ty), span)?;
                 self.substitutions.insert(*id, ty.clone());
                 Ok(())
             }
@@ -495,12 +536,26 @@ impl Inferencer {
     }
 
     fn instantiate(&mut self, scheme: &Scheme) -> Type {
+        self.instantiate_at(scheme, None)
+    }
+
+    fn instantiate_at(&mut self, scheme: &Scheme, span: Option<Span>) -> Type {
         let replacements: BTreeMap<_, _> = scheme
             .variables
             .iter()
             .map(|id| (*id, self.fresh()))
             .collect();
         for predicate in &scheme.predicates {
+            let self_type = self.resolve(&predicate.self_type);
+            if predicate.trait_name == "Core.Monad.Monad"
+                && let (Some(span), Type::Variable(id)) = (span, &self_type)
+                && let Some(argument) = replacements.get(id)
+            {
+                self.monad_call_arguments
+                    .entry(span)
+                    .or_default()
+                    .insert(*id, argument.clone());
+            }
             self.obligations.push(traits::Obligation {
                 predicate: Predicate {
                     trait_name: predicate.trait_name.clone(),
@@ -509,9 +564,9 @@ impl Inferencer {
                         .iter()
                         .map(|ty| self.resolve(ty).replace(&replacements))
                         .collect(),
-                    self_type: self.resolve(&predicate.self_type).replace(&replacements),
+                    self_type: self_type.replace(&replacements),
                 },
-                span: Span { start: 0, end: 0 },
+                span: span.unwrap_or(Span { start: 0, end: 0 }),
             });
         }
         self.resolve(&scheme.ty).replace(&replacements)
@@ -773,6 +828,18 @@ impl Inferencer {
             .into_iter()
             .map(|(span, ty)| (span, self.resolve(&ty)))
             .collect();
+        let monad_call_arguments = std::mem::take(&mut self.monad_call_arguments)
+            .into_iter()
+            .map(|(span, arguments)| {
+                (
+                    span,
+                    arguments
+                        .into_iter()
+                        .map(|(id, argument)| (id, self.resolve(&argument)))
+                        .collect(),
+                )
+            })
+            .collect();
         let checked_patterns = std::mem::take(&mut self.checked_patterns)
             .into_iter()
             .map(|(span, pattern)| (span, pattern.resolve(self)))
@@ -794,6 +861,7 @@ impl Inferencer {
                 generic_trait_methods: std::mem::take(&mut self.generic_trait_methods),
                 traits: self.traits.clone(),
                 trait_instances: self.trait_instances.clone(),
+                monad_call_arguments,
             },
             exports,
         ))
@@ -1050,12 +1118,7 @@ impl Inferencer {
             ExprKind::Name(path) => {
                 let name = path.join(".");
                 if let Some(scheme) = environment.get(&name) {
-                    let start = self.obligations.len();
-                    let ty = self.instantiate(scheme);
-                    for obligation in &mut self.obligations[start..] {
-                        obligation.span = span;
-                    }
-                    Ok(ty)
+                    Ok(self.instantiate_at(scheme, Some(span)))
                 } else {
                     self.trait_method(path, span)
                 }
@@ -1117,6 +1180,50 @@ impl Inferencer {
                 let parameter_ty =
                     self.parameters(&mut local, std::slice::from_ref(parameter), annotations)?;
                 self.unify(&value, &parameter_ty[0], parameter.span)?;
+                let action_ty = self.resolve(&action_ty);
+                if let Some((action_self, input)) = monad_action_parts(&action_ty) {
+                    let context = expected.map(|ty| self.resolve(ty));
+                    let context = context.as_ref().and_then(monad_action_parts);
+                    let target = if self.has_monad_bound(action_self) {
+                        action_self
+                    } else if let Some((target, _)) = context
+                        && self.has_monad_bound(target)
+                    {
+                        target
+                    } else {
+                        return Err(self.error(
+                            span,
+                            "generic let* requires an explicit Monad bound for its action family",
+                        ));
+                    };
+                    let action_family = |payload: &Type| Type::Named {
+                        name: traits::projection_name("Core.Monad.Monad", "Action"),
+                        arguments: vec![target.clone(), payload.clone()],
+                    };
+                    self.unify(&value, input, parameter.span)?;
+                    self.unify(&action_ty, &action_family(input), action.span)?;
+                    let result_context = context.map(|(_, output)| action_family(output));
+                    let body_type = self.expression_in_context(
+                        &local,
+                        body,
+                        annotations,
+                        result_context.as_ref(),
+                    )?;
+                    let body_type = self.resolve(&body_type);
+                    let Some((_, output)) =
+                        monad_action_parts(result_context.as_ref().unwrap_or(&body_type))
+                    else {
+                        return Err(self.error(
+                            body.span,
+                            "generic let* continuation must return a Monad.Action",
+                        ));
+                    };
+                    let result = action_family(output);
+                    self.unify(&body_type, &result, body.span)?;
+                    self.bind_methods.insert(span, BindTarget::Generic);
+                    self.expression_types.insert(span, result.clone());
+                    return Ok(result);
+                }
                 let result = self.expression(&local, body, annotations)?;
                 let output = self.fresh();
                 let instance = self.select_monad(&action_ty, &result, span)?;
@@ -1141,7 +1248,8 @@ impl Inferencer {
                     Type::once(Type::once(value, result_type.clone()), result_type),
                 );
                 self.unify(&method, &expected, span)?;
-                self.bind_methods.insert(span, instance.bind);
+                self.bind_methods
+                    .insert(span, BindTarget::Concrete(instance.bind));
                 Ok(self.resolve(&result))
             }
             ExprKind::Match { value, arms } => {

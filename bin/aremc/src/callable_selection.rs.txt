@@ -1,0 +1,39 @@
+pub(crate) struct Callable<F>(pub(crate) F);
+
+pub(crate) trait Call<A, B> {
+    fn call(&self, argument: A) -> B;
+}
+
+impl<A, B, F: Fn(A) -> B> Call<A, B> for Callable<F> {
+    fn call(&self, argument: A) -> B {
+        (self.0)(argument)
+    }
+}
+
+impl<A, B, L: Call<A, B>, R: Call<A, B>> Call<A, B> for Choice<L, R> {
+    fn call(&self, argument: A) -> B {
+        match self {
+            Self::Left(callable) => callable.call(argument),
+            Self::Right(callable) => callable.call(argument),
+        }
+    }
+}
+
+pub(crate) trait CallOnce<A, B> {
+    fn call_once(self, argument: A) -> B;
+}
+
+impl<A, B, F: FnOnce(A) -> B> CallOnce<A, B> for Callable<F> {
+    fn call_once(self, argument: A) -> B {
+        (self.0)(argument)
+    }
+}
+
+impl<A, B, L: CallOnce<A, B>, R: CallOnce<A, B>> CallOnce<A, B> for Choice<L, R> {
+    fn call_once(self, argument: A) -> B {
+        match self {
+            Self::Left(callable) => callable.call_once(argument),
+            Self::Right(callable) => callable.call_once(argument),
+        }
+    }
+}

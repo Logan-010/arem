@@ -223,8 +223,8 @@ fn unsupported_record_layouts_produce_source_diagnostics_not_rust_errors() {
             "borrowed record fields",
         ),
         (
-            "pub type Callback = { pub function: I32 -> I32 }",
-            "higher-order function types",
+            "pub type Callback = { pub function: I32 -> I32 -> I32 }",
+            "callable record fields require a single-stage signature",
         ),
     ] {
         let fixture = Fixture::new(source);
@@ -274,7 +274,7 @@ fn unsupported_live_dependency_layout_reports_its_original_field_location() {
         Fixture::new("open Library\npub let extract (value : Library.Bad) : I32 = value.number");
     fixture.write(
         "Library.arem",
-        "pub type Bad = { pub number: I32;\n pub function: I32 -> I32 }",
+        "pub type Bad = { pub number: I32;\n pub function: I32 -> I32 -> I32 }",
     );
     let error = fixture.emit(true).unwrap_err();
     assert!(error.path.ends_with("Library.arem"));
@@ -282,11 +282,77 @@ fn unsupported_live_dependency_layout_reports_its_original_field_location() {
         error
             .diagnostic
             .message
-            .contains("higher-order function types")
+            .contains("callable record fields require a single-stage signature")
     );
     assert!(
         error.source.as_ref().unwrap()[error.diagnostic.span.start..].starts_with("pub function")
     );
+}
+
+#[test]
+fn callable_record_fields_preserve_reuse_and_consumption_across_the_rust_boundary() {
+    let fixture = Fixture::new(
+        r#"
+pub type Callbacks = {
+  pub repeat: I32 -> I32;
+  pub take: FnOnce<Unit, String>
+}
+
+pub type Read<'a> = { pub call: &'a -> I32 }
+
+pub let reader (_ : Unit) : Read<I32> = { call = fun value -> *value }
+
+pub let make (offset : I32) (text : String) : Callbacks =
+  { repeat = fun value -> value + offset; take = fun once _ -> text }
+
+pub let repeat_twice (callbacks : &Callbacks) (value : I32) =
+  ( *callbacks.repeat) (( *callbacks.repeat) value)
+
+pub let take (callbacks : Callbacks) = callbacks.take ()
+
+pub let replace (callbacks : Callbacks) (offset : I32) : Callbacks =
+  { callbacks with repeat = if offset = 0 then (fun value -> value) else (fun value -> value + offset) }
+
+pub let take_by_match (callbacks : Callbacks) =
+  match callbacks with | { take = action } -> action ()
+"#,
+    );
+    let consumer = r#"
+fn main() {
+    let built = records::make(1, String::from("owned"));
+    assert_eq!((built.repeat)(40), 41);
+    assert_eq!((built.repeat)(41), 42);
+    assert_eq!(records::repeat_twice(&built, 40), 42);
+    let updated = records::replace(built, 2);
+    assert_eq!((updated.repeat)(40), 42);
+    assert_eq!((updated.take)(()), "owned");
+    assert_eq!((updated.repeat)(20), 22);
+
+    let external = String::from("from Rust");
+    let built = records::Callbacks::new(Box::new(|value| value * 2), Box::new(move |()| external));
+    assert_eq!(records::repeat_twice(&built, 10), 40);
+    assert_eq!(records::take_by_match(built), "from Rust");
+    assert_eq!(records::take(records::make(7, String::from("moved"))), "moved");
+
+    let reader = records::Read::<i32>::new(Box::new(|value| *value));
+    assert_eq!((reader.call)(&41), 41);
+    assert_eq!((reader.call)(&42), 42);
+    assert_eq!((records::reader(()).call)(&44), 44);
+}
+"#;
+    fixture.run(consumer, true);
+    fixture.run(consumer, false);
+    let output = fixture.consumer(
+        r#"
+fn main() {
+    let built = records::make(1, String::from("owned"));
+    let _ = (built.take)(());
+    let _ = (built.take)(());
+}
+"#,
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
 }
 
 #[test]

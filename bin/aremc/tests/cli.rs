@@ -38,7 +38,7 @@ fn library_record_cli_emits_portable_types_and_refuses_to_overwrite() {
 #[test]
 fn unsupported_record_layouts_do_not_write_library_output() {
     for source in [
-        "pub type Callback = { pub function: I32 -> I32 }",
+        "pub type Callback = { pub function: I32 -> I32 -> I32 }",
         "pub type Borrowed = { pub value: &String }",
     ] {
         let fixture = Fixture::new(source);
@@ -127,7 +127,7 @@ fn reachable_foreign_library_errors_create_no_output_and_report_the_declaration(
     );
     fixture.write(
         "Shared.arem",
-        "open Core.IO\npub foreign call : I32 -> IO<I32> = rust \"std::convert::identity\"",
+        "open Core.IO\npub foreign call : I32 -> I32 -> IO<I32> = rust \"core::cmp::max\"",
     );
     let output = fixture.command(&["--emit-rust", "Example.arem", "-o", "generated.rs"]);
     assert!(!output.status.success());
@@ -443,7 +443,7 @@ fn emission_writes_new_files_but_refuses_to_overwrite_existing_output() {
 fn frontend_and_backend_errors_do_not_create_output_or_print_partial_rust() {
     for source in [
         "let bad (x : I32) = x + true",
-        "pub let returned (function : I32 -> I32) = function",
+        "pub let returned (function : I32 -> I32 -> I32) = function",
     ] {
         let mut fixture = Fixture::new(source);
         fixture.extra_files.push(fixture.root.join("generated.rs"));
@@ -493,7 +493,7 @@ fn core_prelude_checks_and_emits_without_any_local_core_files() {
     );
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "magnitude : I32 -> I32\nat_least_zero : I32 -> I32\nis_nonzero : I32 -> Bool\n"
+        "magnitude : 'a -> 'a where 'a: Core.Num.Signed\nat_least_zero : I32 -> I32\nis_nonzero : I32 -> Bool\n"
     );
     let emitted = fixture.command(&["--emit-rust", "Example.arem"]);
     assert!(

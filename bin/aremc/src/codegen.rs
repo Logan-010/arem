@@ -14,8 +14,10 @@ use crate::project::{CheckedProject, ProjectError, SourceModule};
 use crate::syntax::{Binding, Expr, ExprKind, Item};
 
 mod callables;
+mod io;
 mod patterns;
 mod records;
+mod selection;
 mod traits;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -37,9 +39,22 @@ impl Function {
 #[derive(Clone)]
 enum Symbol {
     Function(Function),
+    PureForeign {
+        rust: String,
+        argument: &'static str,
+        result: &'static str,
+        span: Span,
+    },
     Local(String),
-    Unsupported(UnsupportedDeclaration),
-    Constructor { nominal: String, variant: usize },
+    DeferredForeign {
+        rust: String,
+        declaration: UnsupportedDeclaration,
+    },
+    IoHelper(io::Helper),
+    Constructor {
+        nominal: String,
+        variant: usize,
+    },
 }
 
 #[derive(Clone)]
@@ -48,8 +63,7 @@ struct UnsupportedDeclaration {
     span: Span,
 }
 
-const DECLARATION_LIMIT: &str =
-    "type, trait, and foreign declaration emission currently requires --emit-rust-bin";
+const DECLARATION_LIMIT: &str = "exporting an effectful foreign declaration directly or using it as a first-class value requires --emit-rust-bin; fully apply it inside a library function";
 
 type Environment = BTreeMap<String, Symbol>;
 type Exports = BTreeMap<String, Symbol>;
@@ -223,18 +237,41 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             public_foreign_types.push((
                                 export_name(&declaration.name, declaration.span)?,
                                 declaration.rust.clone().unwrap(),
+                                declaration.parameters.len(),
                             ));
                         }
                     }
-                    Item::Type(_) | Item::Foreign(_) if path == &checked.project.entry => {
+                    Item::Foreign(declaration) if declaration.pure => {
+                        let (argument, result) =
+                            crate::infer::pure_scalar_signature(&signatures[&declaration.span].ty)
+                                .expect("checked pure scalar signature");
+                        let symbol = Symbol::PureForeign {
+                            rust: declaration.rust.clone(),
+                            argument,
+                            result,
+                            span: declaration.span,
+                        };
+                        environment.insert(declaration.name.clone(), symbol.clone());
+                        if declaration.public {
+                            exports.insert(declaration.name.clone(), symbol);
+                        } else {
+                            exports.remove(&declaration.name);
+                        }
+                    }
+                    Item::Foreign(declaration)
+                        if path == &checked.project.entry && declaration.public =>
+                    {
                         return Err(error(item.span(), DECLARATION_LIMIT));
                     }
                     Item::Type(_) => unreachable!("all type declarations handled above"),
                     Item::Foreign(declaration) => {
-                        let symbol = Symbol::Unsupported(UnsupportedDeclaration {
-                            module: path.clone(),
-                            span: declaration.span,
-                        });
+                        let symbol = Symbol::DeferredForeign {
+                            rust: declaration.rust.clone(),
+                            declaration: UnsupportedDeclaration {
+                                module: path.clone(),
+                                span: declaration.span,
+                            },
+                        };
                         environment.insert(declaration.name.clone(), symbol.clone());
                         if declaration.public {
                             exports.insert(declaration.name.clone(), symbol);
@@ -243,6 +280,14 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         }
                     }
                     Item::Let(binding) => {
+                        if source.path == std::path::Path::new("Core/IO.arem")
+                            && let Some(helper) = io::Helper::from_name(&binding.name)
+                        {
+                            let symbol = Symbol::IoHelper(helper);
+                            environment.insert(binding.name.clone(), symbol.clone());
+                            exports.insert(binding.name.clone(), symbol);
+                            continue;
+                        }
                         let signature = signatures[&binding.span];
                         if path == &checked.project.entry && binding.name == "main" {
                             return Err(error(
@@ -256,10 +301,22 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                                 "Rust emission currently requires top-level function bindings; top-level values are not supported yet",
                             ));
                         }
+                        // An explicit single-stage callable result opts out of
+                        // uncurrying, preserving it as a Rust return value.
                         let function = Function {
                             module: module_id,
                             binding: binding_id,
-                            arity: function_arity(binding),
+                            arity: if binding.annotation.is_some()
+                                && callables::single_callable(callables::after_arguments(
+                                    &signature.ty,
+                                    binding.parameters.len(),
+                                ))
+                                .is_some()
+                            {
+                                binding.parameters.len()
+                            } else {
+                                function_arity(binding)
+                            },
                         };
                         if binding.recursive {
                             environment.insert(binding.name.clone(), Symbol::Function(function));
@@ -316,19 +373,23 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let mut compiled = BTreeMap::new();
     let mut uses_alloc = false;
     let mut uses_callable_contracts = false;
+    let mut uses_callable_selection = false;
+    let mut io_support = io::Support::None;
+    let mut uses_hosted_io = false;
     uses_alloc |= public_foreign_types
         .iter()
-        .any(|(_, path)| path.starts_with("alloc::"));
+        .any(|(_, path, _)| path.starts_with("alloc::"));
     while !pending.is_empty() || !pending_traits.is_empty() {
         if let Some(name) = pending_traits.pop_first() {
             if compiled_traits.contains_key(&name) {
                 continue;
             }
-            let (code, allocated, used, methods) =
+            let (code, allocated, used, methods, dependencies) =
                 traits::native_trait(checked, &records, &name, &method_functions, no_std)?;
             uses_alloc |= allocated;
             used_records.extend(used);
             pending.extend(methods);
+            pending_traits.extend(dependencies);
             compiled_traits.insert(name, code);
             continue;
         }
@@ -339,6 +400,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         let definition = &definitions[&function];
         let mut generator = Generator {
             checked,
+            definitions: &definitions,
+            expanding_partials: Vec::new(),
+            partial_error: None,
             module: &checked.modules[&definition.source.path],
             method_functions: &method_functions,
             used_traits: BTreeSet::new(),
@@ -349,6 +413,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             no_std,
             uses_alloc: false,
             uses_callable_contracts: false,
+            uses_callable_selection: false,
+            io_support: io::Support::None,
+            uses_hosted_io: false,
             records: &records,
             used_records: BTreeSet::new(),
             checked_patterns: &checked.modules[&definition.source.path].checked_patterns,
@@ -366,9 +433,15 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             return Err(checked.project.modules[&declaration.module]
                 .error(error(declaration.span, DECLARATION_LIMIT)));
         }
+        if let Some(error) = generator.partial_error {
+            return Err(error);
+        }
         let code = generated.map_err(|diagnostic| definition.source.error(diagnostic))?;
         uses_alloc |= generator.uses_alloc;
         uses_callable_contracts |= generator.uses_callable_contracts;
+        uses_callable_selection |= generator.uses_callable_selection;
+        io_support = io_support.max(generator.io_support);
+        uses_hosted_io |= generator.uses_hosted_io;
         used_records.extend(generator.used_records);
         pending_traits.extend(generator.used_traits);
         compiled.insert(function, code);
@@ -395,10 +468,56 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     }
     let mut current_module = None;
     output.push_str(&record_code);
+    if uses_callable_selection || io_support == io::Support::Selection {
+        let callables = if uses_callable_selection {
+            include_str!("callable_selection.rs.txt")
+        } else {
+            ""
+        };
+        writeln!(
+            output,
+            "#[allow(dead_code)]\nmod __arem_choice {{\npub(crate) enum Choice<L, R> {{ Left(L), Right(R) }}\n{callables}}}"
+        )
+        .unwrap();
+    }
+    if io_support != io::Support::None {
+        let selection = if io_support == io::Support::Selection {
+            include_str!("io_selection.rs.txt")
+        } else {
+            ""
+        };
+        writeln!(
+            output,
+            "pub mod __arem_io {{\n{}\n{}\n{selection}}}\n",
+            include_str!("io_type.rs.txt"),
+            include_str!("io_library.rs.txt")
+        )
+        .unwrap();
+    }
     if uses_callable_contracts {
-        output.push_str("#[allow(dead_code)]\nmod __arem_callable_contracts {\n    pub(crate) fn reusable<A, B, F: Fn(A) -> B>(value: F) -> F { value }\n    pub(crate) fn consuming<A, B, F: FnOnce(A) -> B>(value: F) -> F { value }\n}\n\n");
+        output.push_str(
+            "\
+#[allow(dead_code)]
+mod __arem_callable_contracts {
+    pub(crate) struct Once;
+    pub(crate) fn reusable<A, B, F: Fn(A) -> B>(value: F) -> F { value }
+    pub(crate) fn consuming<A, B, F: FnOnce(A) -> B>(value: F) -> F { value }
+    pub(crate) fn reusable_ref<A, B, F: Fn(&A) -> B>(value: F) -> F { value }
+    pub(crate) fn consuming_ref<A, B, F: FnOnce(&A) -> B>(value: F) -> F { value }
+}
+
+",
+        );
     }
     output.push_str(&bridge_code);
+    if uses_hosted_io {
+        writeln!(
+            output,
+            "#[allow(dead_code)]\nmod __arem_hosted_io {{\n{}\n}}",
+            include_str!("io_runtime.rs.txt")
+        )
+        .unwrap();
+    }
     output.push_str("#[allow(dead_code, non_camel_case_types)]\nmod __arem_traits {\n");
     for code in compiled_traits.values() {
         output.push_str(code);
@@ -419,6 +538,24 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     if current_module.is_some() {
         output.push_str("}\n\n");
     }
+    for (name, symbol) in &exports_by_file[&checked.project.entry] {
+        if let Symbol::PureForeign {
+            rust,
+            argument,
+            result,
+            span,
+        } = symbol
+        {
+            let source = &checked.project.modules[&checked.project.entry];
+            let name = export_name(name, *span).map_err(|diagnostic| source.error(diagnostic))?;
+            let body = pure_scalar_application(rust, argument, result, "__value");
+            writeln!(
+                output,
+                "pub fn {name}(__value: {argument}) -> {result} {{ {body} }}"
+            )
+            .unwrap();
+        }
+    }
     for (rust_name, function) in public_exports {
         writeln!(output, "#[allow(unused_imports)]\npub use self::__arem_module_{}::__arem_binding_{} as {rust_name};", function.module, function.binding).unwrap();
     }
@@ -437,8 +574,16 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         )
         .unwrap();
     }
-    for (rust_name, path) in public_foreign_types {
-        writeln!(output, "pub type {rust_name} = ::{path};").unwrap();
+    for (rust_name, path, arity) in public_foreign_types {
+        let parameters = (0..arity)
+            .map(|index| format!("T{index}"))
+            .collect::<Vec<_>>();
+        let generics = generic_arguments(&parameters);
+        writeln!(
+            output,
+            "pub type {rust_name}{generics} = ::{path}{generics};"
+        )
+        .unwrap();
     }
     for (rust_name, name) in public_traits {
         if let Some(path) = &checked.entry().traits[&name].rust {
@@ -453,6 +598,20 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
     }
     Ok(output)
+}
+
+pub(crate) fn pure_scalar_call(rust: &str, argument: &str, result: &str, input: &str) -> String {
+    let parameters = if argument == "()" { "" } else { argument };
+    format!("{{ let __foreign: fn({parameters}) -> {result} = {rust}; __foreign({input}) }}")
+}
+
+fn pure_scalar_application(rust: &str, argument: &str, result: &str, input: &str) -> String {
+    if argument == "()" {
+        let call = pure_scalar_call(rust, argument, result, "");
+        format!("{{ let _: () = {input}; {call} }}")
+    } else {
+        pure_scalar_call(rust, argument, result, input)
+    }
 }
 
 fn error(span: Span, message: impl Into<String>) -> Diagnostic {
@@ -477,6 +636,18 @@ fn type_variables(ty: &Type, variables: &mut BTreeSet<u32>) {
             type_variables(b, variables);
         }
     }
+}
+
+fn function_type_variables(ty: &Type, predicates: &[crate::infer::Predicate]) -> BTreeSet<u32> {
+    let mut variables = BTreeSet::new();
+    type_variables(ty, &mut variables);
+    for predicate in predicates {
+        type_variables(&predicate.self_type, &mut variables);
+        for argument in &predicate.arguments {
+            type_variables(argument, &mut variables);
+        }
+    }
+    variables
 }
 
 /// Only contiguous function literals can be uncurried without replaying a strict
@@ -527,6 +698,9 @@ fn export_name(name: &str, span: Span) -> Result<String, Diagnostic> {
 
 struct Generator<'a> {
     checked: &'a CheckedProject,
+    definitions: &'a BTreeMap<Function, Definition<'a>>,
+    expanding_partials: Vec<Function>,
+    partial_error: Option<ProjectError>,
     module: &'a crate::infer::CheckedModule,
     method_functions: &'a BTreeMap<crate::infer::MethodRef, Function>,
     used_traits: BTreeSet<String>,
@@ -537,6 +711,9 @@ struct Generator<'a> {
     no_std: bool,
     uses_alloc: bool,
     uses_callable_contracts: bool,
+    uses_callable_selection: bool,
+    io_support: io::Support,
+    uses_hosted_io: bool,
     records: &'a BTreeMap<String, records::Record<'a>>,
     used_records: BTreeSet<String>,
     checked_patterns: &'a BTreeMap<Span, crate::infer::CheckedPattern>,
@@ -550,23 +727,32 @@ impl Generator<'_> {
     }
     fn native_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
         match ty {
-            Type::Named { name, arguments }
-                if name.starts_with("@rust:") && arguments.is_empty() =>
-            {
-                Ok(name[6..].into())
+            Type::Named { name, .. } if name == crate::stdlib::IO_TYPE => Err(error(
+                span,
+                "IO action parameters and stored IO layouts are not supported by Rust library emission",
+            )),
+            Type::Named { name, arguments } if name.starts_with("@rust:") => {
+                let arguments = arguments
+                    .iter()
+                    .map(|ty| self.native_type(ty, span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(format!("{}{}", &name[6..], generic_arguments(&arguments)))
             }
             Type::Named { name, arguments }
-                if arguments.is_empty()
-                    && self
-                        .checked
-                        .entry()
-                        .types
-                        .get(name)
-                        .is_some_and(|ty| ty.rust.is_some()) =>
+                if self
+                    .checked
+                    .entry()
+                    .types
+                    .get(name)
+                    .is_some_and(|ty| ty.rust.is_some()) =>
             {
                 let path = self.checked.entry().types[name].rust.as_ref().unwrap();
                 self.uses_alloc |= path.starts_with("alloc::");
-                Ok(format!("::{path}"))
+                let arguments = arguments
+                    .iter()
+                    .map(|ty| self.native_type(ty, span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(format!("::{path}{}", generic_arguments(&arguments)))
             }
             Type::Named { name, arguments } if name.starts_with("@projection:") => {
                 self.projection_type(name, arguments, span)
@@ -637,15 +823,7 @@ impl Generator<'_> {
         environment: &Environment,
         predicates: &[crate::infer::Predicate],
     ) -> Result<String, Diagnostic> {
-        let mut variables = BTreeSet::new();
-        type_variables(ty, &mut variables);
-        for predicate in predicates {
-            type_variables(&predicate.self_type, &mut variables);
-            for ty in &predicate.arguments {
-                type_variables(ty, &mut variables);
-            }
-        }
-        self.variables = variables
+        self.variables = function_type_variables(ty, predicates)
             .into_iter()
             .enumerate()
             .map(|(index, id)| (id, format!("T{index}")))
@@ -684,6 +862,7 @@ impl Generator<'_> {
             body: following,
             once,
         } = &body.kind
+            && parameters.len() < function.arity
         {
             for parameter in stage_parameters {
                 let Some((argument, result, _)) = result_type.callable_parts() else {
@@ -700,7 +879,7 @@ impl Generator<'_> {
             }
             body = following;
         }
-        let result_type = self.native_type(result_type, binding.span)?;
+        let result_type = self.function_result_type(result_type, binding.span)?;
         let generics = generic_arguments(
             &self
                 .variables
@@ -715,14 +894,8 @@ impl Generator<'_> {
         } else {
             format!(" where {}", bounds.join(", "))
         };
-        self.uses_callable_contracts |= !stages.is_empty();
-        let mut body = self.expression(body, &local)?;
-        for (name, native, once) in stages.iter().rev() {
-            let contract = if *once { "consuming" } else { "reusable" };
-            body = format!(
-                "super::__arem_callable_contracts::{contract}(move |{name}: {native}| {{ {body} }})"
-            );
-        }
+        let code = self.expression(body, &local)?;
+        let mut body = self.closure_stages(code, &stages, false);
         for (name, _, _) in &stages {
             body = format!("({body})({name})");
         }
@@ -745,16 +918,6 @@ impl Generator<'_> {
             return Err(error(
                 span,
                 "first-class trait method values need a library callable adapter; fully apply the method or forward it through a named unary function",
-            ));
-        }
-        if matches!(
-            expression.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. }
-        ) && self.expression_types[&span].callable_parts().is_some()
-        {
-            return Err(error(
-                span,
-                "runtime-selected callable values need a first-class library callable representation, which is not implemented yet",
             ));
         }
         match &expression.kind {
@@ -786,6 +949,15 @@ impl Generator<'_> {
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
                 Some(Symbol::Local(name)) => Ok(name.clone()),
+                Some(Symbol::PureForeign {
+                    rust,
+                    argument,
+                    result,
+                    ..
+                }) => {
+                    let body = pure_scalar_application(rust, argument, result, "__value");
+                    Ok(format!("|__value: {argument}| {body}"))
+                }
                 Some(Symbol::Function(function)) if function.arity == 1 => {
                     self.calls.insert(*function);
                     Ok(function.path())
@@ -794,7 +966,13 @@ impl Generator<'_> {
                     span,
                     "first-class function values and partial applications are not supported by the initial Rust backend",
                 )),
-                Some(Symbol::Unsupported(declaration)) => Err(self.unsupported(declaration)),
+                Some(Symbol::DeferredForeign { declaration, .. }) => {
+                    Err(self.unsupported(declaration))
+                }
+                Some(Symbol::IoHelper(_)) => Err(error(
+                    span,
+                    "Core.IO helpers must be fully applied in Rust libraries",
+                )),
                 Some(Symbol::Constructor { nominal, variant }) => {
                     self.constructor(expression, nominal, *variant, None, environment)
                 }
@@ -844,7 +1022,7 @@ impl Generator<'_> {
                     .find(|field| field.name == *name)
                     .unwrap()
                     .ty;
-                let recursive = crate::infer::recursive_edge(field_ty, nominal);
+                let recursive = records::boxed_recursive_field(field_ty, nominal);
                 let value = self.expression(value, environment)?;
                 let field = export_name(name, span)?;
                 Ok(format!(
@@ -853,35 +1031,41 @@ impl Generator<'_> {
                     if recursive { "*" } else { "" }
                 ))
             }
-            ExprKind::Match { value, arms } => self.match_expression(value, arms, environment),
-            ExprKind::LetBind { .. } => Err(error(
-                expression.span,
-                "let* bind sugar and matching require the executable backend (--emit-rust-bin)",
-            )),
-            ExprKind::Function { .. } => Err(error(
-                span,
-                "anonymous functions are not supported by the initial Rust backend",
-            )),
+            ExprKind::Match { value, arms } => {
+                let selection = self.selection(span)?.filter(|_| arms.len() > 1);
+                self.match_expression(
+                    value,
+                    arms,
+                    environment,
+                    selection.map(|selection| (selection, span)),
+                )
+            }
+            ExprKind::LetBind {
+                parameter,
+                action,
+                body,
+            } => self.monad_bind(span, parameter, action, body, environment),
+            ExprKind::Function {
+                parameters, body, ..
+            } => self.closure(parameters, body, &self.expression_types[&span], environment),
             ExprKind::Let { binding, body } => {
-                if binding.recursive || !binding.parameters.is_empty() {
+                if binding.recursive {
                     return Err(error(
                         binding.span,
-                        "local function bindings are not supported by the initial Rust backend",
+                        "recursive local function bindings are not supported by the Rust library backend",
                     ));
                 }
-                // Resolve the RHS before installing the new name, preserving shadowing.
-                let value = self.expression(&binding.value, environment)?;
                 let ty = &self.module.binding_types[&binding.span];
-                if ty.callable_parts().is_some() {
-                    let mut variables = BTreeSet::new();
-                    type_variables(ty, &mut variables);
-                    if variables.iter().any(|id| !self.variables.contains_key(id)) {
-                        return Err(error(
-                            binding.span,
-                            "polymorphic local callable values need concrete annotations in Rust libraries",
-                        ));
+                // Resolve the RHS before installing the new name, preserving shadowing.
+                let value = if binding.parameters.is_empty() {
+                    let value = self.expression(&binding.value, environment)?;
+                    if ty.callable_parts().is_some() {
+                        self.check_local_callable(ty, binding.span)?;
                     }
-                }
+                    value
+                } else {
+                    self.closure(&binding.parameters, &binding.value, ty, environment)?
+                };
                 let name = self.local();
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), Symbol::Local(name.clone()));
@@ -896,6 +1080,15 @@ impl Generator<'_> {
                 let condition = self.expression(condition, environment)?;
                 let then_branch = self.expression(then_branch, environment)?;
                 let else_branch = self.expression(else_branch, environment)?;
+                if let Some(selection) = self.selection(span)? {
+                    let then_branch = selection.branch(then_branch, 0, 2);
+                    let else_branch = selection.branch(else_branch, 1, 2);
+                    return self.selected(
+                        selection,
+                        &format!("if {condition} {{ {then_branch} }} else {{ {else_branch} }}"),
+                        span,
+                    );
+                }
                 Ok(format!(
                     "(if {condition} {{ {then_branch} }} else {{ {else_branch} }})"
                 ))
@@ -982,6 +1175,18 @@ impl Generator<'_> {
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(format!("{}({})", function.path(), arguments.join(", ")));
         }
+        if matches!(
+            callee.kind,
+            ExprKind::Function { .. } | ExprKind::If { .. } | ExprKind::Match { .. }
+        ) || matches!(&callee.kind, ExprKind::Unary { operator, .. } if operator == "*")
+            || matches!(callee.kind, ExprKind::Field { .. })
+                && !callee
+                    .value_path()
+                    .is_some_and(|path| environment.contains_key(&path.join(".")))
+        {
+            let closure = self.expression(callee, environment)?;
+            return self.callback_application(&closure, &arguments, environment);
+        }
         let Some(path) = callee.value_path() else {
             return Err(error(
                 callee.span,
@@ -989,6 +1194,27 @@ impl Generator<'_> {
             ));
         };
         let function = match environment.get(&path.join(".")) {
+            Some(Symbol::DeferredForeign { rust, declaration }) => {
+                return self.deferred_foreign(
+                    rust,
+                    declaration,
+                    callee.span,
+                    &arguments,
+                    environment,
+                );
+            }
+            Some(Symbol::IoHelper(helper)) => {
+                return self.io_helper(*helper, callee.span, &arguments, environment);
+            }
+            Some(Symbol::PureForeign {
+                rust,
+                argument,
+                result,
+                ..
+            }) => {
+                let input = self.expression(arguments[0], environment)?;
+                return Ok(pure_scalar_application(rust, argument, result, &input));
+            }
             Some(Symbol::Constructor { nominal, variant }) => {
                 if arguments.len() != 1 {
                     return Err(error(
@@ -1005,7 +1231,6 @@ impl Generator<'_> {
                 );
             }
             Some(Symbol::Function(function)) => function,
-            Some(Symbol::Unsupported(declaration)) => return Err(self.unsupported(declaration)),
             Some(Symbol::Local(name))
                 if self.expression_types[&callee.span]
                     .callable_parts()
@@ -1023,11 +1248,17 @@ impl Generator<'_> {
                 ));
             }
         };
-        if arguments.len() < function.arity {
-            return Err(error(
+        let result = callables::after_arguments(self.definitions[function].ty, function.arity);
+        if arguments.len() < function.arity
+            || (result.callable_parts().is_some() && callables::single_callable(result).is_none())
+        {
+            return self.partial_application(
+                *function,
+                callee,
                 expression.span,
-                "partial function calls are not supported by the initial Rust backend",
-            ));
+                &arguments,
+                environment,
+            );
         }
         self.calls.insert(*function);
         let extra = arguments.len() - function.arity;
@@ -1036,7 +1267,36 @@ impl Generator<'_> {
             .rev()
             .map(|argument| self.expression(argument, environment))
             .collect::<Result<Vec<_>, _>>()?;
-        let code = format!("{}({})", function.path(), inputs.join(", "));
+        let path = self.named_call_path(*function, callee.span)?;
+        let code = format!("{path}({})", inputs.join(", "));
         self.callback_application(&code, &arguments[..extra], environment)
+    }
+
+    fn named_call_path(&mut self, function: Function, span: Span) -> Result<String, Diagnostic> {
+        let path = function.path();
+        let Some(witnesses) = self.module.monad_call_arguments.get(&span) else {
+            return Ok(path);
+        };
+        let definition = &self.definitions[&function];
+        let mut arguments = function_type_variables(definition.ty, definition.predicates)
+            .into_iter()
+            .map(|id| match witnesses.get(&id) {
+                Some(ty) => self.native_type(ty, span),
+                None => Ok("_".into()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // Each callback stage on the callee's native input adds another Rust
+        // type parameter, after its Arem type parameters.
+        let mut signature = definition.ty;
+        for _ in 0..function.arity {
+            let (mut parameter, result, _) =
+                signature.callable_parts().expect("checked function arity");
+            while let Some((_, output, _)) = parameter.callable_parts() {
+                arguments.push("_".into());
+                parameter = output;
+            }
+            signature = result;
+        }
+        Ok(format!("{path}::{}", generic_arguments(&arguments)))
     }
 }

@@ -1,0 +1,24 @@
+use super::__arem_choice::Choice;
+
+pub(crate) trait RunChoice<A> {
+    fn run(self) -> A;
+}
+
+impl<A, F: FnOnce(()) -> A> RunChoice<A> for IO<F> {
+    fn run(self) -> A {
+        unsafe_perform_io(self)
+    }
+}
+
+impl<A, L: RunChoice<A>, R: RunChoice<A>> RunChoice<A> for Choice<L, R> {
+    fn run(self) -> A {
+        match self {
+            Self::Left(action) => action.run(),
+            Self::Right(action) => action.run(),
+        }
+    }
+}
+
+pub(crate) fn selected<A, C: RunChoice<A>>(choice: C) -> IO<impl FnOnce(()) -> A> {
+    defer(move |()| choice.run())
+}

@@ -214,6 +214,12 @@ impl Inferencer {
             .map_err(|message| self.error(declaration.span, message))?;
         let mut variables = AnnotationVariables::new();
         let ty = self.annotation(&declaration.signature, &mut variables)?;
+        if declaration.pure {
+            if crate::infer::pure_scalar_signature(&ty).is_none() {
+                return Err(self.error(declaration.signature.span, "pure foreign functions currently require one concrete scalar argument and a concrete scalar result (use Unit for nullary calls)"));
+            }
+            return Ok(ty);
+        }
         let mut result = &ty;
         while let Some((_, following, _)) = result.callable_parts() {
             result = following;
@@ -271,7 +277,7 @@ impl Inferencer {
         let Type::Named {
             name: target,
             arguments: target_arguments,
-        } = target_type
+        } = &target_type
         else {
             return Err(self.error(
                 implementation.target.span,
@@ -290,7 +296,7 @@ impl Inferencer {
             .iter()
             .map(|name| header_variables[name].clone())
             .collect();
-        if target_arguments != declared_arguments {
+        if target_arguments != &declared_arguments {
             return Err(self.error(implementation.target.span, "implementation target must forward its declared type parameters unchanged; specialized implementations are not supported"));
         }
         let parameter = self.fresh();
@@ -307,13 +313,13 @@ impl Inferencer {
                 "associated action must be a unary named type",
             ));
         };
-        if arguments != &[parameter] {
+        if arguments != std::slice::from_ref(&parameter) {
             return Err(self.error(
                 action_binding.value.span,
                 "associated Action must forward its single type parameter unchanged",
             ));
         }
-        if trait_name == "Core.Monad.Monad" && &target != constructor {
+        if trait_name == "Core.Monad.Monad" && target != constructor {
             return Err(self.error(
                 implementation.span,
                 "Monad must be implemented directly for its Action type, not a separate marker",
@@ -322,7 +328,7 @@ impl Inferencer {
         if self
             .instances
             .iter()
-            .any(|instance| instance.trait_name == trait_name && instance.target == target)
+            .any(|instance| instance.trait_name == trait_name && &instance.target == target)
         {
             return Err(self.error(
                 implementation.span,
@@ -397,7 +403,7 @@ impl Inferencer {
         if methods.len() != definition.methods.len() {
             return Err(self.error(implementation.span, "missing trait implementation methods"));
         }
-        self.implemented_traits.insert(implementation_key);
+        self.implemented_traits.insert(implementation_key.clone());
         if trait_name == "Core.Monad.Monad" {
             let bind = methods
                 .get("bind")
@@ -405,13 +411,41 @@ impl Inferencer {
                 .clone();
             let scheme = bind_scheme.expect("checked bind implementation");
             self.instances.push(MonadInstance {
-                trait_name,
-                target,
+                trait_name: trait_name.clone(),
+                target: target.clone(),
                 bind,
                 bind_type: scheme.ty,
                 variables: scheme.variables,
             });
         }
+        let Type::Variable(parameter) = parameter else {
+            unreachable!("fresh associated type parameter");
+        };
+        self.trait_instances.insert(
+            implementation_key,
+            traits::TraitInstance {
+                aliases: BTreeMap::from([
+                    (
+                        definition.self_name,
+                        traits::TypeAlias {
+                            parameters: vec![],
+                            value: target_type,
+                        },
+                    ),
+                    (
+                        associated.clone(),
+                        traits::TypeAlias {
+                            parameters: vec![parameter],
+                            value: action,
+                        },
+                    ),
+                ]),
+                methods,
+                foreign: false,
+                module: self.module_path.clone(),
+                span: implementation.span,
+            },
+        );
         Ok(())
     }
 

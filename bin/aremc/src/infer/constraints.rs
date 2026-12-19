@@ -36,7 +36,7 @@ impl Inferencer {
         else {
             return None;
         };
-        if !target_args.is_empty() {
+        if !supported_trait_target(trait_name, target_args) {
             return None;
         }
         let instance = self.trait_instances.get(&(
@@ -130,12 +130,6 @@ impl Inferencer {
                 let trait_name = self.trait_scope.get(&spelling).cloned().ok_or_else(|| {
                     self.error(bound.span, format!("unknown trait bound `{spelling}`"))
                 })?;
-                if trait_name == "Core.Monad.Monad" {
-                    return Err(self.error(
-                        bound.span,
-                        "generic Monad constraints are not implemented yet",
-                    ));
-                }
                 let arity = self.traits[&trait_name].parameters.len();
                 if bound.arguments.len() != arity {
                     return Err(self.error(
@@ -202,7 +196,7 @@ impl Inferencer {
             return Ok(false);
         }
         if let Type::Named { name, arguments } = &ty {
-            if !arguments.is_empty() {
+            if !supported_trait_target(&predicate.trait_name, arguments) {
                 return Err(self.error(span, "generic ordinary trait targets or unresolved projections are not supported here"));
             }
             if self.trait_instances.contains_key(&(
@@ -401,7 +395,9 @@ impl Inferencer {
             for argument in &predicate.arguments {
                 argument.free_variables(&mut variables);
             }
-            if !variables.is_subset(&determined) {
+            let explicit_monad =
+                predicate.trait_name == "Core.Monad.Monad" && given.contains(&predicate);
+            if !explicit_monad && !variables.is_subset(&determined) {
                 return Err(self.error(obligation.span, "ambiguous trait constraint: Self is not determined by the function type; associated projections are not injective"));
             }
             if variables.is_disjoint(&generalized)
@@ -419,12 +415,85 @@ impl Inferencer {
         Ok(())
     }
 
+    fn select_monad_projection(
+        &mut self,
+        left: &Type,
+        right: &Type,
+        span: Span,
+    ) -> Result<bool, Diagnostic> {
+        let (
+            Type::Named { name, arguments },
+            Type::Named {
+                name: expected_name,
+                arguments: expected,
+            },
+        ) = (left, right)
+        else {
+            return Ok(false);
+        };
+        let ([inferred, payload], [selected, expected_payload]) =
+            (arguments.as_slice(), expected.as_slice())
+        else {
+            return Ok(false);
+        };
+        if name != expected_name || projection_parts(name) != Some(("Core.Monad.Monad", "Action")) {
+            return Ok(false);
+        }
+        // Select only freshly instantiated call evidence. Declared abstract
+        // projections remain non-injective.
+        if !matches!(inferred, Type::Variable(_))
+            || self
+                .explicit_type_scope
+                .values()
+                .any(|ty| self.resolve(ty) == *inferred)
+        {
+            return Ok(false);
+        }
+        let method_call = self
+            .pending_trait_methods
+            .iter()
+            .any(|usage| usage.trait_name == "Core.Monad.Monad" && usage.self_type == *inferred);
+        let bounded_call = self
+            .monad_call_arguments
+            .values()
+            .any(|arguments| arguments.values().any(|argument| argument == inferred));
+        let mut variables = BTreeSet::new();
+        selected.free_variables(&mut variables);
+        let concrete_action =
+            variables.is_empty() && self.expand_projection(name, expected).is_some();
+        let explicit_bound = payload == expected_payload && self.has_monad_bound(selected);
+        if !(concrete_action && (method_call || bounded_call) || explicit_bound && method_call) {
+            return Ok(false);
+        }
+        self.unify(inferred, selected, span)?;
+        Ok(true)
+    }
+
+    pub(super) fn has_monad_bound(&self, target: &Type) -> bool {
+        self.given_predicates.iter().any(|predicate| {
+            predicate.trait_name == "Core.Monad.Monad"
+                && self.resolve(&predicate.self_type) == *target
+        })
+    }
+
     fn finish_projection_equalities(&mut self, start: usize) -> Result<(), Diagnostic> {
         let mut deferred = Vec::new();
         let equalities = self
             .projection_equalities
             .drain(start..)
             .collect::<Vec<_>>();
+        // Result context can select a concrete family before its action
+        // arguments are checked against that family.
+        for (left, right, span) in &equalities {
+            let left = self.resolve_type(left, true);
+            let right = self.resolve_type(right, true);
+            if left == right {
+                continue;
+            }
+            if !self.select_monad_projection(&left, &right, *span)? {
+                self.select_monad_projection(&right, &left, *span)?;
+            }
+        }
         for (left, right, span) in equalities.into_iter().rev() {
             let left = self.resolve(&left);
             let right = self.resolve(&right);

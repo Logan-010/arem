@@ -37,8 +37,8 @@ lowering; do not substitute erased runtime numeric values for native types.
   constraints, and concrete generated Rust types.
 
 The concrete numeric foundation and [Ord-generic Core.Cmp/Prelude min/max](comparison.md)
-are implemented. Core.Num abs/signum still use I32; their generic capabilities
-and explicit conversions remain future work.
+are implemented, along with Signed-generic Core.Num and Prelude abs/signum.
+Separate numeric capabilities beyond Signed and explicit conversions remain future work.
 [Trait-driven operator inference](operators.md) is implemented without erasing
 native numeric types.
 
