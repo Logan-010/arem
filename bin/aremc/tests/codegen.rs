@@ -525,9 +525,9 @@ fn pure_functions_in_mixed_dependencies_do_not_need_unused_declarations() {
 #[test]
 fn unused_mixed_dependencies_cannot_hide_strict_top_level_initializers() {
     for initializer in [
-        "let strict = let ignored = unsafe_perform_io (print_line_or_panic \"do not discard\") in \"owned\"",
+        "let strict = let ignored = unsafe_perform_io (print_line_or_panic \"do not discard\") in (1, \"owned\")",
         "let action = print_line_or_panic \"deferred but still initialized\"",
-        "let value = { value = 42i32 }",
+        "let value = ({ value = 42i32 }, 0i32)",
     ] {
         let source = format!("open Core.IO\npub type Record = {{ value: I32 }}\n{initializer}");
         let fixture = Fixture::new(&[
@@ -963,7 +963,7 @@ fn unsupported_checked_features_get_backend_diagnostics() {
             "pub let returned (f : I32 -> I32 -> I32) = f",
             "higher-order function types",
         ),
-        ("pub let answer = \"owned\"", "top-level values"),
+        ("pub let answer = (42, \"owned\")", "top-level values"),
         (
             "pub let add x y = x + y\npub let partial x = let f = add x in f 1",
             "polymorphic local callable values",
@@ -1185,17 +1185,26 @@ fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
 
 #[test]
 fn unsupported_top_level_initializers_are_not_silently_discarded() {
-    let fixture = Fixture::new(&[
-        ("Main.arem", "open Helpers\npub let run x = x + 1"),
-        ("Helpers.arem", "pub let unused = (1 / 0, \"owned\")"),
-    ]);
-    let error = fixture.emit().unwrap_err();
-    assert!(error.path.ends_with("Helpers.arem"));
-    assert!(error.diagnostic.message.contains("top-level values"));
+    for source in [
+        "pub let unused = (1 / 0, \"owned\")",
+        "open Core.Option\npub type Holder<'a> = { value: 'a }\npub let unused = { value = None }",
+        "pub type Holder<'a> = { value: 'a }\nlet base = 42i32\npub let unused : Holder<(&I32)> = { value = &base }",
+    ] {
+        let fixture = Fixture::new(&[
+            ("Main.arem", "open Helpers\npub let run x = x + 1"),
+            ("Helpers.arem", source),
+        ]);
+        let error = fixture.emit().unwrap_err();
+        assert!(error.path.ends_with("Helpers.arem"));
+        assert!(
+            error.diagnostic.message.contains("top-level values"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
-fn explicit_library_initialization_runs_once_per_instance_in_source_order() {
+fn explicit_library_initialization_feeds_instance_functions_in_source_order() {
     let mut fixture = Fixture::new(&[
         (
             "Main.arem",
@@ -1205,9 +1214,12 @@ open Shared
 foreign observe : I32 -> IO<I32> = rust "probe::observe"
 
 pub let increment (value : I32) = value + 1
-let stage = unsafe_perform_io (observe Shared.start)
+let stage = unsafe_perform_io (observe (Shared.snapshot 0))
 pub let answer = unsafe_perform_io (observe (increment stage))
 let unused = unsafe_perform_io (observe 0)
+let combine (offset : I32) = Shared.snapshot offset + stage
+pub let score offset = combine offset
+pub let with_score value = (score 1, value)
 "#,
         ),
         (
@@ -1216,6 +1228,7 @@ let unused = unsafe_perform_io (observe 0)
 open Core.IO
 foreign observe : I32 -> IO<I32> = rust "probe::observe"
 pub let start = unsafe_perform_io (observe 1)
+pub let snapshot (offset : I32) = start + offset
 "#,
         ),
     ]);
@@ -1257,15 +1270,152 @@ fn main() {
     assert_eq!(calls(), 0);
     let first = initialize();
     assert_eq!(first.answer(), 1133);
+    assert_eq!(first.score(1), 124);
+    assert_eq!(first.with_score(String::from("owned")), (124, String::from("owned")));
     assert_eq!(first.answer(), 1133);
     assert_eq!(calls(), 4);
     let second = initialize();
     assert_eq!(second.answer(), 1577);
+    assert_eq!(second.score(1), 172);
+    assert_eq!(first.score(1), 124);
     assert_eq!(first.answer(), 1133);
     assert_eq!(calls(), 8);
 }
 "#,
     );
+    fixture.rustc(
+        "consumer.rs",
+        &[
+            "--extern",
+            "library=liblibrary.rlib",
+            "--extern",
+            "probe=libprobe.rlib",
+            "-L",
+            "dependency=.",
+        ],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn initialized_strings_are_owned_per_instance_and_borrowed_without_cloning() {
+    run_initialized_value_consumer(
+        r#"
+open Core.IO
+foreign create : Unit -> IO<String> = rust "probe::create"
+
+pub let title = unsafe_perform_io (create ())
+let borrow_title (_ : Unit) : &String = &title
+pub let read_title (_ : Unit) : &String = borrow_title ()
+pub let ready = let borrowed = read_title () in true
+"#,
+        r#"
+use library::__arem_initialization::initialize;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn main() {
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+    let first = initialize();
+    let title: &String = first.title();
+    assert!(first.ready());
+    assert_eq!(title, "first");
+    assert_eq!(title.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(std::ptr::eq(title, first.read_title(())));
+    assert_eq!(probe::CALLS.load(Relaxed), 1);
+
+    let second = initialize();
+    assert_eq!(second.title(), "second");
+    assert_eq!(second.title().as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert_eq!(title, "first");
+    assert!(std::ptr::eq(title, first.title()));
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+}
+"#,
+    );
+}
+
+#[test]
+fn initialized_records_are_owned_per_instance_and_borrowed_without_cloning() {
+    run_initialized_value_consumer(
+        r#"
+open Core.IO
+foreign create : Unit -> IO<String> = rust "probe::create"
+
+pub type Report<'a> = { pub payload: 'a; pub revision: I32 }
+
+pub let report : Report<String> =
+  { payload = unsafe_perform_io (create ()); revision = 42 }
+
+let borrow_report (_ : Unit) : &Report<String> = &report
+pub let read_report (_ : Unit) : &Report<String> = borrow_report ()
+pub let revision = *(read_report ()).revision
+"#,
+        r#"
+use library::__arem_initialization::initialize;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn main() {
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+    let first = initialize();
+    let report: &library::Report<String> = first.report();
+    assert_eq!(first.revision(), 42);
+    assert_eq!(report.payload, "first");
+    assert_eq!(report.payload.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(std::ptr::eq(report, first.read_report(())));
+    assert_eq!(probe::CALLS.load(Relaxed), 1);
+
+    let second = initialize();
+    assert!(!std::ptr::eq(report, second.report()));
+    assert_eq!(second.report().payload, "second");
+    assert_eq!(second.report().payload.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert_eq!(report.payload, "first");
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+}
+"#,
+    );
+}
+
+fn run_initialized_value_consumer(source: &str, consumer: &str) {
+    let mut fixture = Fixture::new(&[("Main.arem", source)]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let generated = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(generated.contains("extern crate alloc"));
+    fixture.write("generated.rs", &generated);
+    fixture.write(
+        "probe.rs",
+        r#"
+#![no_std]
+extern crate alloc;
+use alloc::string::String;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+pub static CALLS: AtomicUsize = AtomicUsize::new(0);
+pub static LAST_BUFFER: AtomicUsize = AtomicUsize::new(0);
+
+pub fn create() -> String {
+    let text = String::from(if CALLS.fetch_add(1, Ordering::Relaxed) == 0 { "first" } else { "second" });
+    LAST_BUFFER.store(text.as_ptr() as usize, Ordering::Relaxed);
+    text
+}
+"#,
+    );
+    fixture.rustc("probe.rs", &["--crate-type=rlib"], "libprobe.rlib");
+    fixture.rustc(
+        "generated.rs",
+        &[
+            "--crate-type=rlib",
+            "--crate-name=library",
+            "--extern",
+            "probe=libprobe.rlib",
+        ],
+        "liblibrary.rlib",
+    );
+    fixture.write("consumer.rs", consumer);
     fixture.rustc(
         "consumer.rs",
         &[

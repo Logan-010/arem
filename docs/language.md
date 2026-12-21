@@ -532,7 +532,7 @@ do not leave an output file or partial Rust on stdout.
 
 The initial supported subset is deliberately narrower than the checker:
 
-- Concrete scalar top-level values run through
+- Concrete scalar, `String`, and owned record top-level values run through
   [explicit library initialization](library-data.md#strict-library-initialization).
   Only call-reachable functions are lowered;
   those functions may have ordinary trait-constrained type parameters and positional primitive,
@@ -581,7 +581,7 @@ their checked curry stages and ownership contracts.
 Exports can return a single statically known closure as Rust `impl Fn` or
 `impl FnOnce`. An explicit callable result annotation keeps the Rust return stage.
 Callable data and nested return signatures, recursive or independently polymorphic local functions,
-unapplied multi-argument function items, non-scalar top-level value initialization,
+unapplied multi-argument function items, top-level initialization of other owned layouts,
 generic-associated-type library contracts, Rust imports, foreign calls, and IO entry points are rejected by the
 backend. A successful type check does not imply a supported lowering.
 See [native library callbacks](library-callables.md) for the supported pure
@@ -656,7 +656,7 @@ different type instantiations. See [currying and higher-order bindings](higher-o
 
 Polymorphic non-callable values, runtime-selected still-polymorphic functions,
 unresolved concrete closure types,
-mutable references, explicit lifetime syntax, borrowed Rust bridge results,
+mutable references, borrowed Rust bridge results,
 mutable cells, concurrency, and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported
 lowering is diagnosed before output creation; native ownership, lifetimes, and

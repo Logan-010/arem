@@ -95,6 +95,9 @@ impl Generator<'_> {
             used_traits: BTreeSet::new(),
             next_local: self.next_local,
             calls: BTreeSet::new(),
+            initialized: BTreeSet::new(),
+            initializing: self.initializing,
+            captures: self.captures,
             expression_types: &module.expression_types,
             unsupported: None,
             no_std: self.no_std,
@@ -133,6 +136,7 @@ impl Generator<'_> {
         })?;
         self.next_local = body.next_local;
         self.calls.extend(body.calls);
+        self.initialized.extend(body.initialized);
         self.used_records.extend(body.used_records);
         self.used_traits.extend(body.used_traits);
         self.uses_alloc |= body.uses_alloc;

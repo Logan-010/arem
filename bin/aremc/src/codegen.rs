@@ -68,6 +68,7 @@ const DECLARATION_LIMIT: &str = "exporting an effectful foreign declaration dire
 
 type Environment = BTreeMap<String, Symbol>;
 type Exports = BTreeMap<String, Symbol>;
+type Captures = BTreeMap<Function, BTreeSet<Function>>;
 
 struct Definition<'a> {
     source: &'a SourceModule,
@@ -297,13 +298,10 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             ));
                         }
                         if binding.parameters.is_empty() {
-                            if !matches!(&signature.ty, Type::Named { name, arguments }
-                                if arguments.is_empty() && (crate::numeric::NumericType::from_name(name).is_some()
-                                    || matches!(name.as_str(), "Bool" | "Char" | "Unit")))
-                            {
+                            if !initializable_type(&signature.ty, &records) {
                                 return Err(error(
                                     binding.span,
-                                    "Rust library initialization currently supports only concrete scalar top-level values",
+                                    "Rust library initialization supports concrete scalar, String, or owned record top-level values",
                                 ));
                             }
                             let slot = Function {
@@ -403,6 +401,9 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let mut compiled_traits = BTreeMap::new();
     let mut compiled = BTreeMap::new();
     let mut compiled_initializers = BTreeMap::new();
+    let mut captures = Captures::new();
+    let mut call_edges = BTreeMap::new();
+    let empty_captures = Captures::new();
     let mut uses_alloc = false;
     let mut uses_callable_contracts = false;
     let mut uses_callable_selection = false;
@@ -431,61 +432,17 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             continue;
         }
         let definition = &definitions[&function];
-        let mut generator = Generator {
+        let mut generator = Generator::for_definition(
             checked,
-            definitions: &definitions,
-            expanding_partials: Vec::new(),
-            partial_error: None,
-            module: &checked.modules[&definition.source.path],
-            method_functions: &method_functions,
-            used_traits: BTreeSet::new(),
-            next_local: 0,
-            calls: BTreeSet::new(),
-            expression_types: &checked.modules[&definition.source.path].expression_types,
-            unsupported: None,
+            definition.source,
+            &definitions,
+            &method_functions,
+            &records,
             no_std,
-            uses_alloc: false,
-            uses_callable_contracts: false,
-            uses_callable_selection: false,
-            io_support: io::Support::None,
-            uses_hosted_io: false,
-            records: &records,
-            used_records: BTreeSet::new(),
-            checked_patterns: &checked.modules[&definition.source.path].checked_patterns,
-            variables: BTreeMap::new(),
-            callables: Vec::new(),
-        };
-        let is_initializer = initializers.contains(&function);
-        let mut initializer_type = None;
-        let generated = if is_initializer {
-            (|| {
-                initializer_type =
-                    Some(generator.native_type(definition.ty, definition.binding.span)?);
-                let mut environment = definition.environment.clone();
-                for symbol in environment.values_mut() {
-                    if let Symbol::Initialized(slot) = symbol {
-                        *symbol = Symbol::Local(initialized_slot(*slot));
-                    }
-                }
-                generator.expression(&definition.binding.value, &environment)
-            })()
-        } else {
-            generator.function(
-                definition.binding,
-                definition.ty,
-                &function,
-                &definition.environment,
-                definition.predicates,
-            )
-        };
-        if let Some(declaration) = &generator.unsupported {
-            return Err(checked.project.modules[&declaration.module]
-                .error(error(declaration.span, DECLARATION_LIMIT)));
-        }
-        if let Some(error) = generator.partial_error {
-            return Err(error);
-        }
-        let code = generated.map_err(|diagnostic| definition.source.error(diagnostic))?;
+            &empty_captures,
+        );
+        let (initializer_type, code) =
+            generator.lower_definition(function, initializers.contains(&function), None)?;
         uses_alloc |= generator.uses_alloc;
         uses_callable_contracts |= generator.uses_callable_contracts;
         uses_callable_selection |= generator.uses_callable_selection;
@@ -498,10 +455,68 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         } else {
             compiled.insert(function, code);
         }
+        if !initializers.is_empty() {
+            captures.insert(function, generator.initialized);
+            call_edges.insert(function, generator.calls.clone());
+        }
         for callee in generator.calls {
             if !compiled.contains_key(&callee) {
                 pending.insert(callee);
             }
+        }
+    }
+
+    // Close the actual definition-site call graph, including recursive calls.
+    // Only functions that need initialized values acquire extra arguments.
+    loop {
+        let mut changed = false;
+        for (function, callees) in &call_edges {
+            let inherited: BTreeSet<_> = callees
+                .iter()
+                .flat_map(|callee| captures.get(callee).into_iter().flatten().copied())
+                .collect();
+            let slots = captures.get_mut(function).unwrap();
+            let before = slots.len();
+            slots.extend(inherited);
+            changed |= slots.len() != before;
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut stored_slots = BTreeSet::new();
+    for (function, slots) in &captures {
+        if slots.is_empty() {
+            continue;
+        }
+        let definition = &definitions[function];
+        if method_functions.values().any(|method| method == function) {
+            return Err(definition.source.error(error(
+                definition.binding.span,
+                "Rust trait implementations cannot capture initialized Arem values",
+            )));
+        }
+        let export = public_exports
+            .iter()
+            .find_map(|(name, public)| (public == function).then_some(name.as_str()));
+        if export.is_some() {
+            stored_slots.extend(slots.iter().copied());
+        }
+        let mut generator = Generator::for_definition(
+            checked,
+            definition.source,
+            &definitions,
+            &method_functions,
+            &records,
+            no_std,
+            &captures,
+        );
+        let (ty, code) =
+            generator.lower_definition(*function, initializers.contains(function), export)?;
+        if let Some(ty) = ty {
+            compiled_initializers.insert(*function, (ty, code));
+        } else {
+            compiled.insert(*function, code);
         }
     }
 
@@ -526,6 +541,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         &exports_by_file[&checked.project.entry],
         &checked.project.modules[&checked.project.entry],
         &definitions,
+        &stored_slots,
     )?;
     let mut current_module = None;
     output.push_str(&record_code);
@@ -623,6 +639,12 @@ mod __arem_callable_contracts {
         }
     }
     for (rust_name, function) in public_exports {
+        if captures
+            .get(&function)
+            .is_some_and(|slots| !slots.is_empty())
+        {
+            continue;
+        }
         writeln!(output, "#[allow(unused_imports)]\npub use self::__arem_module_{}::__arem_binding_{} as {rust_name};", function.module, function.binding).unwrap();
     }
     for (rust_name, nominal) in public_records {
@@ -670,18 +692,45 @@ fn initialized_slot(function: Function) -> String {
     format!("__arem_value_{}_{}", function.module, function.binding)
 }
 
+fn owned_initialized_value(ty: &Type) -> bool {
+    !matches!(ty, Type::Named { name, arguments }
+        if arguments.is_empty() && (crate::numeric::NumericType::from_name(name).is_some()
+            || matches!(name.as_str(), "Bool" | "Char" | "Unit")))
+}
+
+fn initializable_type(ty: &Type, records: &BTreeMap<String, records::Record<'_>>) -> bool {
+    if !owned_initialized_value(ty) {
+        return true;
+    }
+    let Type::Named { name, arguments } = ty else {
+        return false;
+    };
+    if name == "String" && arguments.is_empty() {
+        return true;
+    }
+    if !records.get(name).is_some_and(|record| {
+        record.definition.fields.is_some() && record.definition.lifetime_count == 0
+    }) || records::borrowed_layout(ty)
+    {
+        return false;
+    }
+    let mut variables = BTreeSet::new();
+    type_variables(ty, &mut variables);
+    variables.is_empty()
+}
+
 fn emit_initialization(
     output: &mut String,
     compiled: &BTreeMap<Function, (String, String)>,
     exports: &Exports,
     source: &SourceModule,
     definitions: &BTreeMap<Function, Definition<'_>>,
+    captured_slots: &BTreeSet<Function>,
 ) -> Result<(), ProjectError> {
     if compiled.is_empty() {
         return Ok(());
     }
-    let mut fields = Vec::new();
-    let mut members = Vec::new();
+    let mut stored_slots = captured_slots.clone();
     let mut getters = Vec::new();
     for (name, symbol) in exports {
         if let Symbol::Initialized(slot) = symbol {
@@ -689,11 +738,30 @@ fn emit_initialization(
             let (ty, _) = &compiled[slot];
             let name = export_name(name, definitions[slot].binding.span)
                 .map_err(|diagnostic| source.error(diagnostic))?;
-            fields.push(format!("{field}: {ty}"));
-            getters.push(format!("pub fn {name}(&self) -> {ty} {{ self.{field} }}"));
-            members.push(field);
+            let borrow = if owned_initialized_value(definitions[slot].ty) {
+                "&"
+            } else {
+                ""
+            };
+            getters.push(format!(
+                "pub fn {name}(&self) -> {borrow}{ty} {{ {borrow}self.{field} }}"
+            ));
+            stored_slots.insert(*slot);
         }
     }
+    let members = stored_slots
+        .iter()
+        .copied()
+        .map(initialized_slot)
+        .collect::<Vec<_>>();
+    let fields = stored_slots
+        .iter()
+        .zip(&members)
+        .map(|(slot, field)| {
+            let (ty, _) = &compiled[slot];
+            format!("pub(crate) {field}: {ty}")
+        })
+        .collect::<Vec<_>>();
     writeln!(
         output,
         "#[allow(unused_parens, unused_braces)]\npub mod __arem_initialization {{"
@@ -839,6 +907,9 @@ struct Generator<'a> {
     used_traits: BTreeSet<String>,
     next_local: usize,
     calls: BTreeSet<Function>,
+    initialized: BTreeSet<Function>,
+    initializing: bool,
+    captures: &'a Captures,
     expression_types: &'a BTreeMap<Span, Type>,
     unsupported: Option<UnsupportedDeclaration>,
     no_std: bool,
@@ -973,6 +1044,7 @@ impl Generator<'_> {
         function: &Function,
         environment: &Environment,
         predicates: &[crate::infer::Predicate],
+        export: Option<&str>,
     ) -> Result<String, Diagnostic> {
         let mut lifetimes = BTreeSet::new();
         lifetime_variables(ty, &mut lifetimes);
@@ -1001,6 +1073,7 @@ impl Generator<'_> {
             .collect::<Result<Vec<_>, Diagnostic>>()?;
         let mut result_type = ty;
         let mut parameters = Vec::new();
+        let mut arguments = Vec::new();
         let mut local = environment.clone();
         for parameter in &binding.parameters {
             let Type::Function(argument, result) = result_type else {
@@ -1012,6 +1085,7 @@ impl Generator<'_> {
             let rust_type = self.parameter_type(argument, parameter.span)?;
             let name = self.local();
             parameters.push(format!("{name}: {rust_type}"));
+            arguments.push(name.clone());
             if parameter.name != "_" {
                 local.insert(parameter.name.clone(), Symbol::Local(name));
             }
@@ -1033,6 +1107,7 @@ impl Generator<'_> {
                 let native = self.parameter_type(argument, parameter.span)?;
                 let name = self.local();
                 parameters.push(format!("{name}: {native}"));
+                arguments.push(name.clone());
                 if parameter.name != "_" {
                     local.insert(parameter.name.clone(), Symbol::Local(name.clone()));
                 }
@@ -1067,11 +1142,66 @@ impl Generator<'_> {
         for (name, _, _) in &stages {
             body = format!("({body})({name})");
         }
-        Ok(format!(
+        let slots: Vec<_> = self
+            .captures
+            .get(function)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        let mut internal = Vec::new();
+        for slot in &slots {
+            let source_type = self.definitions[slot].ty;
+            let ty = self.native_type(source_type, binding.span)?;
+            let borrow = if owned_initialized_value(source_type) {
+                "&"
+            } else {
+                ""
+            };
+            internal.push(format!("{}: {borrow}{ty}", initialized_slot(*slot)));
+        }
+        internal.extend(parameters.iter().cloned());
+        let mut code = format!(
             "    pub fn __arem_binding_{}{generics}({}) -> {result_type}{bounds} {{\n        {body}\n    }}\n",
             function.binding,
-            parameters.join(", ")
-        ))
+            internal.join(", ")
+        );
+        if let Some(name) = export {
+            let parameters = std::iter::once("&self")
+                .chain(parameters.iter().map(String::as_str))
+                .collect::<Vec<_>>();
+            let forwarded = slots
+                .into_iter()
+                .map(|slot| {
+                    let borrow = if owned_initialized_value(self.definitions[&slot].ty) {
+                        "&"
+                    } else {
+                        ""
+                    };
+                    format!("{borrow}self.{}", initialized_slot(slot))
+                })
+                .chain(arguments)
+                .collect::<Vec<_>>();
+            let type_arguments = generic_arguments(
+                &self
+                    .variables
+                    .values()
+                    .filter(|name| !name.starts_with('\''))
+                    .cloned()
+                    .chain(self.callables.iter().map(|(name, _)| name.clone()))
+                    .collect::<Vec<_>>(),
+            );
+            let type_arguments = if type_arguments.is_empty() {
+                String::new()
+            } else {
+                format!("::{type_arguments}")
+            };
+            writeln!(code,
+                "    impl super::__arem_initialization::Instance {{\n        pub fn {name}{generics}({}) -> {result_type}{bounds} {{ __arem_binding_{}{type_arguments}({}) }}\n    }}",
+                parameters.join(", "), function.binding, forwarded.join(", "),
+            ).unwrap();
+        }
+        Ok(code)
     }
 
     fn expression(
@@ -1117,10 +1247,15 @@ impl Generator<'_> {
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
                 Some(Symbol::Local(name)) => Ok(name.clone()),
-                Some(Symbol::Initialized(_)) => Err(error(
-                    span,
-                    "library functions cannot yet capture initialized top-level values; pass the value as an argument",
-                )),
+                Some(Symbol::Initialized(slot)) => {
+                    self.initialized.insert(*slot);
+                    let name = initialized_slot(*slot);
+                    if !self.initializing && owned_initialized_value(self.definitions[slot].ty) {
+                        Ok(format!("(*{name})"))
+                    } else {
+                        Ok(name)
+                    }
+                }
                 Some(Symbol::PureForeign {
                     rust,
                     argument,
@@ -1131,6 +1266,16 @@ impl Generator<'_> {
                     Ok(format!("|__value: {argument}| {body}"))
                 }
                 Some(Symbol::Function(function)) if function.arity == 1 => {
+                    if self
+                        .captures
+                        .get(function)
+                        .is_some_and(|slots| !slots.is_empty())
+                    {
+                        return Err(error(
+                            span,
+                            "functions that capture initialized values must be called directly in Rust libraries",
+                        ));
+                    }
                     self.calls.insert(*function);
                     Ok(function.path())
                 }
@@ -1434,11 +1579,28 @@ impl Generator<'_> {
         }
         self.calls.insert(*function);
         let extra = arguments.len() - function.arity;
-        let inputs = arguments[extra..]
-            .iter()
-            .rev()
-            .map(|argument| self.expression(argument, environment))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut inputs = self
+            .captures
+            .get(function)
+            .into_iter()
+            .flatten()
+            .copied()
+            .map(|slot| {
+                let name = initialized_slot(slot);
+                if self.initializing && owned_initialized_value(self.definitions[&slot].ty) {
+                    format!("&{name}")
+                } else {
+                    name
+                }
+            })
+            .collect::<Vec<_>>();
+        inputs.extend(
+            arguments[extra..]
+                .iter()
+                .rev()
+                .map(|argument| self.expression(argument, environment))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
         let path = self.named_call_path(*function, callee.span)?;
         let code = format!("{path}({})", inputs.join(", "));
         self.callback_application(&code, &arguments[..extra], environment)
@@ -1476,5 +1638,82 @@ impl Generator<'_> {
             signature = result;
         }
         Ok(format!("{path}::{}", generic_arguments(&arguments)))
+    }
+}
+
+impl<'a> Generator<'a> {
+    fn for_definition(
+        checked: &'a CheckedProject,
+        source: &SourceModule,
+        definitions: &'a BTreeMap<Function, Definition<'a>>,
+        method_functions: &'a BTreeMap<crate::infer::MethodRef, Function>,
+        records: &'a BTreeMap<String, records::Record<'a>>,
+        no_std: bool,
+        captures: &'a Captures,
+    ) -> Self {
+        let module = &checked.modules[&source.path];
+        Self {
+            checked,
+            definitions,
+            expanding_partials: Vec::new(),
+            partial_error: None,
+            module,
+            method_functions,
+            used_traits: BTreeSet::new(),
+            next_local: 0,
+            calls: BTreeSet::new(),
+            initialized: BTreeSet::new(),
+            initializing: false,
+            captures,
+            expression_types: &module.expression_types,
+            unsupported: None,
+            no_std,
+            uses_alloc: false,
+            uses_callable_contracts: false,
+            uses_callable_selection: false,
+            io_support: io::Support::None,
+            uses_hosted_io: false,
+            records,
+            used_records: BTreeSet::new(),
+            checked_patterns: &module.checked_patterns,
+            variables: BTreeMap::new(),
+            callables: Vec::new(),
+        }
+    }
+
+    fn lower_definition(
+        &mut self,
+        function: Function,
+        initializer: bool,
+        export: Option<&str>,
+    ) -> Result<(Option<String>, String), ProjectError> {
+        let definition = &self.definitions[&function];
+        self.initializing = initializer;
+        let lowered = if initializer {
+            (|| {
+                let ty = self.native_type(definition.ty, definition.binding.span)?;
+                let expression =
+                    self.expression(&definition.binding.value, &definition.environment)?;
+                Ok((Some(ty), expression))
+            })()
+        } else {
+            self.function(
+                definition.binding,
+                definition.ty,
+                &function,
+                &definition.environment,
+                definition.predicates,
+                export,
+            )
+            .map(|code| (None, code))
+        };
+        if let Some(declaration) = &self.unsupported {
+            return Err(self.checked.project.modules[&declaration.module]
+                .error(error(declaration.span, DECLARATION_LIMIT)));
+        }
+        if let Some(error) = self.partial_error.take() {
+            return Err(error);
+        }
+        lowered.map_err(|diagnostic| definition.source.error(diagnostic))
     }
 }

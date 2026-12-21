@@ -356,6 +356,51 @@ fn lowercase_module_paths_still_resolve_before_record_fields() {
 }
 
 #[test]
+fn explicit_borrowed_records_run_in_generated_executables() {
+    Fixture::new(
+        r#"
+open Core.IO
+type View<lifetime 'env, 'a> = { value: &'env 'a }
+let view<lifetime 'env, 'a> (value : &'env 'a) : View<'env, 'a> = { value = value }
+let read<lifetime 'env, 'a> (view : View<'env, 'a>) : &'env 'a =
+  match view with | { value = value } -> value
+
+type Pair<lifetime 'left, lifetime 'right> = { left: &'left I32; right: &'right I32 }
+let left<lifetime 'left, lifetime 'right> (pair : Pair<'left, 'right>) : &'left I32 =
+  pair.left
+
+let main =
+  let owner = 42i32 in
+  let borrowed = view (&owner) in
+  let retained = let short = 7i32 in left { left = &owner; right = &short } in
+  if *(read borrowed) = *retained then print_line "borrowed record" else pure ()
+"#,
+    )
+    .stdout("borrowed record\n");
+}
+
+#[test]
+fn explicit_borrowed_records_cannot_escape_in_generated_executables() {
+    let output = Fixture::new(
+        r#"
+open Core.IO
+type View<lifetime 'env> = { value: &'env I32 }
+let escape<lifetime 'env> (owner : I32) : View<'env> = { value = &owner }
+let main =
+  let escaped = escape 42i32 in
+  if *escaped.value = 42 then print_line "escaped" else pure ()
+"#,
+    )
+    .compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot return value referencing function parameter"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn borrowed_fields_cannot_escape_a_local_record() {
     let output = Fixture::new("open Core.IO\ntype R = { value: String }\nlet escape (_ : Unit) : &String = let record = { value = \"local\" } in (&record).value\nlet main = pure ()\nlet borrowed = escape ()").compile();
     assert!(!output.status.success());

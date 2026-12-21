@@ -90,10 +90,18 @@ user-defined IO library exports remain open. See `docs/ffi.md`.
      `'static`, and verify deferred forwarding and single consumption in Rust.
    - [x] Add explicit, source-ordered scalar library initialization and
      verify independent instances from a separate Rust consumer.
+   - [x] Expose functions that read initialized scalar values as instance
+     methods, including transitive and cross-module reads.
+   - [x] Store an owned `String` per instance and verify that Rust borrows
+     the original buffer without cloning or rerunning initialization.
+   - [x] Store concrete owned records per instance and verify that accessors
+     and instance methods borrow the same record without cloning.
 4. [ ] Finish borrowing/lifetimes, generic Monad constraints,
     and polymorphic-value contracts; record design decisions before implementation.
    - [x] Lower explicit record and binding lifetimes in Rust libraries and
      verify valid borrowed fields and rejected escapes in separate consumers.
+   - [x] Lower borrowed record lifetimes in generated executables and verify
+     independent valid borrows and rejected escapes.
    - [x] Lower opaque foreign types with positional type parameters in both
      backends and export native generic Rust aliases.
    - [x] Check and export explicitly Monad-bounded `Monad.pure` functions that

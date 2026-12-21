@@ -127,6 +127,8 @@ The executable backend (`--emit-rust-bin`) emits native typed Rust structs with
 internal names and named fields. It does not use an erased record map or boxed
 value interpreter. Generic functions specialize as before, including record
 fields containing callables and actions. See [the runnable example](../examples/Records.arem).
+Named lifetimes on borrowed records are preserved in the generated Rust
+layout; rustc checks that a borrow does not escape its owner.
 
 The library backend (`--emit-rust`, optionally `--no-std`) supports generic records,
 construction, field projection, consuming updates, and record-pattern matching.

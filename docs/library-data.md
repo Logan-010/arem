@@ -37,7 +37,7 @@ wildcard for implementation details. No extra source constructor is introduced.
 
 ## Strict library initialization
 
-A Rust library with concrete scalar top-level values exposes
+A Rust library with concrete scalar, `String`, or owned record top-level values exposes
 `__arem_initialization::initialize()`. Call it to evaluate the values, including
 unused ones, in dependency order and then in source order within each module.
 Loading the Rust library does not run them. Each call constructs a separate
@@ -54,10 +54,18 @@ assert_eq!(instance.answer(), 42);
 ```
 
 Accessors read the initialized value without evaluating its initializer again.
-Initializers can use earlier values and call context-free functions. This
-initial API supports Boolean, character, numeric, and Unit values. Functions
-that capture initialized slots and non-scalar stored top-level values require
-additional lowering. If an initializer panics, no instance is returned.
+Initializers can use earlier values and call functions that read initialized
+slots. Exported functions that read those slots, directly or through a helper,
+are methods on the instance. Context-free exports remain ordinary Rust
+functions. Boolean, character, numeric, and Unit slots are read by value.
+Each `String` or record slot is owned by the instance. Its accessor returns
+a shared reference, and functions that capture the slot receive a shared
+borrow. Neither path clones the value or reruns its initializer. The borrow
+cannot outlive the instance. An initialized record must have a concrete type
+with no borrowed fields or lifetime parameters.
+If an initializer panics, no instance is returned. Other owned layouts,
+trait implementations with initialized captures, and first-class use of
+functions that read initialized state require additional lowering.
 
 ## Borrowed record fields
 
@@ -77,9 +85,9 @@ consumers can use the record while that borrow is valid. Rust rejects a
 record that would outlive the borrowed value. `aremc --check` checks the
 lifetime names and their use; rustc checks the actual borrow.
 
-This syntax is currently for the Rust library backend. Lifetime bounds,
-stored borrowed callable environments, and borrowed variant payloads remain
-unsupported.
+The executable backend also supports named borrowed record fields.
+Lifetime bounds, stored borrowed callable environments, and borrowed
+variant payloads in Rust libraries remain unsupported.
 
 ## Callable record fields
 
@@ -187,7 +195,7 @@ Native [Fn/FnOnce callback parameters](library-callables.md) are supported.
 Exports can also return a single [opaque closure](library-callables.md).
 Records can also store [owned deferred IO actions](ffi.md#exporting-a-deferred-action-to-rust).
 Nested callable results, callable variant payloads, fields with elided
-borrows, and non-scalar top-level value initializers remain
+borrows, and top-level initialization of other owned layouts remain
 unsupported. A callable record field cannot take another callable or return a
 borrowed value. Rust checks the storage lifetime, including when a generic
 callback is offered without a `'static` guarantee. The checker and executable

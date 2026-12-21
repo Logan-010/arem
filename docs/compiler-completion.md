@@ -47,8 +47,16 @@ checker-supported programs already transpile.
   a separate Rust consumer.
 - Added named lifetimes for borrowed record fields in the Rust library backend;
   separate Rust consumers verify both valid borrows and rejected escapes.
+- Added borrowed records with explicit lifetimes in generated executables,
+  verifying independent borrows and rustc diagnostics for escapes.
 - Added explicit scalar library initialization, with source-ordered, per-instance
   effects verified by a separate Rust consumer.
+- Added instance methods for exports that read initialized scalar state
+  directly or through other Arem functions.
+- Added owned `String` slots with shared accessors and captures. A separate
+  Rust consumer verifies that each instance retains the initializer's buffer.
+- Added concrete owned record slots, with shared accessors and cross-call
+  borrows verified by a separate Rust consumer.
 
 See [library contracts](library-traits.md) for the supported API and its limits.
 
@@ -60,22 +68,22 @@ are proposals for user approval, not silently adopted language rules.
 1. **Rust-library initialization and error transport.** A Rust library has no
    automatic Arem entry point, particularly in no_std. Proposed direction:
    an explicit initializer constructs an owned module/program context in source
-   dependency order. Scalar value accessors now use that context; functions
-   capturing initialized values and non-scalar slots still need an API.
+   dependency order. Scalar, String, and owned record slots and functions that read them
+   use that context; other owned layouts and stateful trait methods still need an API.
    Context-free first-order pure functions retain their current native Rust APIs.
     Library IO factories return inline thunks and can select actions using
     `if` or `match`. Records can store a boxed owned action, and direct owned
     IO parameters accept inline or boxed thunks. Rust Result is an ordinary native return value;
    the executable backend has no exception channel.
-   Repeated scalar initialization creates separate program instances.
+   Repeated initialization creates separate program instances.
    For broader contexts, the proposed reusable exports borrow their context,
    and consuming exports move the required context or value. These ownership
    and error-transport contracts need approval before changing generated Rust APIs.
 
-2. **Broader lifetime support.** Borrowed Rust-library record fields and
+2. **Broader lifetime support.** Borrowed record fields in libraries and executables and
    their APIs now use `lifetime 'env` in generic headers and `&'env T` for
-   explicit references. Callable environments, foreign layouts, and the
-   executable backend still need lifetime support.
+   explicit references. Callable environments and foreign layouts still need
+   lifetime support.
 
 3. **Owned polymorphic values.** Native Rust storage has one concrete type. A
    strict, owned value cannot be independently specialized at arbitrary types by

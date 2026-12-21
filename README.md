@@ -106,7 +106,7 @@ This backend uses concrete Rust types, typed boxed closures, and
 use-site specialization of function definitions, including typed recursive closure
 factories with immutable captures. It does not use a
 boxed-value interpreter. Polymorphic non-function
-values, explicit lifetime syntax, mutable cells, and
+values, mutable cells, and
 concurrency are not implemented. Existing `--emit-rust` remains the separate
 Rust library backend, which also supports [native callback parameters](docs/library-callables.md).
 

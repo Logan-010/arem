@@ -4,7 +4,7 @@ use super::*;
 use crate::infer::DefinedType;
 use crate::syntax::{RecordField, TypeDeclaration};
 
-fn borrowed_layout(ty: &Type) -> bool {
+pub(super) fn borrowed_layout(ty: &Type) -> bool {
     match ty {
         Type::Named { name, arguments } => name == "@ref" || arguments.iter().any(borrowed_layout),
         Type::Function(a, b) => borrowed_layout(a) || borrowed_layout(b),
@@ -135,6 +135,9 @@ pub(super) fn emit(
             used_traits: BTreeSet::new(),
             next_local: 0,
             calls: BTreeSet::new(),
+            initialized: BTreeSet::new(),
+            initializing: false,
+            captures: &BTreeMap::new(),
             expression_types: &checked.entry().expression_types,
             unsupported: None,
             no_std,

@@ -74,15 +74,6 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
     let mut main = None;
     for path in &checked.project.order {
         let source = &checked.project.modules[path];
-        if let Some(item) = source.syntax.items.iter().find(|item| {
-            matches!(item, Item::Type(ty) if !ty.lifetimes.is_empty())
-                || matches!(item, Item::Let(binding) if binding.type_parameters.iter().any(|parameter| parameter.lifetime))
-        }) {
-            return Err(source.error(Diagnostic {
-                span: item.span(),
-                message: "explicit lifetimes currently require Rust library emission (--emit-rust)".into(),
-            }));
-        }
         let mut environment = Environment::new();
         let mut own = Environment::new();
         for item in &source.syntax.items {
@@ -263,22 +254,41 @@ impl Generator<'_> {
             {
                 continue;
             }
+            // Named record borrows are independent of the backend's implicit
+            // environment lifetime used for closures and elided references.
+            let names = (0..definition.parameters.len())
+                .map(|index| {
+                    if index < definition.lifetime_count {
+                        format!("'field{index}")
+                    } else {
+                        format!("T{index}")
+                    }
+                })
+                .collect::<Vec<_>>();
             let substitutions = definition
                 .parameters
                 .iter()
-                .enumerate()
-                .map(|(i, id)| {
+                .zip(&names)
+                .map(|(id, name)| {
                     (
                         *id,
                         Type::Named {
-                            name: format!("@native:T{i}"),
+                            name: format!("@native:{name}"),
                             arguments: vec![],
                         },
                     )
                 })
                 .collect();
-            let parameters = (0..definition.parameters.len())
-                .map(|i| format!("T{i}: 'env"))
+            let parameters = names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    if index < definition.lifetime_count {
+                        name.clone()
+                    } else {
+                        format!("{name}: 'env")
+                    }
+                })
                 .collect::<Vec<_>>();
             let generic = format!(
                 "<'env{}>",
@@ -288,8 +298,16 @@ impl Generator<'_> {
                     format!(", {}", parameters.join(", "))
                 }
             );
-            let tuple = (0..definition.parameters.len())
-                .map(|i| format!("T{i},"))
+            let tuple = names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    if index < definition.lifetime_count {
+                        format!("&{name} (),")
+                    } else {
+                        format!("{name},")
+                    }
+                })
                 .collect::<String>();
             if let Some(fields) = &definition.fields {
                 let mut members = String::new();
@@ -458,7 +476,21 @@ impl Generator<'_> {
             Type::Named { name, arguments } if name == "@tuple" => Ok(format!("({})", arguments.iter().map(|ty| self.native(module, span, ty)).collect::<Result<Vec<_>, _>>()?.join(", "))),
             Type::Function(a, b) => Ok(format!("__arem::Function<{}, {}, {}>", self.lifetime, self.native(module, span, a)?, self.native(module, span, b)?)),
             Type::Named { name, arguments } if name == "FnOnce" => Ok(format!("__arem::Once<{}, {}, {}>", self.lifetime, self.native(module, span, &arguments[0])?, self.native(module, span, &arguments[1])?)),
-            Type::Named { name, arguments } if name == "@ref" => Ok(format!("&{} {}", self.lifetime, self.native(module, span, &arguments[0])?)),
+            Type::Named { name, arguments } if name == "@ref" => {
+                let lifetime = arguments.get(1)
+                    .map(|argument| self.native(module, span, argument))
+                    .transpose()?.unwrap_or_else(|| self.lifetime.clone());
+                Ok(format!("&{lifetime} {}", self.native(module, span, &arguments[0])?))
+            }
+            Type::Named { name, arguments } if name == "@lifetime" => {
+                // Record declarations substitute named Rust lifetimes; a
+                // specialized use lets Rust infer the region from its values.
+                if matches!(arguments[0], Type::Variable(_)) {
+                    Ok(self.lifetime.clone())
+                } else {
+                    self.native(module, span, &arguments[0])
+                }
+            }
             Type::Named { name, .. } if name.starts_with("@native:") => Ok(name[8..].into()),
             Type::Named { name, arguments } if self.checked.entry().types.contains_key(name) => {
                 let definition = &self.checked.entry().types[name];

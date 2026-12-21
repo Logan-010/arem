@@ -145,8 +145,9 @@ appear in function contracts and be exported as Rust aliases.
   now work; first-class callable data and general partial application remain separate work.
 - Borrowed field layouts and ambiguous borrowed results still need explicit
   lifetime relationships. Rust validates supported borrowing and native moves.
-- [Strict scalar initialization](library-data.md#strict-library-initialization)
-  is explicit; exports that capture initialized state remain unsupported.
+- [Strict library initialization](library-data.md#strict-library-initialization)
+  is explicit. Functions that read this state are instance methods; trait
+  implementations cannot capture initialized state.
   Direct owned [IO parameters](ffi.md#passing-a-deferred-action-to-arem)
   use generic thunks.
 - [Operator predicate inference](operators.md), [Ord-generic Core.Cmp /
