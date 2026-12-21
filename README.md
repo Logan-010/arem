@@ -38,9 +38,13 @@ interface with, Rust.
 ## A Rust Extension of Monads - Why?
 
 I love Haskell. I hate the ecosystem and tooling. I love Rust's ecosystem and
-tooling but love functional programming.
+tooling but dislike the syntax and the impurity. I love OCaml's syntax but the
+ecosystem isn't there and its not pure.
 
-Therefore, why not combine the two?
+Therefore, why not combine the three?
+
+Think of Arem as OCaml's syntax, with Haskell's purity and types, with Rust's ownership
+model.
 
 ## A Rust Extension of Monads - How?
 
