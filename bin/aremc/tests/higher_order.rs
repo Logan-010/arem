@@ -260,6 +260,66 @@ fn higher_order_example_compiles_and_runs() {
 }
 
 #[test]
+fn strict_owned_values_specialize_once_and_do_not_replay_their_initializer() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Option
+
+let value =
+  let ignored = unsafe_perform_io (print_line "initializer") in None
+let absent = is_none (&value)
+let number = unwrap_or value 42i32
+
+let empty (_ : Unit) = None
+let other = unwrap_or (empty ()) "factory stays generic"
+
+let main =
+  if absent && number = 42i32 then print_line other else pure ()
+"#,
+    )
+    .stdout("initializer\nfactory stays generic\n");
+}
+
+#[test]
+fn strict_owned_values_reject_unsupported_generalization_before_emission() {
+    for (source, expected) in [
+        (
+            "open Core.IO\nopen Core.Option\nlet value = let ignored = unsafe_perform_io (print_line \"initializer must not run\") in None\nlet number = unwrap_or value 42i32\nlet text = unwrap_or value \"different type\"\nlet main = pure ()",
+            "type mismatch",
+        ),
+        (
+            "open Core.Option\nlet incompatible (_ : Unit) = let value = None in let number = unwrap_or value 42i32 in unwrap_or value \"different type\"",
+            "type mismatch",
+        ),
+        (
+            "open Core.Option\npub let value = None",
+            "strict top-level values must have one concrete type",
+        ),
+        (
+            "open Core.Option\npub let value<'a> : Option<'a> = None",
+            "strict values cannot declare generic parameters",
+        ),
+    ] {
+        let fixture = Fixture::new(source);
+        for mode in ["--emit-rust", "--emit-rust-bin"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_aremc"))
+                .arg(mode)
+                .arg(fixture.root.join("Main.arem"))
+                .arg("-o")
+                .arg(fixture.root.join("output.rs"))
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{source}");
+            assert!(output.stdout.is_empty());
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(expected), "{source}\n{stderr}");
+            assert!(!fixture.root.join("output.rs").exists());
+        }
+    }
+}
+
+#[test]
 fn recursive_polymorphic_initialization_is_diagnosed_without_executing_it() {
     let error = Fixture::new("open Core.IO\nlet rec create (_ : Unit) : 'a -> 'a = create ()\nlet saved = create ()\nlet main = pure ()").emit().unwrap_err();
     assert!(

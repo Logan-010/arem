@@ -654,7 +654,8 @@ initializer prefixes run once, while the remaining statically known function is
 specialized at use sites. Consuming bindings retain native move ownership across
 different type instantiations. See [currying and higher-order bindings](higher-order.md).
 
-Polymorphic non-callable values, runtime-selected still-polymorphic functions,
+[Strict non-callable values](higher-order.md#value-restriction) have one
+storage type. Runtime-selected still-polymorphic functions,
 unresolved concrete closure types,
 mutable references, borrowed Rust bridge results,
 mutable cells, concurrency, and blanket Rust imports are explicitly unsupported.

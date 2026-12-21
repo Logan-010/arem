@@ -562,6 +562,11 @@ impl Inferencer {
 
     fn generalize_binding(&self, environment: &Environment, ty: &Type, span: Span) -> Scheme {
         let mut scheme = self.generalize(environment, ty);
+        // A strict value has one storage type. Leave unresolved variables
+        // shared across its uses instead of instantiating them at each use.
+        if scheme.ty.callable_parts().is_none() {
+            scheme.variables.clear();
+        }
         scheme.predicates = self
             .binding_predicates
             .get(&span)
@@ -622,6 +627,7 @@ impl Inferencer {
         let mut type_exports = BTreeMap::new();
         let mut trait_exports = BTreeMap::new();
         let mut bindings = Vec::new();
+        let mut strict_values = Vec::new();
         let mut import_values = BTreeMap::new();
         let mut owners = BTreeMap::new();
         let mut opened = BTreeSet::new();
@@ -752,6 +758,9 @@ impl Inferencer {
                         )?;
                     }
                     let scheme = self.generalize_binding(&environment, &ty, binding.span);
+                    if scheme.ty.callable_parts().is_none() {
+                        strict_values.push((binding.span, scheme.ty.clone()));
+                    }
                     bindings.push(CheckedBinding {
                         public: binding.public,
                         name: binding.name.clone(),
@@ -814,6 +823,16 @@ impl Inferencer {
         self.finish_deferred_trait_methods()?;
         self.finish_module_predicates()?;
         self.finish_matches()?;
+        for (span, ty) in strict_values {
+            let mut variables = BTreeSet::new();
+            self.resolve(&ty).free_variables(&mut variables);
+            if !variables.is_empty() {
+                return Err(self.error(
+                    span,
+                    "strict top-level values must have one concrete type; annotate the value or use a function to construct it",
+                ));
+            }
+        }
         for binding in &mut bindings {
             binding.ty = self.resolve(&binding.ty);
             let mut predicates = Vec::new();

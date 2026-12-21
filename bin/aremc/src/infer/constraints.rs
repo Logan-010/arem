@@ -351,6 +351,13 @@ impl Inferencer {
             }
         }
         let resolved = self.resolve(ty);
+        let strict_value = resolved.callable_parts().is_none();
+        if strict_value && !setup.declared.is_empty() {
+            return Err(self.error(
+                binding.span,
+                "strict values cannot declare generic parameters; use a function to construct the value",
+            ));
+        }
         bare_variables(&resolved, &mut determined);
         let mut input_monads = BTreeSet::new();
         let mut signature = &resolved;
@@ -406,6 +413,15 @@ impl Inferencer {
                         predicate.self_type, predicate.trait_name
                     ),
                 ));
+            }
+            if strict_value {
+                // Check a strict initializer's obligations once in the
+                // surrounding scope, where its uses can fix its storage type.
+                self.obligations.push(Obligation {
+                    predicate,
+                    span: obligation.span,
+                });
+                continue;
             }
             let mut variables = BTreeSet::new();
             predicate.self_type.free_variables(&mut variables);

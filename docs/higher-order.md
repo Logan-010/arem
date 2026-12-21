@@ -45,6 +45,22 @@ and callable-kind polymorphism are not added. Ordinary numeric operator predicat
 are described in [operator contracts](operators.md).
 Explicit generic headers remain complete universal contracts.
 
+## Value restriction
+
+A strict, non-callable `let` binding has one storage type. If part of that
+type is unknown at the binding, later uses in the same scope can constrain it,
+but all uses share the same type variables. The compiler does not generalize
+the binding or replay its initializer to obtain a value of another type.
+An unresolved strict top-level binding is an error by the end of checking
+its module. Explicit generic headers cannot make such a binding polymorphic.
+
+For example, `let empty = None` can be constrained to `Option<I32>` by a
+later use, but the same `empty` cannot also be used as `Option<String>`.
+Give the value a concrete annotation or define a function such as
+`let empty (_ : Unit) = None` when each call should construct a fresh value.
+Function declarations and eligible callable staging keep their existing
+rules.
+
 ## Strict initialization, not re-evaluation
 
 Polymorphic callable values use typed compile-time staging: concrete initializer
@@ -112,7 +128,7 @@ diagnosed rather than evaluated by the compiler; ordinary recursive calls after
 native specialization remain supported. Staging/specialization depth is bounded
 at 128 with diagnostics before output creation.
 
-Generic non-callable values, polymorphic containers of functions, higher-rank
+Independently polymorphic stored values, polymorphic containers of functions, higher-rank
 parameters, and a first-class callable data/result library ABI remain deferred.
 Rust libraries now support [native Fn/FnOnce callback parameters](library-callables.md),
 forwarding, and curried callback calls. The broader staging/partial-application

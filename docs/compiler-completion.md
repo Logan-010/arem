@@ -57,6 +57,8 @@ checker-supported programs already transpile.
   Rust consumer verifies that each instance retains the initializer's buffer.
 - Added concrete owned record slots, with shared accessors and cross-call
   borrows verified by a separate Rust consumer.
+- Enforced a [value restriction](higher-order.md#value-restriction) for strict
+  non-callable bindings, including no-replay and incompatible-use regressions.
 
 See [library contracts](library-traits.md) for the supported API and its limits.
 
@@ -85,13 +87,10 @@ are proposals for user approval, not silently adopted language rules.
    explicit references. Callable environments and foreign layouts still need
    lifetime support.
 
-3. **Owned polymorphic values.** Native Rust storage has one concrete type. A
-   strict, owned value cannot be independently specialized at arbitrary types by
-   replaying its initializer or silently cloning it. Proposed direction: a value
-   restriction for runtime-owned containers and selected callables, with
-   generalization only where a closed constructor/staging recipe is proven safe.
-   This must be explicit in the v0.1 contract, not treated as accidental backend
-   behavior.
+3. **Owned polymorphic values.** Strict non-callable bindings use a single
+   storage type, with no generalization or initializer replay. Functions can
+   construct fresh instances at different types. Callable staging keeps its
+   existing restrictions on eligible recipes.
 
 4. **Numeric capability contracts.** Operator bounds need associated-output
    equalities for many useful generic signatures. Proposed syntax follows Rust's
@@ -103,13 +102,7 @@ are proposals for user approval, not silently adopted language rules.
 
 ## Remaining acceptance work
 
-- Separate generic Zero/One and conversion APIs; Signed-generic Core.Num and
-  Prelude abs/signum, operators, and Core.Cmp min/max are implemented.
-- Nested callable library results, broader callable-containing layouts, remaining partial
-  application, IO exports, and strict initialization contexts.
-- Broader lifetime support (including in
-  foreign types), and the approved polymorphic-value policy.
-- A bounded v0.1 language contract and positive/negative compile-and-run tests
-  for every promised executable/library feature combination.
-- Full workspace and generated-Rust validation after each milestone. Adding CI
-  does not by itself complete this gate.
+The [v0.1 acceptance matrix](v0.1-acceptance.md) separates the promised compiler
+paths, their existing executable and Rust-consumer evidence, and the remaining
+release checks. Broader work outside that bounded target is listed separately;
+neither a green workspace run nor the presence of CI closes the release gate.

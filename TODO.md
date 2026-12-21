@@ -45,8 +45,9 @@ exception runtime. Fallible foreign actions return native
 `IO<Result<T, E>>`. Core comparison evidence and Prelude are allocation-free;
 `Alloc.List` owns boxed lists and `Alloc.String` owns String evidence.
 `--emit-rust --no-std --bundled Core.IO` exports concrete inline thunks.
-The hosted executable backend still boxes general callable values, and general
-user-defined IO library exports remain open. See `docs/ffi.md`.
+The hosted executable backend still boxes general callable values. User
+libraries support deferred IO factories and direct owned IO parameters.
+See `docs/ffi.md`.
 
 1. [x] Validate the existing products/tuple-backed-list work without discarding it.
    Baseline: 544 workspace tests pass serially; formatting and diff checks pass.
@@ -112,10 +113,19 @@ user-defined IO library exports remain open. See `docs/ffi.md`.
      `FnOnce` continuations with a separate Rust consumer.
    - [x] Infer `let*` Monad bounds for a named generic input action family
      and reject ambiguous or incompatible families.
+   - [x] Enforce one storage type for strict non-callable bindings and verify
+     that incompatible uses are rejected without initializer replay.
 5. [ ] Add release-contract documentation and CI; validate executable programs,
-   separate Rust consumers, ownership failures, and diagnostics for all promised APIs.
-   - [x] Add compiler-contract CI for locked workspace tests, generated Rust
-     consumers, formatting, strict Clippy, and whitespace checks.
+    separate Rust consumers, ownership failures, and diagnostics for all promised APIs.
+    - [x] Add compiler-contract CI for locked workspace tests, generated Rust
+      consumers, formatting, strict Clippy, and whitespace checks.
+   - [x] Define the bounded [v0.1 acceptance matrix](docs/v0.1-acceptance.md)
+     and link a hosted Rust consumer that runs deferred IO from initialized state.
+   - [x] Link a separate Rust consumer to a `no_std` instance method returning
+     deferred foreign IO with native `Result`.
+   - [x] Verify rustc rejects a deferred action used after its borrowed instance
+     is dropped.
+   - [ ] Close the remaining checks in the matrix and record release-candidate CI.
 
 Do not expand aremgo/aremfmt/aremlsp/aremdoc while this objective is active.
 Remaining language/API proposals awaiting approval are recorded in
@@ -244,7 +254,7 @@ replaces the original private primitives and general let-operator proposal.
 - [x] Test effect ordering, action reuse, strict initialization, diagnostics, and compiled executables.
 - [x] Document approved semantics, examples, and remaining runtime limitations.
 - [x] Add recursive executable specialization without erasing native types.
-- [ ] Add polymorphic non-function values without erasing native types.
+- [x] Define and enforce the value restriction for strict non-function values.
 
 ### IO architecture revision (user-requested)
 
@@ -515,7 +525,7 @@ does not enable no_std executable emission.
 - [x] Test multiple arguments, partial applications, imports, generic instantiation, captures, deferred IO, and callable ownership failures.
 - [x] Add examples/HigherOrder.arem and docs/higher-order.md; document concrete-annotation fallbacks for unsupported polymorphic initializers.
 - [x] Validate 442 serial workspace tests (31 new higher-order regressions), strict Clippy, workspace rustfmt, and `git diff --check`.
-- [ ] Extend staging to runtime-selected polymorphic callables and polymorphic non-callable containers after their representation/ownership design is settled.
+- [ ] Extend staging to runtime-selected polymorphic callables after their representation/ownership design is settled.
 
 ### OCaml-style records
 
