@@ -264,6 +264,216 @@ fn main() { let _ = escape(); }
 }
 
 #[test]
+fn function_outlives_bounds_are_preserved_and_enforced_in_rust() {
+    let source = r#"
+pub pure foreign trait Copy = rust "core::marker::Copy" {}
+
+pub let shorten<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 =
+  &( *value)
+
+pub let forward<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (witness : &'short I32) : &'short I32 =
+  shorten value witness
+
+pub let attach<lifetime 'env, 'a: Copy + 'env>
+    (value : &'env I32) (item : 'a) : &'env I32 * 'a =
+  (value, item)
+"#;
+    let checked = aremc::check(source).unwrap();
+    assert_eq!(
+        checked.bindings[0].to_string(),
+        "shorten : &'a I32 -> &'b I32 -> &'b I32 where 'a: 'b"
+    );
+    let fixture = Fixture::new(source);
+    fixture.run(
+        r#"
+fn main() {
+    let owner = 42;
+    {
+        let witness = 7;
+        let shortened = records::forward(&owner, &witness);
+        assert!(core::ptr::eq(shortened, &owner));
+        let (value, item) = records::attach(&witness, &owner);
+        assert_eq!((*value, *item), (7, 42));
+    }
+}
+"#,
+        true,
+    );
+    for (source, expected) in [
+        (
+            r#"
+pub fn invalid<'long, 'short>(value: &'long i32, witness: &'short i32) -> &'short i32 {
+    records::shorten(value, witness)
+}
+fn main() {}
+"#,
+            "'long: 'short",
+        ),
+        (
+            r#"
+pub fn invalid<'item, 'env>(value: &'env i32, item: &'item i32) -> (&'env i32, &'item i32) {
+    records::attach(value, item)
+}
+fn main() {}
+"#,
+            "'item: 'env",
+        ),
+    ] {
+        let output = fixture.consumer(source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("lifetime may not live long enough"),
+            "{stderr}"
+        );
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}
+
+#[test]
+fn generated_library_rejects_a_reborrow_with_the_wrong_outlives_direction() {
+    let fixture = Fixture::new(
+        "pub let invalid<lifetime 'long, lifetime 'short: 'long>\
+         (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)",
+    );
+    fixture.write("generated.rs", &fixture.emit(true).unwrap());
+    let output = fixture.rustc("generated.rs", &["--crate-type=rlib"], "invalid.rlib");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("lifetime may not live long enough"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn unsupported_outlives_function_lowering_is_diagnosed() {
+    let fixture = Fixture::new(
+        r#"
+pub let shorten<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)
+pub let partial<lifetime 'env> (value : &'env I32) (witness : &'env I32) =
+  let later = shorten value in *(later witness)
+"#,
+    );
+    let error = fixture.emit(true).unwrap_err();
+    assert!(
+        error
+            .diagnostic
+            .message
+            .contains("partially applied functions with outlives bounds"),
+        "{error}"
+    );
+    let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let error = aremc::executable::emit_rust_bin(&checked).unwrap_err();
+    assert!(
+        error.diagnostic.message.contains(
+            "outlives bounds on function bindings currently require Rust library emission"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn borrowed_data_outlives_bounds_are_enforced_by_generated_rust() {
+    let definitions = r#"
+pub type View<lifetime 'owner: 'view, lifetime 'view, 'a: 'view> = {
+  pub owner: &'owner I32; pub view: &'view I32; pub item: 'a
+}
+pub opaque type Saved<lifetime 'owner: 'view, lifetime 'view, 'a: 'view> =
+  Hold of (&'owner I32 * &'view I32 * 'a)
+
+pub let save<lifetime 'owner, lifetime 'view, 'a>
+    (record : View<'owner, 'view, 'a>) : Saved<'owner, 'view, 'a> =
+  Hold (record.owner, record.view, record.item)
+pub let sum<lifetime 'owner, lifetime 'view, 'a> (saved : Saved<'owner, 'view, 'a>) =
+  match saved with | Hold (owner, view, _) -> *owner + *view
+"#;
+    let fixture = Fixture::new(definitions);
+    fixture.run(
+        r#"
+fn main() {
+    let owner = 40;
+    let view = 2;
+    let item = String::from("borrowed");
+    let data = records::View::new(&owner, &view, &item);
+    assert_eq!(records::sum(records::save(data)), 42);
+}
+"#,
+        true,
+    );
+    for (source, expected) in [
+        (
+            r#"
+fn invalid<'owner, 'view>(owner: &'owner i32, view: &'view i32) -> i32 {
+    let data: records::View<'owner, 'view, ()> = records::View::new(owner, view, ());
+    *data.owner
+}
+fn main() {}
+"#,
+            "'owner: 'view",
+        ),
+        (
+            r#"
+fn invalid<'item, 'view>(item: &'item i32, view: &'view i32) -> i32 {
+    let data: records::View<'view, 'view, &'item i32> = records::View::new(view, view, item);
+    *data.item
+}
+fn main() {}
+"#,
+            "'item: 'view",
+        ),
+    ] {
+        let output = fixture.consumer(source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("lifetime may not live long enough"),
+            "{stderr}"
+        );
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+
+    let output = fixture.executable(&format!(
+        r#"{definitions}
+open Core.IO
+let main =
+  let owner = 40i32 in
+  let view = 2i32 in
+  let saved = save {{ owner = &owner; view = &view; item = () }} in
+  if sum saved = 42i32 then print_line "outlives bounds" else pure ()
+"#,
+    ));
+    assert_eq!(output.stdout, b"outlives bounds\n");
+    succeeds(output);
+    let rust = fs::read_to_string(fixture.root.join("executable.rs")).unwrap();
+    assert!(rust.contains("where 'field0: 'field1, T2: 'field1"));
+}
+
+#[test]
+fn malformed_data_outlives_bounds_are_diagnosed() {
+    for (source, expected) in [
+        (
+            "type View<lifetime 'env: 'missing> = { value: &'env I32 }",
+            "undeclared lifetime `'missing` in outlives bound",
+        ),
+        (
+            "type View<lifetime 'env: 'a, 'a> = { value: &'env 'a }",
+            "undeclared lifetime `'a` in outlives bound",
+        ),
+        (
+            "type View<lifetime 'env, 'a: 'env + 'env> = View of 'a",
+            "duplicate outlives bound `'env`",
+        ),
+    ] {
+        let error = aremc::check(source).unwrap_err();
+        assert!(error.message.contains(expected), "{error}");
+    }
+}
+
+#[test]
 fn explicit_variant_lifetimes_preserve_independent_borrows_and_reject_escapes() {
     let definitions = r#"
 pub type Pair<lifetime 'left, lifetime 'right, 'a> =

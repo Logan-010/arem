@@ -298,6 +298,7 @@ impl Generator<'_> {
                     format!(", {}", parameters.join(", "))
                 }
             );
+            let outlives = crate::codegen::rust_outlives(&definition.outlives, &names);
             let tuple = names
                 .iter()
                 .enumerate()
@@ -329,7 +330,7 @@ impl Generator<'_> {
                     };
                     members.push_str(&format!("__field{field}: {native},"));
                 }
-                output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic} {{ {members} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
+                output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic}{outlives} {{ {members} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
                 continue;
             }
             let mut variants = String::new();
@@ -352,7 +353,7 @@ impl Generator<'_> {
                 variants.push_str(&format!("V{variant} {{ {field} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }},"));
             }
             output.push_str(&format!(
-                "#[allow(dead_code)]\nenum __AremType{index}{generic} {{ {variants} }}\n"
+                "#[allow(dead_code)]\nenum __AremType{index}{generic}{outlives} {{ {variants} }}\n"
             ));
         }
         self.lifetime = saved_lifetime;
@@ -538,6 +539,9 @@ impl Generator<'_> {
         substitutions: &Substitutions,
         statements: &mut String,
     ) -> Result<Symbol, ProjectError> {
+        if !binding.outlives.is_empty() {
+            return Err(self.error(module, binding.span, "outlives bounds on function bindings currently require Rust library emission (--emit-rust)"));
+        }
         // Resolved trait methods are definition-site dependencies just like
         // imported functions. Retain their immutable captures even when the
         // caller cannot name a method's private source bindings.

@@ -68,6 +68,12 @@ impl Generator<'_> {
             ));
         }
         let definition = &self.definitions[&function];
+        if !definition.binding.outlives.is_empty() {
+            return Err(error(
+                span,
+                "partially applied functions with outlives bounds are not supported in Rust libraries; fully apply the function",
+            ));
+        }
         let actual = &self.expression_types[&callee.span];
         self.check_local_callable(actual, span)?;
         let first =

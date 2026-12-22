@@ -426,6 +426,12 @@ impl Parser {
         if header.iter().any(|parameter| !parameter.bounds.is_empty()) {
             return Err(self.error("type declarations do not take trait bounds"));
         }
+        let outlives = declared_outlives(&header)?;
+        if foreign && !outlives.is_empty() {
+            return Err(
+                self.error("outlives bounds on foreign aliases must be declared on the Rust type")
+            );
+        }
         let (lifetimes, parameters): (Vec<_>, Vec<_>) =
             header.into_iter().partition(|parameter| parameter.lifetime);
         let lifetimes: Vec<_> = lifetimes
@@ -512,6 +518,7 @@ impl Parser {
             name,
             lifetimes,
             parameters,
+            outlives,
             opaque,
             constructors,
             fields,
@@ -552,25 +559,37 @@ impl Parser {
                 });
             }
             let mut bounds: Vec<TraitBound> = Vec::new();
+            let mut outlives = Vec::new();
             if self.eat(&TokenKind::Colon) {
-                if lifetime {
-                    return Err(self.error("lifetime bounds are not supported yet"));
-                }
                 loop {
-                    let bound = self.trait_bound()?;
-                    if bounds.iter().any(|previous| {
-                        previous.path == bound.path
-                            && previous.arguments.is_empty()
-                            && previous.associated.is_empty()
-                            && bound.arguments.is_empty()
-                            && bound.associated.is_empty()
-                    }) {
-                        return Err(ParseError {
-                            span: bound.span,
-                            message: format!("duplicate trait bound `{}`", bound.path.join(".")),
-                        });
+                    if lifetime || matches!(self.peek(), Some(TokenKind::TypeVariable(_))) {
+                        let token = self.bump()?;
+                        let TokenKind::TypeVariable(name) = token.kind else {
+                            return Err(ParseError {
+                                span: token.span,
+                                message: "expected a lifetime in outlives bound".into(),
+                            });
+                        };
+                        outlives.push((name, token.span));
+                    } else {
+                        let bound = self.trait_bound()?;
+                        if bounds.iter().any(|previous| {
+                            previous.path == bound.path
+                                && previous.arguments.is_empty()
+                                && previous.associated.is_empty()
+                                && bound.arguments.is_empty()
+                                && bound.associated.is_empty()
+                        }) {
+                            return Err(ParseError {
+                                span: bound.span,
+                                message: format!(
+                                    "duplicate trait bound `{}`",
+                                    bound.path.join(".")
+                                ),
+                            });
+                        }
+                        bounds.push(bound);
                     }
-                    bounds.push(bound);
                     if !self.eat(&TokenKind::Operator("+".into())) {
                         break;
                     }
@@ -580,6 +599,7 @@ impl Parser {
                 name,
                 lifetime,
                 bounds,
+                outlives,
                 span: Span {
                     start,
                     end: self.previous_end(),
@@ -599,6 +619,7 @@ impl Parser {
         let recursive = self.eat(&TokenKind::Rec);
         let name = self.identifier()?;
         let type_parameters = self.binding_type_parameters()?;
+        let outlives = declared_outlives(&type_parameters)?;
         let mut parameters = Vec::new();
         while matches!(
             self.peek(),
@@ -619,6 +640,7 @@ impl Parser {
             name,
             recursive,
             type_parameters,
+            outlives,
             parameters,
             annotation,
             value,
@@ -1334,6 +1356,29 @@ impl Parser {
         let span = self.bump()?.span;
         Ok(Expr { kind, span })
     }
+}
+
+fn declared_outlives(parameters: &[GenericParameter]) -> Result<Vec<(usize, usize)>, ParseError> {
+    let mut bounds = Vec::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        for (name, span) in &parameter.outlives {
+            let target = parameters
+                .iter()
+                .position(|parameter| parameter.lifetime && parameter.name == *name)
+                .ok_or_else(|| ParseError {
+                    span: *span,
+                    message: format!("undeclared lifetime `'{name}` in outlives bound"),
+                })?;
+            if bounds.contains(&(index, target)) {
+                return Err(ParseError {
+                    span: *span,
+                    message: format!("duplicate outlives bound `'{name}`"),
+                });
+            }
+            bounds.push((index, target));
+        }
+    }
+    Ok(bounds)
 }
 
 #[cfg(test)]

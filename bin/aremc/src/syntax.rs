@@ -54,6 +54,8 @@ pub struct TypeDeclaration {
     pub name: String,
     pub lifetimes: Vec<String>,
     pub parameters: Vec<String>,
+    /// Pairs of parameter indices in declaration order: the first outlives the second.
+    pub outlives: Vec<(usize, usize)>,
     pub opaque: bool,
     pub constructors: Vec<ConstructorDeclaration>,
     pub fields: Option<Vec<FieldDeclaration>>,
@@ -185,6 +187,7 @@ pub struct GenericParameter {
     pub name: String,
     pub lifetime: bool,
     pub bounds: Vec<TraitBound>,
+    pub outlives: Vec<(String, Span)>,
     /// Includes the type variable and its bounds, but not commas or angle brackets.
     pub span: Span,
 }
@@ -195,6 +198,8 @@ pub struct Binding {
     pub name: String,
     pub recursive: bool,
     pub type_parameters: Vec<GenericParameter>,
+    /// Pairs of parameter indices in declaration order: the first outlives the second.
+    pub outlives: Vec<(usize, usize)>,
     pub parameters: Vec<Parameter>,
     /// For a function binding this annotates the result, not its parameters.
     pub annotation: Option<Type>,

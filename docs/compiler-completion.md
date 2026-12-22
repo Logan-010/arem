@@ -88,7 +88,8 @@ are proposals for user approval, not silently adopted language rules.
     calls forward. During initialization, concrete calls can read earlier slots
     without a completed instance. Other owned layouts still need lowering.
    Context-free first-order pure functions retain their current native Rust APIs.
-    Library IO factories return inline thunks and can select actions using
+     Library IO factories, including direct `pub foreign` exports, return inline
+     thunks and can select actions using
     `if` or `match`. Records can store a boxed owned action, and direct owned
     IO parameters accept inline or boxed thunks. Rust Result is an ordinary native return value;
    the executable backend has no exception channel.
@@ -97,11 +98,14 @@ are proposals for user approval, not silently adopted language rules.
    and consuming exports move the required context or value. These ownership
    and error-transport contracts need approval before changing generated Rust APIs.
 
-2. **Broader lifetime support.** Borrowed record fields in libraries and executables and
-   their APIs now use `lifetime 'env` in generic headers and `&'env T` for
+2. **Broader lifetime support.** Borrowed record fields and algebraic payloads
+   in libraries and executables use `lifetime 'env` in generic headers and `&'env T` for
     explicit references. Callable record fields can name their environment
-    with `+ 'env`. Opaque Rust-backed type mappings retain explicit lifetime
-    arguments in library signatures and exported aliases.
+     with `+ 'env`. Opaque Rust-backed type mappings retain explicit lifetime
+     arguments in library signatures and exported aliases. Record and algebraic
+     declarations preserve explicit lifetime and type outlives bounds in Rust.
+     Module-level Rust-library functions also preserve explicit outlives bounds
+     from their binding headers.
 
 3. **Owned polymorphic values.** Strict non-callable bindings use a single
    storage type, with no generalization or initializer replay. Functions can

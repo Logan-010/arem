@@ -110,11 +110,32 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
             "",
         ),
         Item::Type(declaration) => {
-            let generics = declaration
+            let parameter_names = declaration
                 .lifetimes
                 .iter()
-                .map(|name| format!("lifetime '{name}"))
-                .chain(declaration.parameters.iter().map(|name| format!("'{name}")))
+                .chain(&declaration.parameters)
+                .collect::<Vec<_>>();
+            let generics = parameter_names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let prefix = if index < declaration.lifetimes.len() {
+                        "lifetime "
+                    } else {
+                        ""
+                    };
+                    let bounds = declaration
+                        .outlives
+                        .iter()
+                        .filter(|&&(longer, _)| longer == index)
+                        .map(|&(_, shorter)| format!("'{}", parameter_names[shorter]))
+                        .collect::<Vec<_>>();
+                    if bounds.is_empty() {
+                        format!("{prefix}'{name}")
+                    } else {
+                        format!("{prefix}'{name}: {}", bounds.join(" + "))
+                    }
+                })
                 .collect::<Vec<_>>();
             let head = format!(
                 "{}{}type {}{}",

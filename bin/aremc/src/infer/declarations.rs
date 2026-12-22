@@ -5,6 +5,7 @@ pub struct DefinedType {
     pub public: bool,
     pub parameters: Vec<u32>,
     pub lifetime_count: usize,
+    pub outlives: Vec<(usize, usize)>,
     pub constructors: Vec<DefinedConstructor>,
     pub fields: Option<Vec<DefinedField>>,
     pub opaque: bool,
@@ -108,6 +109,7 @@ impl Inferencer {
                 public: declaration.public,
                 parameters: parameters.clone(),
                 lifetime_count: declaration.lifetimes.len(),
+                outlives: declaration.outlives.clone(),
                 constructors: Vec::new(),
                 fields: None,
                 opaque: declaration.opaque,
@@ -202,25 +204,26 @@ impl Inferencer {
         if declaration.public {
             type_exports.insert(declaration.name.clone(), name.clone());
         }
+        let result = Type::Named {
+            name: name.clone(),
+            arguments: parameters
+                .iter()
+                .enumerate()
+                .map(|(index, id)| {
+                    let argument = Type::Variable(*id);
+                    if index < declaration.lifetimes.len() {
+                        lifetime_type(argument)
+                    } else {
+                        argument
+                    }
+                })
+                .collect(),
+        };
         for constructor in constructors {
-            let result = Type::Named {
-                name: name.clone(),
-                arguments: parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(index, id)| {
-                        let argument = Type::Variable(*id);
-                        if index < declaration.lifetimes.len() {
-                            lifetime_type(argument)
-                        } else {
-                            argument
-                        }
-                    })
-                    .collect(),
-            };
-            let ty = constructor
-                .payload
-                .map_or(result.clone(), |payload| Type::function(payload, result));
+            let ty = constructor.payload.map_or_else(
+                || result.clone(),
+                |payload| Type::function(payload, result.clone()),
+            );
             let scheme = Scheme {
                 variables: parameters.iter().copied().collect(),
                 ty,

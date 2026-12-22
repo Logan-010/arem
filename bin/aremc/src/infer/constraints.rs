@@ -140,6 +140,12 @@ impl Inferencer {
         &mut self,
         binding: &Binding,
     ) -> Result<BindingSetup, Diagnostic> {
+        if self.binding_depth != 0 && !binding.outlives.is_empty() {
+            return Err(self.error(
+                binding.span,
+                "outlives bounds require a module-level function binding",
+            ));
+        }
         let scope = self.explicit_type_scope.clone();
         let given_start = self.given_predicates.len();
         let mut declared = Vec::new();
@@ -152,6 +158,22 @@ impl Inferencer {
             };
             self.explicit_type_scope.insert(name.clone(), ty.clone());
             declared.push((name, ty, parameter.span));
+        }
+        if !binding.outlives.is_empty() {
+            let parameter_type = |index: usize| {
+                let variable = declared[index].1.clone();
+                if binding.type_parameters[index].lifetime {
+                    lifetime_type(variable)
+                } else {
+                    variable
+                }
+            };
+            let bounds = binding
+                .outlives
+                .iter()
+                .map(|&(longer, shorter)| (parameter_type(longer), parameter_type(shorter)))
+                .collect();
+            self.binding_outlives.insert(binding.span, bounds);
         }
         let mut predicates = Vec::new();
         for parameter in &binding.type_parameters {

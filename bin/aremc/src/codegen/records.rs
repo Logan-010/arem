@@ -163,6 +163,7 @@ pub(super) fn emit(
         };
         let generated = (|| -> Result<String, Diagnostic> {
             let generics = generic_arguments(&parameters);
+            let outlives = rust_outlives(&record.definition.outlives, &parameters);
             let phantom = format!(
                 "::core::marker::PhantomData<({})>",
                 parameters
@@ -203,7 +204,7 @@ pub(super) fn emit(
                 }
                 return Ok(if record.definition.opaque {
                     format!(
-                        "pub struct __arem_record_{}{generics} {{ pub(crate) __value: __arem_variants_{}{generics} }}\npub(crate) enum __arem_variants_{}{generics} {{ {} }}\n",
+                        "pub struct __arem_record_{}{generics}{outlives} {{ pub(crate) __value: __arem_variants_{}{generics} }}\npub(crate) enum __arem_variants_{}{generics}{outlives} {{ {} }}\n",
                         record.index,
                         record.index,
                         record.index,
@@ -211,7 +212,7 @@ pub(super) fn emit(
                     )
                 } else {
                     format!(
-                        "pub enum __arem_record_{}{generics} {{ {} }}\n",
+                        "pub enum __arem_record_{}{generics}{outlives} {{ {} }}\n",
                         record.index,
                         variants.join(", ")
                     )
@@ -293,14 +294,14 @@ pub(super) fn emit(
             fields.push(format!("pub(crate) {marker}: {phantom}"));
             values.push(format!("{marker}: ::core::marker::PhantomData"));
             let mut code = format!(
-                "pub struct __arem_record_{}{generics} {{ {} }}\n",
+                "pub struct __arem_record_{}{generics}{outlives} {{ {} }}\n",
                 record.index,
                 fields.join(", ")
             );
             if !record.definition.opaque {
                 writeln!(
                     code,
-                    "impl{generics} __arem_record_{}{generics} {{ pub fn new({}) -> Self {{ Self {{ {} }} }} }}",
+                    "impl{generics} __arem_record_{}{generics}{outlives} {{ pub fn new({}) -> Self {{ Self {{ {} }} }} }}",
                     record.index,
                     parameters.join(", "),
                     values.join(", ")

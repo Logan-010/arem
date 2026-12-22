@@ -91,8 +91,10 @@ See `docs/ffi.md`.
       verify branch evaluation and per-stage ownership in separate Rust consumers.
    - [x] Lower single-stage callable record fields to boxed Rust `Fn` and
      `FnOnce` fields; verify reuse and move errors in a separate consumer.
-   - [x] Export statically known deferred IO actions through inline thunks;
-     verify strict construction, separate Rust execution, and native Result.
+    - [x] Export statically known deferred IO actions through inline thunks;
+      verify strict construction, separate Rust execution, and native Result.
+    - [x] Export effectful `pub foreign` declarations as deferred IO factories;
+      verify no call at construction and native Result in a separate consumer.
    - [x] Select deferred IO actions through `if` and `match` using an inline
      representation; verify strict selection and deferred native Result in Rust.
    - [x] Store owned deferred IO in record fields and verify construction,
@@ -125,8 +127,14 @@ See `docs/ffi.md`.
       verify independent borrows and reject escapes in both backends.
     - [x] Lower opaque foreign types with positional type parameters in both
       backends and export native generic Rust aliases.
-    - [x] Preserve explicit lifetimes on opaque Rust-backed types in library
-      aliases and signatures; verify independent borrows and reject escapes.
+     - [x] Preserve explicit lifetimes on opaque Rust-backed types in library
+       aliases and signatures; verify independent borrows and reject escapes.
+      - [x] Preserve explicit lifetimes in algebraic variant payloads and
+        verify independent borrows and rejected escapes in both backends.
+      - [x] Emit lifetime and type outlives bounds on records and algebraic
+        types; verify valid and rejected borrows in generated Rust.
+      - [x] Emit explicit outlives bounds on module-level Rust-library
+        functions and verify valid reborrows and rejected violations.
    - [x] Check and export explicitly Monad-bounded `Monad.pure` functions that
      return `Monad.Action`, and link separate Rust consumers.
    - [x] Specialize calls to those functions from concrete `Monad.Action`

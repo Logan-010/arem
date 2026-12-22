@@ -43,8 +43,9 @@ is added; use patterns and the existing explicit borrowing/trait facilities.
 
 Both Rust backends use native Rust tuples, preserving structural arity and owned
 values. Scalar/generic tuple code works in no_std without alloc. Live String
-layouts use alloc; borrowed fields/payloads in named data still need explicit
-lifetime support and receive library-backend diagnostics. Tuples containing
+layouts use alloc. Borrowed elements in named data require explicit lifetimes
+in Rust libraries; see [borrowed variant payloads](library-data.md#borrowed-variant-payloads).
+Tuples containing
 callables or IO retain the executable backend's existing capabilities and the
 library backend's existing higher-order/IO restrictions.
 

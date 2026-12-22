@@ -255,6 +255,7 @@ impl Inferencer {
                     public: declaration.public,
                     parameters,
                     lifetime_count: 0,
+                    outlives: Vec::new(),
                     constructors: Vec::new(),
                     fields: None,
                     opaque: true,
@@ -556,6 +557,12 @@ impl Inferencer {
                 constructor: None,
                 predicates: Vec::new(),
             });
+            if !method.outlives.is_empty() {
+                return Err(self.error(
+                    method.span,
+                    "trait implementation methods cannot add outlives bounds",
+                ));
+            }
             let actual = self.binding_expected(environment, method, Some(&context))?;
             if self
                 .binding_predicates

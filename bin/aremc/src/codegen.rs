@@ -64,7 +64,7 @@ struct UnsupportedDeclaration {
     span: Span,
 }
 
-const DECLARATION_LIMIT: &str = "exporting an effectful foreign declaration directly or using it as a first-class value requires --emit-rust-bin; fully apply it inside a library function";
+const DECLARATION_LIMIT: &str = "using an effectful foreign declaration as a first-class value or partial application requires --emit-rust-bin; fully apply it inside a library function";
 
 type Environment = BTreeMap<String, Symbol>;
 type Exports = BTreeMap<String, Symbol>;
@@ -267,11 +267,6 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         } else {
                             exports.remove(&declaration.name);
                         }
-                    }
-                    Item::Foreign(declaration)
-                        if path == &checked.project.entry && declaration.public =>
-                    {
-                        return Err(error(item.span(), DECLARATION_LIMIT));
                     }
                     Item::Type(_) => unreachable!("all type declarations handled above"),
                     Item::Foreign(declaration) => {
@@ -599,6 +594,31 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
     }
 
+    let mut foreign_exports = String::new();
+    for (name, symbol) in &exports_by_file[&checked.project.entry] {
+        if let Symbol::DeferredForeign { rust, declaration } = symbol {
+            let source = &checked.project.modules[&declaration.module];
+            let mut generator = Generator::for_definition(
+                checked,
+                source,
+                &definitions,
+                &method_functions,
+                &records,
+                no_std,
+                &empty_captures,
+            );
+            let signature = &generator.module.binding_types[&declaration.span];
+            let code = generator
+                .foreign_factory(name, rust, declaration, signature)
+                .map_err(|diagnostic| source.error(diagnostic))?;
+            foreign_exports.push_str(&code);
+            io_support = io_support.max(generator.io_support);
+            uses_alloc |= generator.uses_alloc;
+            uses_hosted_io |= generator.uses_hosted_io;
+            used_records.extend(generator.used_records);
+        }
+    }
+
     let (bridge_code, bridge_alloc, bridge_records) =
         traits::evidence(checked, &records, &method_functions, no_std)?;
     uses_alloc |= bridge_alloc;
@@ -701,6 +721,13 @@ mod __arem_callable_contracts {
     }
     if current_module.is_some() {
         output.push_str("}\n\n");
+    }
+    if !foreign_exports.is_empty() {
+        writeln!(
+            output,
+            "mod __arem_foreign_exports {{\n{foreign_exports}}}\n#[allow(unused_imports)]\npub use self::__arem_foreign_exports::*;"
+        )
+        .unwrap();
     }
     for (name, symbol) in &exports_by_file[&checked.project.entry] {
         if let Symbol::PureForeign {
@@ -967,6 +994,17 @@ fn generic_arguments(arguments: &[String]) -> String {
     }
 }
 
+pub(crate) fn rust_outlives(bounds: &[(usize, usize)], parameters: &[String]) -> String {
+    if bounds.is_empty() {
+        return String::new();
+    }
+    let predicates = bounds
+        .iter()
+        .map(|&(longer, shorter)| format!("{}: {}", parameters[longer], parameters[shorter]))
+        .collect::<Vec<_>>();
+    format!(" where {}", predicates.join(", "))
+}
+
 fn export_name(name: &str, span: Span) -> Result<String, Diagnostic> {
     if matches!(name, "self" | "Self" | "super" | "crate" | "_")
         || !name
@@ -1177,6 +1215,19 @@ impl Generator<'_> {
                 Ok(format!("{target}: {bound}"))
             })
             .collect::<Result<Vec<_>, Diagnostic>>()?;
+        if !binding.outlives.is_empty() {
+            let checked = self
+                .module
+                .bindings
+                .iter()
+                .find(|checked| checked.span == binding.span)
+                .expect("checked module-level outlives bounds");
+            for (longer, shorter) in &checked.outlives {
+                let longer = self.native_type(longer, binding.span)?;
+                let shorter = self.native_type(shorter, binding.span)?;
+                bounds.push(format!("{longer}: {shorter}"));
+            }
+        }
         let mut result_type = ty;
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();

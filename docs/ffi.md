@@ -144,9 +144,23 @@ the returned thunk is consumed. Selection requires neither boxing nor an
 allocator, and the Rust return type remains `IO<impl FnOnce(()) -> T>`.
 
 Within a library, fully applied foreign calls, `Core.IO` helpers, and `let*`
-with the standard IO instance can compose actions. Wrap foreign operations
-with `pub let` to give them a public Rust API. Direct `pub foreign` action exports
-and partial foreign calls remain unsupported.
+with the standard IO instance can compose actions. An entry-module `pub foreign`
+declaration also exports a deferred factory directly:
+
+```ocaml
+open Core.IO (IO)
+open Core.Result (Result)
+
+pub foreign request : U32 -> Bool -> IO<Result<U32, Bool>> = rust "host_api::request"
+```
+
+Rust callers use `generated::request(42, false)` to build an action and
+`generated::__arem_io::unsafe_perform_io(action)` to run it. All arguments are
+passed positionally; a single `Unit` parameter is passed as `()` to the factory
+and maps to a nullary Rust target. The action owns the factory arguments.
+Constructing or dropping the action makes no foreign call. `Result`, including its
+error type, is preserved. Partial foreign calls and first-class foreign
+function values in Arem libraries remain unsupported.
 
 ### Passing a deferred action to Arem
 

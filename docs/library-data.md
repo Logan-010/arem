@@ -90,8 +90,60 @@ record that would outlive the borrowed value. `aremc --check` checks the
 lifetime names and their use; rustc checks the actual borrow.
 
 The executable backend also supports named borrowed record fields.
-Lifetime bounds and borrowed
-variant payloads in Rust libraries remain unsupported.
+
+## Borrowed variant payloads
+
+Algebraic types use the same lifetime syntax in both backends:
+
+```ocaml
+pub type View<lifetime 'env, 'a> = Present of &'env 'a | Absent
+
+pub let view<lifetime 'env, 'a> (value : &'env 'a) : View<'env, 'a> =
+  Present value
+```
+
+The generated Rust enum retains the payload's lifetime. A payload can use
+multiple independent lifetimes, including in a tuple. Matching an owned enum
+extracts the references with their original lifetimes, and rustc rejects any
+use that would outlive their owners. Rust-library payload layouts require
+named lifetimes for explicit references.
+
+## Outlives bounds on data
+
+Record and algebraic type declarations can constrain one lifetime or type
+parameter to outlive a named lifetime:
+
+```ocaml
+pub type View<lifetime 'owner: 'view, lifetime 'view, 'a: 'view> = {
+  pub owner: &'owner I32;
+  pub view: &'view I32;
+  pub item: 'a
+}
+```
+
+Here `'owner: 'view` requires the owner borrow to last at least as long as
+the view borrow, and `'a: 'view` requires the same of any borrow in the item
+type. Use `+` to name more than one lifetime on the right of a bound. Both
+backends emit the bounds as Rust `where` clauses; rustc checks them at use sites.
+For foreign types, declare the bounds on the mapped Rust type.
+
+### Outlives bounds on functions
+
+A module-level function in a generated Rust library can declare the same
+outlives bounds. A type parameter can combine trait and outlives bounds, for
+example `'a: Copy + 'env` when `Copy` is in scope.
+
+```ocaml
+pub let shorten<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 =
+  &( *value)
+```
+
+The function explicitly reborrows `value`. Its Rust signature includes
+`where 'long: 'short`, which rustc checks in the generated body and at call
+sites. These bounds require Rust-library emission and fully applied Arem
+calls; the executable backend, local functions, and trait implementations
+do not yet accept them on function bindings.
 
 ## Callable record fields
 

@@ -481,7 +481,7 @@ println!("finished");
     succeeds(output);
 }
 
-const PORTABLE_INSTANCE_LINKAGE: &[&str] = &[
+const PROBE_LINKAGE: &[&str] = &[
     "--extern",
     "library=liblibrary.rlib",
     "--extern",
@@ -489,6 +489,92 @@ const PORTABLE_INSTANCE_LINKAGE: &[&str] = &[
     "-L",
     "dependency=.",
 ];
+
+#[test]
+fn direct_foreign_exports_defer_calls_and_preserve_native_results() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+open Core.Result (Result)
+
+pub foreign type Failure = rust "probe::Failure"
+pub foreign request : U32 -> Bool -> IO<Result<U32, Failure>> = rust "probe::request"
+pub foreign tick : Unit -> IO<U32> = rust "probe::tick"
+pub foreign keep : 'a -> IO<'a> = rust "core::convert::identity"
+"#,
+    )]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let generated = aremc::codegen::emit_rust_no_std(&checked).unwrap();
+    assert!(!generated.contains("extern crate alloc"));
+    fixture.write("generated.rs", &generated);
+    fixture.write(
+        "probe.rs",
+        r#"
+#![no_std]
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+
+pub static CALLS: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure(pub u32);
+
+pub fn request(code: u32, reject: bool) -> Result<u32, Failure> {
+    CALLS.fetch_add(1, Relaxed);
+    if reject { Err(Failure(code)) } else { Ok(code) }
+}
+
+pub fn tick() -> u32 {
+    CALLS.fetch_add(1, Relaxed) + 1
+}
+"#,
+    );
+    fixture.rustc("probe.rs", &["--crate-type=rlib"], "libprobe.rlib");
+    fixture.rustc(
+        "generated.rs",
+        &[
+            "--crate-type=rlib",
+            "--crate-name=library",
+            "--extern",
+            "probe=libprobe.rlib",
+        ],
+        "liblibrary.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+use library::__arem_io::unsafe_perform_io;
+use std::sync::atomic::Ordering::Relaxed;
+
+struct Owned(String);
+
+fn main() {
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+    drop(library::request(0, false));
+    let success = library::request(41, false);
+    let failure = library::request(42, true);
+    let tick = library::tick(());
+    let owned = library::keep(Owned(String::from("owned")));
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+
+    let result: Result<u32, probe::Failure> = unsafe_perform_io(success);
+    assert_eq!(result, Ok(41));
+    assert_eq!(probe::CALLS.load(Relaxed), 1);
+    assert_eq!(unsafe_perform_io(failure), Err(probe::Failure(42)));
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+    assert_eq!(unsafe_perform_io(tick), 3);
+    assert_eq!(unsafe_perform_io(owned).0, "owned");
+    assert_eq!(probe::CALLS.load(Relaxed), 3);
+}
+"#,
+    );
+    fixture.rustc("consumer.rs", PROBE_LINKAGE, "consumer");
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
 
 fn portable_instance_io_fixture() -> Fixture {
     let mut fixture = Fixture::new(&[(
@@ -575,7 +661,7 @@ fn main() {
 }
 "#,
     );
-    fixture.rustc("consumer.rs", PORTABLE_INSTANCE_LINKAGE, "consumer");
+    fixture.rustc("consumer.rs", PROBE_LINKAGE, "consumer");
     succeeds(
         Command::new(fixture.root.join("consumer"))
             .output()
@@ -605,7 +691,7 @@ fn main() {
         .current_dir(&fixture.root)
         .args(["--edition=2024", "consumer.rs", "--emit=metadata", "-o"])
         .arg(metadata)
-        .args(PORTABLE_INSTANCE_LINKAGE)
+        .args(PROBE_LINKAGE)
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);

@@ -213,6 +213,7 @@ pub struct CheckedBinding {
     pub name: String,
     pub ty: Type,
     pub predicates: Vec<Predicate>,
+    pub outlives: Vec<(Type, Type)>,
     pub span: Span,
 }
 
@@ -266,6 +267,20 @@ impl fmt::Display for CheckedBinding {
                 }
                 write!(f, ">")?;
             }
+        }
+        for (index, (longer, shorter)) in self.outlives.iter().enumerate() {
+            write!(
+                f,
+                "{}",
+                if index == 0 && self.predicates.is_empty() {
+                    " where "
+                } else {
+                    ", "
+                }
+            )?;
+            longer.format(f, &mut names, false)?;
+            write!(f, ": ")?;
+            shorter.format(f, &mut names, false)?;
         }
         Ok(())
     }
@@ -395,6 +410,7 @@ struct Inferencer {
     substitutions: BTreeMap<u32, Type>,
     expression_types: BTreeMap<Span, Type>,
     binding_types: BTreeMap<Span, Type>,
+    binding_outlives: BTreeMap<Span, Vec<(Type, Type)>>,
     checked_patterns: BTreeMap<Span, CheckedPattern>,
     numeric_constraints: BTreeMap<u32, u16>,
     numeric_literals: Vec<numbers::LiteralUse>,
@@ -799,6 +815,10 @@ impl Inferencer {
                         name: binding.name.clone(),
                         ty: scheme.ty.clone(),
                         predicates: scheme.predicates.clone(),
+                        outlives: self
+                            .binding_outlives
+                            .remove(&binding.span)
+                            .unwrap_or_default(),
                         span: binding.span,
                     });
                     if binding.public {
@@ -830,6 +850,7 @@ impl Inferencer {
                         name: declaration.name.clone(),
                         ty,
                         predicates: Vec::new(),
+                        outlives: Vec::new(),
                         span: declaration.span,
                     });
                     environment.insert(declaration.name.clone(), scheme.clone());
@@ -868,6 +889,10 @@ impl Inferencer {
         }
         for binding in &mut bindings {
             binding.ty = self.resolve(&binding.ty);
+            for (longer, shorter) in &mut binding.outlives {
+                *longer = self.resolve(longer);
+                *shorter = self.resolve(shorter);
+            }
             let mut predicates = Vec::new();
             for predicate in &binding.predicates {
                 let predicate = self.resolve_predicate(predicate);

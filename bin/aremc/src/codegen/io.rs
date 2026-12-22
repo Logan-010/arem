@@ -134,6 +134,40 @@ impl Generator<'_> {
         Ok(format!("{bind}({})", inputs.collect::<Vec<_>>().join(", ")))
     }
 
+    pub(super) fn foreign_factory(
+        &mut self,
+        name: &str,
+        rust: &str,
+        declaration: &UnsupportedDeclaration,
+        signature: &Type,
+    ) -> Result<String, Diagnostic> {
+        let span = declaration.span;
+        let name = export_name(name, span)?;
+        let mut variables = BTreeSet::new();
+        type_variables(signature, &mut variables);
+        self.variables = variables
+            .into_iter()
+            .enumerate()
+            .map(|(index, id)| (id, format!("T{index}")))
+            .collect();
+        let generics = generic_arguments(&self.variables.values().cloned().collect::<Vec<_>>());
+        let (arguments, action) = foreign_stages(signature);
+        let output = self.function_result_type(action, span)?;
+        let mut parameters = Vec::new();
+        let mut inputs = Vec::new();
+        for (ty, _) in arguments {
+            let native = self.native_type(ty, span)?;
+            let input = self.local();
+            parameters.push(format!("{input}: {native}"));
+            inputs.push(input);
+        }
+        let body = self.foreign_thunk(rust, declaration, signature, action, &inputs, span)?;
+        Ok(format!(
+            "pub fn {name}{generics}({}) -> {output} {{ {body} }}\n",
+            parameters.join(", ")
+        ))
+    }
+
     pub(super) fn deferred_foreign(
         &mut self,
         rust: &str,
@@ -142,31 +176,45 @@ impl Generator<'_> {
         arguments: &[&Expr],
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
-        let mut ty = &self.expression_types[&span];
-        let mut stages = Vec::new();
-        while let Some((argument, result, once)) = ty.callable_parts() {
-            stages.push((argument.clone(), once));
-            ty = result;
-        }
+        let signature = &self.expression_types[&span];
+        let (stages, action) = foreign_stages(signature);
         if stages.len() != arguments.len() {
             return Err(self.unsupported(declaration));
         }
-        let nullary =
-            stages.len() == 1 && matches!(&stages[0].0, Type::Named { name, .. } if name == "Unit");
-        let result = action_result(ty).expect("checked effectful foreign signature");
-        let result = self.native_type(result, span)?;
         let stages = stages
             .into_iter()
-            .map(|(ty, once)| Ok((self.local(), self.native_type(&ty, span)?, once)))
+            .map(|(ty, once)| Ok((self.local(), self.native_type(ty, span)?, once)))
             .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let inputs = stages
+            .iter()
+            .map(|(name, _, _)| name.clone())
+            .collect::<Vec<_>>();
+        let thunk = self.foreign_thunk(rust, declaration, signature, action, &inputs, span)?;
+        let (first, remaining) = stages.split_first().expect("foreign argument");
+        let code = self.closure_stages(thunk, remaining, false);
+        let (name, native, _) = first;
+        let (argument, remaining) = arguments.split_last().expect("foreign argument");
+        let argument = self.expression(argument, environment)?;
+        let code = format!("{{ let {name}: {native} = {argument}; {code} }}");
+        self.callback_application(&code, remaining, environment)
+    }
+
+    fn foreign_thunk(
+        &mut self,
+        rust: &str,
+        declaration: &UnsupportedDeclaration,
+        signature: &Type,
+        action: &Type,
+        inputs: &[String],
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let (first, _, _) = signature.callable_parts().expect("foreign argument");
+        let nullary =
+            inputs.len() == 1 && matches!(first, Type::Named { name, .. } if name == "Unit");
         let inputs = if nullary {
             String::new()
         } else {
-            stages
-                .iter()
-                .map(|(name, _, _)| name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            inputs.join(", ")
         };
         let target = if declaration.module == std::path::Path::new("Std/IO.arem")
             && let Some(helper) = rust.strip_prefix("__arem::")
@@ -176,15 +224,20 @@ impl Generator<'_> {
         } else {
             rust.to_owned()
         };
-        let thunk =
-            format!("super::__arem_io::defer(move |()| -> {result} {{ {target}({inputs}) }})");
-        let (first, remaining) = stages.split_first().expect("foreign argument");
-        let code = self.closure_stages(thunk, remaining, false);
-        let (name, native, _) = first;
-        let (argument, remaining) = arguments.split_last().expect("foreign argument");
-        let argument = self.expression(argument, environment)?;
+        let result = action_result(action).expect("checked effectful foreign signature");
+        let result = self.native_type(result, span)?;
         self.io_support = self.io_support.max(Support::Inline);
-        let code = format!("{{ let {name}: {native} = {argument}; {code} }}");
-        self.callback_application(&code, remaining, environment)
+        Ok(format!(
+            "super::__arem_io::defer(move |()| -> {result} {{ {target}({inputs}) }})"
+        ))
     }
+}
+
+fn foreign_stages(mut ty: &Type) -> (Vec<(&Type, bool)>, &Type) {
+    let mut stages = Vec::new();
+    while let Some((argument, result, once)) = ty.callable_parts() {
+        stages.push((argument, once));
+        ty = result;
+    }
+    (stages, ty)
 }

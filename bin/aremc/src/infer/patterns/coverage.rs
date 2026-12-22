@@ -394,6 +394,7 @@ mod tests {
                 opaque: false,
                 parameters: vec![],
                 lifetime_count: 0,
+                outlives: Vec::new(),
                 constructors: vec![],
                 rust: None,
                 fields: Some(
@@ -464,6 +465,7 @@ mod tests {
                 opaque: false,
                 parameters: vec![0],
                 lifetime_count: 0,
+                outlives: Vec::new(),
                 rust: None,
                 constructors: vec![
                     declarations::DefinedConstructor {
