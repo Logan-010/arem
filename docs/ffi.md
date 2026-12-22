@@ -73,11 +73,21 @@ pub let keep (value : Maybe<'a>) : Maybe<'a> = value
 
 `Maybe<T>` is opaque in Arem. It lowers to `core::option::Option<T>` in
 executables and libraries, and the public declaration emits a Rust type alias.
-The quoted Rust path names the type constructor; Arem supplies the type
-arguments in declaration order. Arem checks its declared arity at each use,
-and rustc checks that the resulting application is valid for the Rust type.
-These declarations accept type parameters; explicit Rust lifetime and const
-parameters are outside this syntax.
+The quoted Rust path names the type constructor; Arem supplies its lifetime
+and type arguments in declaration order. Declare lifetimes first, with the
+same `lifetime` keyword used in record and binding headers:
+
+```ocaml
+pub foreign type Items<lifetime 'env, 'item> = rust "core::slice::Iter"
+
+pub let keep_items<lifetime 'env, 'item> (items : Items<'env, 'item>)
+    : Items<'env, 'item> = items
+```
+
+The generated Rust alias maps directly to `core::slice::Iter<'env, T>`.
+Arem checks the declared arity and lifetime arguments at each use. Rust checks
+the mapped type application and prevents an iterator from outliving its
+borrowed slice. Const parameters are outside this syntax.
 
 ## Allocation boundaries
 

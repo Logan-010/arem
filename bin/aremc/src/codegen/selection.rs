@@ -4,14 +4,14 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Selection<'a> {
     Io,
-    Callable { argument: &'a Type, once: bool },
+    Callable(&'a Type),
 }
 
 impl Selection<'_> {
     pub(super) fn branch(self, body: String, index: usize, count: usize) -> String {
         let body = match self {
             Self::Io => body,
-            Self::Callable { .. } => format!("super::__arem_choice::Callable({body})"),
+            Self::Callable(_) => format!("super::__arem_choice::Callable({body})"),
         };
         choice_branch(body, index, count)
     }
@@ -40,14 +40,14 @@ impl<'a> Generator<'a> {
         if ty.callable_parts().is_none() {
             return Ok(None);
         }
-        let Some((argument, _, once)) = callables::single_callable(ty) else {
+        if !callables::supports_callable_result(ty) {
             return Err(error(
                 span,
-                "runtime-selected library callables require a single-stage signature without callable data or borrowed results",
+                "runtime-selected library callables require a supported one- or two-stage signature without callable data or borrowed results",
             ));
-        };
+        }
         self.check_local_callable(ty, span)?;
-        Ok(Some(Selection::Callable { argument, once }))
+        Ok(Some(Selection::Callable(ty)))
     }
 
     pub(super) fn selected(
@@ -61,21 +61,38 @@ impl<'a> Generator<'a> {
                 self.io_support = io::Support::Selection;
                 Ok(format!("super::__arem_io::selected({choice})"))
             }
-            Selection::Callable { argument, once } => {
+            Selection::Callable(ty) => {
                 self.uses_callable_selection = true;
-                let argument_type = self.native_type(argument, span)?;
-                let selected = self.local();
-                let argument = self.local();
-                let call = if once {
-                    format!("CallOnce::call_once({selected}, {argument})")
-                } else {
-                    format!("Call::call(&{selected}, {argument})")
-                };
-                Ok(format!(
-                    "{{ let {selected} = {choice}; move |{argument}: {argument_type}| \
-                     super::__arem_choice::{call} }}"
-                ))
+                self.selected_callable(ty, choice, span)
             }
         }
+    }
+
+    fn selected_callable(
+        &mut self,
+        ty: &Type,
+        choice: &str,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let (input, output, once) = ty.callable_parts().expect("checked selected stage");
+        let argument_type = self.native_type(input, span)?;
+        let selected = self.local();
+        let argument = self.local();
+        let returns_stage = output.callable_parts().is_some();
+        let (method, receiver) = match (returns_stage, once) {
+            (false, false) => ("Call::call", format!("&{selected}")),
+            (false, true) => ("CallOnce::call_once", selected.clone()),
+            (true, false) => ("CallStage::call_stage", format!("&{selected}")),
+            (true, true) => ("CallStageOnce::call_stage_once", selected.clone()),
+        };
+        let call = format!("super::__arem_choice::{method}({receiver}, {argument})");
+        let body = if returns_stage {
+            self.selected_callable(output, &call, span)?
+        } else {
+            call
+        };
+        Ok(format!(
+            "{{ let {selected} = {choice}; move |{argument}: {argument_type}| {{ {body} }} }}"
+        ))
     }
 }

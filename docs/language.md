@@ -81,11 +81,10 @@ failures without disabling lints. Floating arithmetic uses native Rust IEEE beha
 infinity/NaN from arithmetic and partial comparisons. Non-finite **literal**
 values are diagnosed as out of range. There is no assumed total float ordering.
 
-Numeric constraints are monomorphic within a definition, not generalized into
-trait bounds yet. Unconstrained arithmetic functions therefore default to `I32`;
-annotations can select any supported numeric type. Core math/comparison helpers
-currently use `I32`. Rust-trait-generic math, numeric trait APIs, and explicit
-conversion syntax remain future work. `Int` is not a compatibility alias.
+Operator functions can infer generic trait bounds; unconstrained numeric literals
+still default to `I32` or `F64`. Use
+[`Core.Num.Convert`](numeric-traits.md#explicit-conversions) for explicit
+lossless and checked conversions. `Int` is not a compatibility alias.
 See [the numeric roadmap](roadmap.md#fixed-width-numbers-and-trait-generic-math).
 
 ### Effects
@@ -283,8 +282,7 @@ traits, Rust-profile integer overflow, and explicit numeric capabilities.
 Binding headers such as `let helper<'a: Trait> ...` are checked against their
 complete declared bounds. Rust-profile integer
 arithmetic, operator predicate inference, and initial source-defined Rust trait
-bridges are implemented. Additional numeric capabilities and conversions
-remain future work; see [operator contracts](operators.md).
+bridges are implemented; see [operator contracts](operators.md).
 
 ### Modules
 
@@ -509,8 +507,7 @@ uses PartialEq and ordering uses PartialOrd. Primitive numeric operands retain
 same-type inference without promotions; boolean operators operate on Bool.
 Literal magnitudes are lexed through the U64 maximum, then checked against
 the selected numeric type (with signed minima handled through unary minus).
-Defaults and arithmetic behavior are specified above; trait-driven arithmetic
-and explicit conversion facilities remain deferred.
+Defaults, arithmetic behavior, and explicit conversion functions are described above.
 
 The checker additionally supports ordinary algebraic/wrapper/marker types, opacity,
 qualified imported types, explicit foreign declarations, source-defined Monad
@@ -532,7 +529,8 @@ do not leave an output file or partial Rust on stdout.
 
 The initial supported subset is deliberately narrower than the checker:
 
-- Concrete scalar, `String`, and owned record top-level values run through
+- Concrete scalar, `String`, owned tuple, owned record, and owned algebraic
+  top-level values run through
   [explicit library initialization](library-data.md#strict-library-initialization).
   Only call-reachable functions are lowered;
   those functions may have ordinary trait-constrained type parameters and positional primitive,

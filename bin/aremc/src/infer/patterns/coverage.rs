@@ -403,6 +403,7 @@ mod tests {
                             public: true,
                             name: name.into(),
                             ty: Type::named("Bool"),
+                            callable_lifetime: None,
                         })
                         .collect(),
                 ),

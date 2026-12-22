@@ -423,11 +423,71 @@ fn reusable_callable_record_fields_are_borrowed_for_calls_not_moved() {
 }
 
 #[test]
+fn callable_field_environment_lifetimes_work_in_generated_executables() {
+    Fixture::new(
+        r#"
+open Core.IO
+type Calls<lifetime 'left, lifetime 'right> = {
+  repeat: Unit -> I32 + 'left;
+  take: FnOnce<Unit, I32> + 'right
+}
+let build<lifetime 'left, lifetime 'right> (left : &'left I32) (right : &'right I32)
+    : Calls<'left, 'right> =
+  { repeat = fun _ -> *left; take = fun once _ -> *right }
+let main =
+  let left = 20i32 in
+  let right = 22i32 in
+  let calls = build &left &right in
+  if calls.repeat () = 20i32 && (calls.repeat ()) + (calls.take ()) = 42i32
+  then print_line "borrowed callable fields" else pure ()
+"#,
+    )
+    .stdout("borrowed callable fields\n");
+}
+
+#[test]
+fn callable_field_environments_cannot_outlive_local_owners_in_executables() {
+    let output = Fixture::new(
+        r#"
+open Core.IO
+type Calls<lifetime 'env> = { read: Unit -> I32 + 'env }
+let escape<lifetime 'env> (owner : I32) : Calls<'env> =
+  let borrowed = &owner in
+  { read = fun _ -> *borrowed }
+let main =
+  let calls = escape 42i32 in
+  if calls.read () = 42i32 then print_line "escaped" else pure ()
+"#,
+    )
+    .compile();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("error[E0515]"), "{stderr}");
+}
+
+#[test]
+fn callable_field_environment_lifetimes_require_a_declared_lifetime_and_callable() {
+    rejects(
+        "type Calls = { call: Unit -> I32 + 'env }",
+        "undeclared lifetime `'env`",
+    );
+    rejects(
+        "type Calls<'env> = { call: Unit -> I32 + 'env }",
+        "undeclared lifetime `'env`",
+    );
+    rejects(
+        "type Data<lifetime 'env> = { value: I32 + 'env }",
+        "an environment lifetime requires a callable record field",
+    );
+}
+
+#[test]
 fn malformed_record_syntax_and_field_assignment_are_rejected() {
     for source in [
         "type R = { value I32 }",
         "type R = { value: I32",
         "type R = { pub: I32 }",
+        "type R<lifetime 'env> = { call: Unit -> I32 + I32 }",
         "let r = { value 1 }",
         "let r = { value = 1",
         "let r = { base value = 1 }",

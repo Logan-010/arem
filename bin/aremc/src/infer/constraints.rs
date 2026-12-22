@@ -25,7 +25,31 @@ impl Inferencer {
                 .map(|ty| self.resolve(ty))
                 .collect(),
             self_type: self.resolve(&predicate.self_type),
+            associated: predicate
+                .associated
+                .iter()
+                .map(|(name, ty)| (name.clone(), self.resolve(ty)))
+                .collect(),
         }
+    }
+
+    pub(super) fn given_projection(&self, name: &str, arguments: &[Type]) -> Option<&Type> {
+        let (trait_name, associated) = projection_parts(name)?;
+        let (target, arguments) = arguments.split_first()?;
+        self.given_predicates.iter().rev().find_map(|given| {
+            let value = given.associated.get(associated)?;
+            (given.trait_name == trait_name
+                && given.arguments.len() == arguments.len()
+                && self.resolve_with_bounds(&given.self_type, false, false) == *target
+                && given
+                    .arguments
+                    .iter()
+                    .zip(arguments)
+                    .all(|(given, actual)| {
+                        self.resolve_with_bounds(given, false, false) == *actual
+                    }))
+            .then_some(value)
+        })
     }
 
     pub(super) fn expand_projection(&self, name: &str, arguments: &[Type]) -> Option<Type> {
@@ -102,6 +126,7 @@ impl Inferencer {
                 trait_name: trait_name.clone(),
                 arguments: arguments[1..1 + trait_arity].to_vec(),
                 self_type: arguments[0].clone(),
+                associated: BTreeMap::new(),
             },
             span,
         });
@@ -148,6 +173,32 @@ impl Inferencer {
                     .iter()
                     .map(|ty| self.annotation(ty, &mut variables))
                     .collect::<Result<Vec<_>, _>>()?;
+                let mut associated = BTreeMap::new();
+                for (name, value) in &bound.associated {
+                    let canonical =
+                        self.traits[&trait_name]
+                            .associated
+                            .get(name)
+                            .ok_or_else(|| {
+                                self.error(
+                                    value.span,
+                                    format!("trait `{spelling}` has no associated type `{name}`"),
+                                )
+                            })?;
+                    if !self.types[canonical].parameters.is_empty() {
+                        return Err(self.error(
+                            value.span,
+                            "associated equality bounds require a non-generic associated type",
+                        ));
+                    }
+                    let ty = self.annotation(value, &mut variables)?;
+                    if associated.insert(name.clone(), ty).is_some() {
+                        return Err(self.error(
+                            value.span,
+                            format!("duplicate associated type equality `{name}`"),
+                        ));
+                    }
+                }
                 if variables
                     .keys()
                     .any(|name| !self.explicit_type_scope.contains_key(name))
@@ -158,8 +209,12 @@ impl Inferencer {
                     trait_name,
                     arguments,
                     self_type: self.explicit_type_scope[&parameter.name].clone(),
+                    associated,
                 };
-                if predicates.contains(&predicate) {
+                if predicates
+                    .iter()
+                    .any(|given| same_trait_application(given, &predicate))
+                {
                     return Err(self.error(bound.span, "duplicate resolved trait bound"));
                 }
                 predicates.push(predicate);
@@ -225,6 +280,34 @@ impl Inferencer {
                 predicate.trait_name
             ),
         ))
+    }
+
+    fn check_associated_equalities(
+        &mut self,
+        predicate: &Predicate,
+        span: Span,
+    ) -> Result<bool, Diagnostic> {
+        let mut proven = true;
+        for (name, expected) in &predicate.associated {
+            let projection = self.associated_projection(predicate, name);
+            let actual = self.resolve(&projection);
+            if actual == projection {
+                proven &= actual == self.resolve(expected);
+            } else {
+                self.unify(&actual, expected, span)?;
+            }
+        }
+        Ok(proven)
+    }
+
+    fn associated_projection(&self, predicate: &Predicate, name: &str) -> Type {
+        Type::Named {
+            name: projection_name(&predicate.trait_name, name),
+            arguments: std::iter::once(&predicate.self_type)
+                .chain(&predicate.arguments)
+                .map(|ty| self.resolve(ty))
+                .collect(),
+        }
     }
 
     fn validate_explicit_parameters(
@@ -326,11 +409,19 @@ impl Inferencer {
             }
         }
         self.default_numeric_variables(&numeric);
+        let mut associated_outputs = BTreeMap::new();
         for obligation in &obligations {
-            self.predicate_is_satisfied(&obligation.predicate, obligation.span)?;
+            let predicate = &obligation.predicate;
+            for (name, ty) in &predicate.associated {
+                let projection = self.associated_projection(predicate, name);
+                if let Some(previous) = associated_outputs.insert(projection, ty.clone()) {
+                    self.unify(&previous, ty, obligation.span)?;
+                }
+            }
+            self.check_associated_equalities(predicate, obligation.span)?;
+            self.predicate_is_satisfied(predicate, obligation.span)?;
         }
         self.finish_projection_equalities(setup.equality_start)?;
-        self.validate_explicit_parameters(environment, binding, ty, annotations, setup)?;
 
         let mut determined = BTreeSet::new();
         fn bare_variables(ty: &Type, result: &mut BTreeSet<u32>) {
@@ -384,28 +475,31 @@ impl Inferencer {
             let mut variables = BTreeSet::new();
             self.resolve(&scheme.ty).free_variables(&mut variables);
             for predicate in &scheme.predicates {
-                self.resolve(&predicate.self_type)
-                    .free_variables(&mut variables);
-                for argument in &predicate.arguments {
-                    self.resolve(argument).free_variables(&mut variables);
+                for ty in predicate.types() {
+                    self.resolve(ty).free_variables(&mut variables);
                 }
             }
             captured.extend(variables.difference(&scheme.variables).copied());
         }
         determined.extend(&captured);
-        let given: BTreeSet<_> = self
+        let given: Vec<_> = self
             .given_predicates
             .iter()
             .map(|predicate| self.resolve_predicate(predicate))
             .collect();
-        let mut predicates = BTreeSet::new();
+        let mut predicates = BTreeMap::new();
         let generalized = self.generalize(environment, ty).variables;
         for obligation in obligations {
-            let predicate = self.resolve_predicate(&obligation.predicate);
+            let equalities_proven =
+                self.check_associated_equalities(&obligation.predicate, obligation.span)?;
+            let mut predicate = self.resolve_predicate(&obligation.predicate);
             if self.predicate_is_satisfied(&predicate, obligation.span)? {
                 continue;
             }
-            if !setup.declared.is_empty() && !given.contains(&predicate) {
+            let supplied = given
+                .iter()
+                .find(|given| same_trait_application(given, &predicate));
+            if !setup.declared.is_empty() && supplied.is_none() {
                 return Err(self.error(
                     obligation.span,
                     format!(
@@ -413,6 +507,15 @@ impl Inferencer {
                         predicate.self_type, predicate.trait_name
                     ),
                 ));
+            }
+            if let Some(supplied) = supplied {
+                if !equalities_proven {
+                    return Err(self.error(
+                        obligation.span,
+                        "cannot prove associated type equality from the declared trait bounds",
+                    ));
+                }
+                predicate = supplied.clone();
             }
             if strict_value {
                 // Check a strict initializer's obligations once in the
@@ -424,12 +527,11 @@ impl Inferencer {
                 continue;
             }
             let mut variables = BTreeSet::new();
-            predicate.self_type.free_variables(&mut variables);
-            for argument in &predicate.arguments {
-                argument.free_variables(&mut variables);
+            for ty in predicate.types() {
+                ty.free_variables(&mut variables);
             }
             let known_monad = predicate.trait_name == "Core.Monad.Monad"
-                && (given.contains(&predicate) || input_monads.contains(&predicate.self_type));
+                && (supplied.is_some() || input_monads.contains(&predicate.self_type));
             if !known_monad && !variables.is_subset(&determined) {
                 return Err(self.error(obligation.span, "ambiguous trait constraint: Self is not determined by the function type; associated projections are not injective"));
             }
@@ -441,10 +543,23 @@ impl Inferencer {
                     span: obligation.span,
                 });
             }
-            predicates.insert(predicate);
+            let key = (
+                predicate.trait_name.clone(),
+                predicate.arguments.clone(),
+                predicate.self_type.clone(),
+            );
+            match predicates.entry(key) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(predicate);
+                }
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().associated.extend(predicate.associated);
+                }
+            }
         }
         self.binding_predicates
-            .insert(binding.span, predicates.into_iter().collect());
+            .insert(binding.span, predicates.into_values().collect());
+        self.validate_explicit_parameters(environment, binding, ty, annotations, setup)?;
         Ok(())
     }
 
@@ -547,7 +662,10 @@ impl Inferencer {
                     deferred.push((left, right, span));
                     continue;
                 }
-                return Err(self.error(span, format!("cannot prove associated type equality {left} = {right}; associated equality bounds are not implemented")));
+                return Err(self.error(
+                    span,
+                    format!("cannot prove associated type equality {left} = {right}"),
+                ));
             }
             self.unify(&left, &right, span)?;
         }
@@ -557,6 +675,8 @@ impl Inferencer {
 
     pub(super) fn finish_module_predicates(&mut self) -> Result<(), Diagnostic> {
         for obligation in std::mem::take(&mut self.obligations) {
+            let predicate = self.resolve_predicate(&obligation.predicate);
+            self.check_associated_equalities(&predicate, obligation.span)?;
             if !self.predicate_is_satisfied(&obligation.predicate, obligation.span)? {
                 return Err(self.error(
                     obligation.span,
@@ -581,10 +701,15 @@ impl Inferencer {
                 ),
             ));
         }
-        self.ensure_public_type(&predicate.self_type, span)?;
-        for argument in &predicate.arguments {
-            self.ensure_public_type(argument, span)?;
+        for ty in predicate.types() {
+            self.ensure_public_type(ty, span)?;
         }
         Ok(())
     }
+}
+
+fn same_trait_application(left: &Predicate, right: &Predicate) -> bool {
+    left.trait_name == right.trait_name
+        && left.self_type == right.self_type
+        && left.arguments == right.arguments
 }

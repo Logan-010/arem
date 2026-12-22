@@ -264,11 +264,171 @@ fn main() { let _ = escape(); }
 }
 
 #[test]
+fn explicit_variant_lifetimes_preserve_independent_borrows_and_reject_escapes() {
+    let definitions = r#"
+pub type Pair<lifetime 'left, lifetime 'right, 'a> =
+  Both of (&'left 'a * &'right 'a) | First of &'left 'a
+
+pub let pair<lifetime 'left, lifetime 'right, 'a>
+    (left : &'left 'a) (right : &'right 'a) : Pair<'left, 'right, 'a> =
+  Both (left, right)
+
+pub let left<lifetime 'left, lifetime 'right, 'a>
+    (value : Pair<'left, 'right, 'a>) : &'left 'a =
+  match value with | Both (left, _) -> left | First left -> left
+"#;
+    let fixture = Fixture::new(definitions);
+    fixture.run(
+        r#"
+fn main() {
+    let owner = String::from("retained");
+    let left = {
+        let short = String::from("temporary");
+        records::left(records::pair(&owner, &short))
+    };
+    assert!(core::ptr::eq(left, &owner));
+    assert!(core::ptr::eq(records::left(records::Pair::First(&owner)), &owner));
+}
+"#,
+        true,
+    );
+    let output = fixture.consumer(
+        r#"
+fn escape<'a>(other: &'a i32) -> records::Pair<'a, 'a, i32> {
+    let local = 42;
+    records::pair(other, &local)
+}
+fn main() { let _ = escape(&0); }
+"#,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("error[E0515]") && stderr.contains("local"),
+        "{stderr}"
+    );
+
+    let output = fixture.executable(&format!(
+        r#"{definitions}
+open Core.IO
+let main =
+  let owner = 42i32 in
+  let retained = let short = 7i32 in left (pair (&owner) (&short)) in
+  let first = left (First (&owner)) in
+  if *retained = 42i32 && *first = 42i32 then print_line "borrowed variants" else pure ()
+"#,
+    ));
+    assert_eq!(output.stdout, b"borrowed variants\n");
+    succeeds(output);
+
+    fixture.write(
+        "Main.arem",
+        &format!(
+            r#"{definitions}
+open Core.IO
+let escape<lifetime 'env> (owner : I32) : Pair<'env, 'env, I32> = First (&owner)
+let main =
+  if *(left (escape 42i32)) = 42i32 then print_line "escaped" else pure ()
+"#,
+        ),
+    );
+    let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    fixture.write(
+        "executable.rs",
+        &aremc::executable::emit_rust_bin(&checked).unwrap(),
+    );
+    let output = fixture.rustc("executable.rs", &[], "invalid");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("error[E0515]"), "{stderr}");
+}
+
+#[test]
+fn stored_callable_environments_preserve_independent_borrows() {
+    let fixture = Fixture::new(
+        r#"
+pub type Callbacks<lifetime 'left, lifetime 'right> = {
+  pub repeat: Unit -> I32 + 'left;
+  pub take: FnOnce<Unit, I32> + 'right
+}
+
+pub let build<lifetime 'left, lifetime 'right> (left : &'left I32) (right : &'right I32)
+    : Callbacks<'left, 'right> =
+  { repeat = fun _ -> *left; take = fun once _ -> *right }
+
+pub let replace<lifetime 'left, lifetime 'right>
+    (callbacks : Callbacks<'left, 'right>) (left : &'left I32) : Callbacks<'left, 'right> =
+  { callbacks with repeat = fun _ -> *left }
+"#,
+    );
+    fixture.run(
+        r#"
+fn main() {
+    let left = 41;
+    let repeat = {
+        let right = 42;
+        let callbacks: records::Callbacks<'_, '_> = records::build(&left, &right);
+        assert_eq!((callbacks.take)(()), 42);
+        callbacks.repeat
+    };
+    assert_eq!(repeat(()), 41);
+    assert_eq!(repeat(()), 41);
+
+    let right = 42;
+    let left_ref = &left;
+    let right_ref = &right;
+    let callbacks = records::Callbacks::new(
+        Box::new(move |()| *left_ref),
+        Box::new(move |()| *right_ref),
+    );
+    assert_eq!((callbacks.repeat)(()), 41);
+    let callbacks = records::replace(callbacks, &right);
+    assert_eq!((callbacks.repeat)(()), 42);
+    assert_eq!((callbacks.take)(()), 42);
+}
+"#,
+        true,
+    );
+    for source in [
+        r#"
+fn escape<'a>() -> records::Callbacks<'a, 'a> {
+    let local = 42;
+    records::build(&local, &local)
+}
+fn main() { let _ = escape(); }
+"#,
+        r#"
+fn main() {
+    let left = 41;
+    let take;
+    {
+        let right = 42;
+        take = records::build(&left, &right).take;
+    }
+    assert_eq!(take(()), 42);
+}
+"#,
+    ] {
+        let output = fixture.consumer(source);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("error[E0515]") || stderr.contains("error[E0597]"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn unsupported_record_layouts_produce_source_diagnostics_not_rust_errors() {
     for (source, message) in [
         (
             "pub type Borrowed = { pub value: &String }",
             "borrowed record fields",
+        ),
+        (
+            "pub type Borrowed = Borrowed of &String",
+            "borrowed algebraic payloads require explicit lifetimes",
         ),
         (
             "pub type Callback = { pub function: I32 -> I32 -> I32 }",

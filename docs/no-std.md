@@ -44,7 +44,8 @@ need appropriate target and panic handling.
 The library backend supports ordinary trait-constrained generic functions,
 generic records/enums, matching, and regular recursive data types; see
 [library data](library-data.md). Native [Fn/FnOnce callback parameters](library-callables.md)
-and single-stage opaque closure results need no allocation themselves.
+and statically known one- and two-stage opaque closure results need no
+allocation themselves.
 Callable record fields use `alloc`; [explicitly borrowed fields](library-data.md#borrowed-record-fields)
 do not allocate. The bundled `Core.IO` portable Rust API can be emitted with
 `--emit-rust --no-std --bundled Core.IO`. User functions can also return

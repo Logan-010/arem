@@ -633,6 +633,7 @@ fn bundled_core_library_surfaces_do_not_reference_alloc() {
         "Function",
         "Option",
         "Num",
+        "Num.Convert",
         "Ops",
         "Bool",
     ] {
@@ -708,9 +709,9 @@ fn pure_functions_in_mixed_dependencies_do_not_need_unused_declarations() {
 #[test]
 fn unused_mixed_dependencies_cannot_hide_strict_top_level_initializers() {
     for initializer in [
-        "let strict = let ignored = unsafe_perform_io (print_line_or_panic \"do not discard\") in (1, \"owned\")",
+        "let strict = let ignored = unsafe_perform_io (print_line_or_panic \"do not discard\") in (1, pure ())",
         "let action = print_line_or_panic \"deferred but still initialized\"",
-        "let value = ({ value = 42i32 }, 0i32)",
+        "let value = ({ value = 42i32 }, fun (value : I32) -> value)",
     ] {
         let source = format!("open Core.IO\npub type Record = {{ value: I32 }}\n{initializer}");
         let fixture = Fixture::new(&[
@@ -1143,10 +1144,13 @@ fn separately_compiled_library_and_consumer_respect_the_overflow_configuration()
 fn unsupported_checked_features_get_backend_diagnostics() {
     for (source, message) in [
         (
-            "pub let returned (f : I32 -> I32 -> I32) = f",
+            "pub let returned (f : I32 -> I32 -> I32 -> I32) = f",
             "higher-order function types",
         ),
-        ("pub let answer = (42, \"owned\")", "top-level values"),
+        (
+            "let owner = 42i32\npub let answer = (&owner, \"owned\")",
+            "top-level values",
+        ),
         (
             "pub let add x y = x + y\npub let partial x = let f = add x in f 1",
             "polymorphic local callable values",
@@ -1164,8 +1168,8 @@ fn unsupported_checked_features_get_backend_diagnostics() {
             "first-class function values",
         ),
         (
-            "pub let choose (f : I32 -> I32 -> I32) (g : I32 -> I32 -> I32) x = (if true then f else g) x 1",
-            "runtime-selected library callables require a single-stage signature",
+            "pub let choose (f : I32 -> I32 -> I32 -> I32) (g : I32 -> I32 -> I32 -> I32) x = (if true then f else g) x 1 2",
+            "runtime-selected library callables require a supported one- or two-stage signature",
         ),
         (
             "pub type IO<'a> = IO of (Unit -> 'a)\npub let rec action (x : Unit) : IO<Unit> = action x",
@@ -1369,9 +1373,10 @@ fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
 #[test]
 fn unsupported_top_level_initializers_are_not_silently_discarded() {
     for source in [
-        "pub let unused = (1 / 0, \"owned\")",
+        "open Core.IO\npub let unused = (1 / 0, (\"owned\", pure ()))",
         "open Core.Option\npub type Holder<'a> = { value: 'a }\npub let unused = { value = None }",
         "pub type Holder<'a> = { value: 'a }\nlet base = 42i32\npub let unused : Holder<(&I32)> = { value = &base }",
+        "pub type Payload<'a> = Wrapped of 'a\nlet base = 42i32\npub let unused : Payload<(&I32)> = Wrapped (&base)",
     ] {
         let fixture = Fixture::new(&[
             ("Main.arem", "open Helpers\npub let run x = x + 1"),
@@ -1563,6 +1568,263 @@ fn main() {
     );
 }
 
+#[test]
+fn initialized_algebraic_values_preserve_order_and_borrow_owned_payloads() {
+    run_initialized_value_consumer(
+        r#"
+open Core.IO
+foreign create : Unit -> IO<String> = rust "probe::create"
+foreign mark : U32 -> IO<U32> = rust "probe::mark"
+
+pub type Report<'a> = Ready of ('a * U32) | Skipped of 'a
+
+let before = unsafe_perform_io (mark 1u32)
+pub let report : Report<String> =
+  let code = unsafe_perform_io (mark (before + 1u32)) in
+  Ready (unsafe_perform_io (create ()), code)
+
+let report_code (_ : Unit) : U32 =
+  match &report with | Ready (_, code) -> *code | Skipped _ -> 0u32
+pub let after = unsafe_perform_io (mark (report_code () + 1u32))
+
+pub let read_report (_ : Unit) : &Report<String> = &report
+pub let payload (_ : Unit) : &String =
+  match read_report () with | Ready (text, _) -> text | Skipped text -> text
+"#,
+        r#"
+use library::__arem_initialization::initialize;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn main() {
+    assert_eq!(probe::MARKS.load(Relaxed), 0);
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+
+    let first = initialize();
+    let report: &library::Report<String> = first.report();
+    let library::Report::Ready((payload, code)) = report else { panic!("expected Ready") };
+    assert_eq!(*code, 2);
+    assert_eq!(first.after(), 3);
+    assert_eq!(probe::MARKS.load(Relaxed), 123);
+    assert_eq!(probe::CALLS.load(Relaxed), 1);
+    assert_eq!(payload, "first");
+    assert_eq!(payload.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(core::ptr::eq(report, first.read_report(())));
+    assert!(core::ptr::eq(payload, first.payload(())));
+
+    let second = initialize();
+    assert_eq!(probe::MARKS.load(Relaxed), 123123);
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+    assert_eq!(second.payload(()), "second");
+    assert_eq!(second.payload(()).as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert_eq!(payload, "first");
+    assert!(!core::ptr::eq(report, second.report()));
+    assert!(core::ptr::eq(payload, first.payload(())));
+    assert_eq!(probe::MARKS.load(Relaxed), 123123);
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+}
+"#,
+    );
+}
+
+#[test]
+fn native_trait_methods_borrow_initialized_state_from_the_given_instance() {
+    run_initialized_value_consumer(
+        r#"
+open Core.IO
+foreign create : Unit -> IO<String> = rust "probe::create"
+foreign mark : U32 -> IO<U32> = rust "probe::mark"
+
+pub trait Metadata {
+  let label : Self -> &String;
+  let revision : Self -> U32;
+  let enabled : Self -> Bool
+}
+
+let base_revision = unsafe_perform_io (mark 1u32)
+let title = unsafe_perform_io (create ())
+let borrow_title (_ : Unit) : &String = &title
+
+impl Metadata for Bool {
+  let label _ = borrow_title ();
+  let revision flag = if flag then base_revision else 0u32;
+  let enabled flag = flag
+}
+
+pub let ready = unsafe_perform_io (mark (Metadata.revision true + 1u32))
+pub let read_title (_ : Unit) : &String = Metadata.label true
+"#,
+        r#"
+use library::{Metadata, __arem_initialization::{Instance, initialize}};
+use core::sync::atomic::Ordering::Relaxed;
+
+fn read<T: Metadata>(instance: &Instance, target: T) -> &String {
+    T::label(instance, target)
+}
+
+fn main() {
+    assert!(<bool as Metadata>::enabled(true));
+    assert_eq!(probe::MARKS.load(Relaxed), 0);
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+
+    let first = initialize();
+    let first_title = read(&first, true);
+    assert_eq!(first.ready(), 2);
+    assert_eq!(<bool as Metadata>::revision(&first, true), 1);
+    assert_eq!(probe::MARKS.load(Relaxed), 12);
+    assert_eq!(first_title, "first");
+    assert_eq!(first_title.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(core::ptr::eq(first_title, first.read_title(())));
+
+    let second = initialize();
+    let second_title = read(&second, false);
+    assert_eq!(second_title, "second");
+    assert_eq!(second_title.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert_eq!(first_title, "first");
+    assert!(core::ptr::eq(first_title, read(&first, false)));
+    assert!(core::ptr::eq(second_title, second.read_title(())));
+    assert_eq!(probe::MARKS.load(Relaxed), 1212);
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+}
+"#,
+    );
+}
+
+#[test]
+fn generic_arem_trait_dispatch_borrows_the_supplied_instance() {
+    run_initialized_value_consumer(
+        r#"
+open Core.IO
+foreign create : Unit -> IO<String> = rust "probe::create"
+
+pub trait Read { let read : Self -> &String }
+pub trait Forward { let forward : Self -> &String }
+pub let title = unsafe_perform_io (create ())
+
+impl Read for Bool { let read _ = &title }
+
+let dispatch value = Read.read value
+pub let read value = dispatch value
+pub let read_pair value = (dispatch value, &title)
+
+impl Forward for Bool { let forward flag = dispatch flag }
+pub let through value = Forward.forward value
+"#,
+        r#"
+use library::{Forward, Read, __arem_initialization::{Instance, initialize}};
+use core::sync::atomic::Ordering::Relaxed;
+
+struct Host(String);
+
+impl Read for Host {
+    fn read(instance: &Instance, target: Self) -> &String {
+        assert_eq!(target.0, "host");
+        instance.title()
+    }
+}
+
+fn main() {
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+    let first = initialize();
+    let first_title = first.read(true);
+    assert_eq!(first_title, "first");
+    assert_eq!(first_title.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert_eq!(probe::CALLS.load(Relaxed), 1);
+    let second = initialize();
+    let second_title = second.through(false);
+    assert_eq!(second_title, "second");
+    assert_eq!(second_title.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(!core::ptr::eq(first_title, second_title));
+
+    let (via_trait, direct) = first.read_pair(Host(String::from("host")));
+    assert!(core::ptr::eq(via_trait, first_title));
+    assert!(core::ptr::eq(direct, first_title));
+    assert!(core::ptr::eq(first.through(true), first_title));
+    assert!(core::ptr::eq(<bool as Forward>::forward(&second, true), second_title));
+    assert!(core::ptr::eq(second.read(Host("host".into())), second_title));
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+}
+"#,
+    );
+}
+
+#[test]
+fn initializers_cannot_dispatch_generically_before_an_instance_exists() {
+    let fixture = Fixture::new(&[(
+        "Main.arem",
+        "pub trait Read { let read : Self -> I32 }\n\
+         let base = 42i32\n\
+         impl Read for Bool { let read _ = base }\n\
+         let read value = Read.read value\n\
+         pub let early = read true",
+    )]);
+    let error = fixture.emit().unwrap_err();
+    assert!(
+        error
+            .diagnostic
+            .message
+            .contains("before its instance exists")
+    );
+    assert!(error.path.ends_with("Main.arem"));
+}
+
+#[test]
+fn initialized_tuples_preserve_order_and_borrow_owned_elements() {
+    run_initialized_value_consumer(
+        r#"
+open Core.IO
+foreign create : Unit -> IO<String> = rust "probe::create"
+foreign mark : U32 -> IO<U32> = rust "probe::mark"
+
+pub type Status = Ready of U32 | Skipped
+
+let before = unsafe_perform_io (mark 1u32)
+pub let snapshot : U32 * (String * Status) =
+  (unsafe_perform_io (mark (before + 1u32)),
+   (unsafe_perform_io (create ()), Ready (unsafe_perform_io (mark 3u32))))
+
+let snapshot_code (_ : Unit) : U32 =
+  match &snapshot with | (code, _) -> *code
+pub let after = unsafe_perform_io (mark (snapshot_code () + 2u32))
+let unused = (unsafe_perform_io (mark 5u32), ())
+
+pub let read_snapshot (_ : Unit) : &(U32 * (String * Status)) = &snapshot
+pub let payload (_ : Unit) : &String =
+  match read_snapshot () with | (_, (text, _)) -> text
+"#,
+        r#"
+use library::__arem_initialization::initialize;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn main() {
+    assert_eq!(probe::MARKS.load(Relaxed), 0);
+    assert_eq!(probe::CALLS.load(Relaxed), 0);
+
+    let first = initialize();
+    let snapshot: &(u32, (String, library::Status)) = first.snapshot();
+    let (code, (payload, status)) = snapshot;
+    assert_eq!(*code, 2);
+    assert!(matches!(status, library::Status::Ready(3)));
+    assert_eq!(first.after(), 4);
+    assert_eq!(probe::MARKS.load(Relaxed), 12345);
+    assert_eq!(probe::CALLS.load(Relaxed), 1);
+    assert_eq!(payload, "first");
+    assert_eq!(payload.as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(core::ptr::eq(snapshot, first.read_snapshot(())));
+    assert!(core::ptr::eq(payload, first.payload(())));
+
+    let second = initialize();
+    assert_eq!(second.payload(()), "second");
+    assert_eq!(second.payload(()).as_ptr() as usize, probe::LAST_BUFFER.load(Relaxed));
+    assert!(!core::ptr::eq(snapshot, second.snapshot()));
+    assert_eq!(payload, "first");
+    assert!(core::ptr::eq(payload, first.payload(())));
+    assert_eq!(probe::MARKS.load(Relaxed), 1234512345);
+    assert_eq!(probe::CALLS.load(Relaxed), 2);
+}
+"#,
+    );
+}
+
 fn run_initialized_value_consumer(source: &str, consumer: &str) {
     let mut fixture = Fixture::new(&[("Main.arem", source)]);
     let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
@@ -1575,10 +1837,18 @@ fn run_initialized_value_consumer(source: &str, consumer: &str) {
 #![no_std]
 extern crate alloc;
 use alloc::string::String;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 pub static CALLS: AtomicUsize = AtomicUsize::new(0);
 pub static LAST_BUFFER: AtomicUsize = AtomicUsize::new(0);
+pub static MARKS: AtomicU32 = AtomicU32::new(0);
+
+pub fn mark(stage: u32) -> u32 {
+    // The consumer initializes its instances on one thread.
+    let trace = MARKS.load(Ordering::Relaxed);
+    MARKS.store(trace * 10 + stage, Ordering::Relaxed);
+    stage
+}
 
 pub fn create() -> String {
     let text = String::from(if CALLS.fetch_add(1, Ordering::Relaxed) == 0 { "first" } else { "second" });

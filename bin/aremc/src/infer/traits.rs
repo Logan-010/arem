@@ -704,6 +704,7 @@ impl Inferencer {
                 trait_name: trait_name.clone(),
                 arguments: arguments.clone(),
                 self_type: self_type.clone(),
+                associated: BTreeMap::new(),
             },
             span,
         });

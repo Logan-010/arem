@@ -69,6 +69,13 @@ const DECLARATION_LIMIT: &str = "exporting an effectful foreign declaration dire
 type Environment = BTreeMap<String, Symbol>;
 type Exports = BTreeMap<String, Symbol>;
 type Captures = BTreeMap<Function, BTreeSet<Function>>;
+type StatefulTraits = BTreeMap<String, BTreeSet<String>>;
+
+#[derive(Clone, Copy)]
+struct InstanceDispatch<'a> {
+    functions: &'a BTreeSet<Function>,
+    traits: &'a StatefulTraits,
+}
 
 struct Definition<'a> {
     source: &'a SourceModule,
@@ -239,6 +246,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             public_foreign_types.push((
                                 export_name(&declaration.name, declaration.span)?,
                                 declaration.rust.clone().unwrap(),
+                                declaration.lifetimes.len(),
                                 declaration.parameters.len(),
                             ));
                         }
@@ -301,7 +309,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             if !initializable_type(&signature.ty, &records) {
                                 return Err(error(
                                     binding.span,
-                                    "Rust library initialization supports concrete scalar, String, or owned record top-level values",
+                                    "Rust library initialization supports concrete scalar, String, owned tuple, owned record, or owned algebraic top-level values",
                                 ));
                             }
                             let slot = Function {
@@ -329,18 +337,16 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             }
                             continue;
                         }
-                        // An explicit single-stage callable result opts out of
+                        // An explicit supported callable result opts out of
                         // uncurrying, preserving it as a Rust return value.
                         let function = Function {
                             module: module_id,
                             binding: binding_id,
                             arity: if binding.annotation.is_some()
-                                && callables::single_callable(callables::after_arguments(
+                                && callables::supports_callable_result(callables::after_arguments(
                                     &signature.ty,
                                     binding.parameters.len(),
-                                ))
-                                .is_some()
-                            {
+                                )) {
                                 binding.parameters.len()
                             } else {
                                 function_arity(binding)
@@ -403,22 +409,24 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let mut compiled_initializers = BTreeMap::new();
     let mut captures = Captures::new();
     let mut call_edges = BTreeMap::new();
+    let mut trait_calls = BTreeMap::new();
     let empty_captures = Captures::new();
     let mut uses_alloc = false;
     let mut uses_callable_contracts = false;
+    let mut uses_callable_stages = false;
     let mut uses_callable_selection = false;
     let mut io_support = io::Support::None;
     let mut uses_hosted_io = false;
     uses_alloc |= public_foreign_types
         .iter()
-        .any(|(_, path, _)| path.starts_with("alloc::"));
+        .any(|(_, path, _, _)| path.starts_with("alloc::"));
     while !pending.is_empty() || !pending_traits.is_empty() {
         if let Some(name) = pending_traits.pop_first() {
             if compiled_traits.contains_key(&name) {
                 continue;
             }
             let (code, allocated, used, methods, dependencies, trait_io) =
-                traits::native_trait(checked, &records, &name, &method_functions, no_std)?;
+                traits::native_trait(checked, &records, &name, &method_functions, no_std, None)?;
             io_support = io_support.max(trait_io);
             uses_alloc |= allocated;
             used_records.extend(used);
@@ -445,6 +453,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             generator.lower_definition(function, initializers.contains(&function), None)?;
         uses_alloc |= generator.uses_alloc;
         uses_callable_contracts |= generator.uses_callable_contracts;
+        uses_callable_stages |= generator.uses_callable_stages;
         uses_callable_selection |= generator.uses_callable_selection;
         io_support = io_support.max(generator.io_support);
         uses_hosted_io |= generator.uses_hosted_io;
@@ -458,6 +467,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         if !initializers.is_empty() {
             captures.insert(function, generator.initialized);
             call_edges.insert(function, generator.calls.clone());
+            trait_calls.insert(function, generator.trait_calls);
         }
         for callee in generator.calls {
             if !compiled.contains_key(&callee) {
@@ -466,8 +476,21 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         }
     }
 
-    // Close the actual definition-site call graph, including recursive calls.
-    // Only functions that need initialized values acquire extra arguments.
+    let mut native_methods = Vec::new();
+    for ((name, _, _), instance) in &checked.entry().trait_instances {
+        if compiled_traits.contains_key(name) {
+            native_methods.extend(
+                instance
+                    .methods
+                    .iter()
+                    .map(|(method, reference)| (name, method, method_functions[reference])),
+            );
+        }
+    }
+    let mut instance_functions = BTreeSet::new();
+    let mut stateful_traits = StatefulTraits::new();
+    // Close the definition-site call graph. Generic dispatch can make another
+    // implementation stateful, so resolve both dependencies together.
     loop {
         let mut changed = false;
         for (function, callees) in &call_edges {
@@ -479,21 +502,76 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             let before = slots.len();
             slots.extend(inherited);
             changed |= slots.len() != before;
+            if callees
+                .iter()
+                .any(|callee| instance_functions.contains(callee))
+                || trait_calls[function].iter().any(|(name, method)| {
+                    stateful_traits
+                        .get(name)
+                        .is_some_and(|methods| methods.contains(method))
+                })
+            {
+                changed |= instance_functions.insert(*function);
+            }
+        }
+        for &(name, method, function) in &native_methods {
+            if captures
+                .get(&function)
+                .is_some_and(|slots| !slots.is_empty())
+                || instance_functions.contains(&function)
+            {
+                changed |= stateful_traits
+                    .entry(name.clone())
+                    .or_default()
+                    .insert(method.clone());
+            }
         }
         if !changed {
             break;
         }
     }
-    let mut stored_slots = BTreeSet::new();
+    let instance_dispatch = InstanceDispatch {
+        functions: &instance_functions,
+        traits: &stateful_traits,
+    };
+    let mut stored_slots = native_methods
+        .iter()
+        .flat_map(|(_, _, function)| captures.get(function).into_iter().flatten().copied())
+        .collect::<BTreeSet<_>>();
+    for (name, methods) in &stateful_traits {
+        let context = traits::InstanceMethods {
+            captures: &captures,
+            definitions: &definitions,
+            methods,
+            instance_functions: &instance_functions,
+        };
+        let (code, _, _, _, _, _) = traits::native_trait(
+            checked,
+            &records,
+            name,
+            &method_functions,
+            no_std,
+            Some(context),
+        )?;
+        compiled_traits.insert(name.clone(), code);
+    }
+
     for (function, slots) in &captures {
-        if slots.is_empty() {
+        let needs_instance = instance_functions.contains(function);
+        if slots.is_empty() && !needs_instance {
             continue;
         }
         let definition = &definitions[function];
-        if method_functions.values().any(|method| method == function) {
+        if initializers.contains(function) && needs_instance {
             return Err(definition.source.error(error(
                 definition.binding.span,
-                "Rust trait implementations cannot capture initialized Arem values",
+                "initializer cannot dispatch generically to a stateful trait method before its instance exists; use a concrete trait call",
+            )));
+        }
+        if initializers.contains(function) && slots.iter().any(|slot| slot >= function) {
+            return Err(definition.source.error(error(
+                definition.binding.span,
+                "initializer reads an Arem value before it is initialized",
             )));
         }
         let export = public_exports
@@ -511,6 +589,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             no_std,
             &captures,
         );
+        generator.instance_dispatch = Some(instance_dispatch);
         let (ty, code) =
             generator.lower_definition(*function, initializers.contains(function), export)?;
         if let Some(ty) = ty {
@@ -591,6 +670,9 @@ mod __arem_callable_contracts {
 ",
         );
     }
+    if uses_callable_stages {
+        output.push_str(include_str!("callable_stages.rs.txt"));
+    }
     output.push_str(&bridge_code);
     if uses_hosted_io {
         writeln!(
@@ -639,9 +721,10 @@ mod __arem_callable_contracts {
         }
     }
     for (rust_name, function) in public_exports {
-        if captures
-            .get(&function)
-            .is_some_and(|slots| !slots.is_empty())
+        if instance_functions.contains(&function)
+            || captures
+                .get(&function)
+                .is_some_and(|slots| !slots.is_empty())
         {
             continue;
         }
@@ -662,9 +745,10 @@ mod __arem_callable_contracts {
         )
         .unwrap();
     }
-    for (rust_name, path, arity) in public_foreign_types {
-        let parameters = (0..arity)
-            .map(|index| format!("T{index}"))
+    for (rust_name, path, lifetime_count, type_count) in public_foreign_types {
+        let parameters = (0..lifetime_count)
+            .map(|index| format!("'l{index}"))
+            .chain((0..type_count).map(|index| format!("T{index}")))
             .collect::<Vec<_>>();
         let generics = generic_arguments(&parameters);
         writeln!(
@@ -708,8 +792,16 @@ fn initializable_type(ty: &Type, records: &BTreeMap<String, records::Record<'_>>
     if name == "String" && arguments.is_empty() {
         return true;
     }
+    if name == "@tuple" {
+        return arguments.iter().all(|ty| initializable_type(ty, records));
+    }
+    // IO is nominal in Arem, but its native storage depends on the thunk type.
+    if name == crate::stdlib::IO_TYPE {
+        return false;
+    }
     if !records.get(name).is_some_and(|record| {
-        record.definition.fields.is_some() && record.definition.lifetime_count == 0
+        record.definition.lifetime_count == 0
+            && (record.definition.fields.is_some() || !record.definition.constructors.is_empty())
     }) || records::borrowed_layout(ty)
     {
         return false;
@@ -825,9 +917,8 @@ fn function_type_variables(ty: &Type, predicates: &[crate::infer::Predicate]) ->
     let mut variables = BTreeSet::new();
     type_variables(ty, &mut variables);
     for predicate in predicates {
-        type_variables(&predicate.self_type, &mut variables);
-        for argument in &predicate.arguments {
-            type_variables(argument, &mut variables);
+        for ty in predicate.types() {
+            type_variables(ty, &mut variables);
         }
     }
     variables
@@ -907,14 +998,17 @@ struct Generator<'a> {
     used_traits: BTreeSet<String>,
     next_local: usize,
     calls: BTreeSet<Function>,
+    trait_calls: BTreeSet<(String, String)>,
     initialized: BTreeSet<Function>,
     initializing: bool,
     captures: &'a Captures,
+    instance_dispatch: Option<InstanceDispatch<'a>>,
     expression_types: &'a BTreeMap<Span, Type>,
     unsupported: Option<UnsupportedDeclaration>,
     no_std: bool,
     uses_alloc: bool,
     uses_callable_contracts: bool,
+    uses_callable_stages: bool,
     uses_callable_selection: bool,
     io_support: io::Support,
     uses_hosted_io: bool,
@@ -926,6 +1020,19 @@ struct Generator<'a> {
 }
 
 impl Generator<'_> {
+    fn needs_instance(&self, function: Function) -> bool {
+        self.instance_dispatch
+            .is_some_and(|dispatch| dispatch.functions.contains(&function))
+    }
+
+    fn trait_instance_argument(&mut self, name: &str, method: &str) -> Option<&'static str> {
+        self.trait_calls.insert((name.into(), method.into()));
+        self.instance_dispatch
+            .and_then(|dispatch| dispatch.traits.get(name))
+            .is_some_and(|methods| methods.contains(method))
+            .then_some("__arem_instance")
+    }
+
     fn allocation_crate(&self) -> &'static str {
         if self.no_std { "alloc" } else { "std" }
     }
@@ -1066,8 +1173,7 @@ impl Generator<'_> {
             .iter()
             .map(|predicate| {
                 let target = self.native_type(&predicate.self_type, binding.span)?;
-                let bound =
-                    self.trait_path(&predicate.trait_name, &predicate.arguments, binding.span)?;
+                let bound = self.trait_bound_path(predicate, binding.span)?;
                 Ok(format!("{target}: {bound}"))
             })
             .collect::<Result<Vec<_>, Diagnostic>>()?;
@@ -1149,20 +1255,30 @@ impl Generator<'_> {
             .flatten()
             .copied()
             .collect();
+        let needs_instance = self.needs_instance(*function);
         let mut internal = Vec::new();
+        let mut slot_locals = String::new();
+        if needs_instance {
+            internal.push("__arem_instance: &super::__arem_initialization::Instance".into());
+        }
         for slot in &slots {
             let source_type = self.definitions[slot].ty;
-            let ty = self.native_type(source_type, binding.span)?;
             let borrow = if owned_initialized_value(source_type) {
                 "&"
             } else {
                 ""
             };
-            internal.push(format!("{}: {borrow}{ty}", initialized_slot(*slot)));
+            let name = initialized_slot(*slot);
+            if needs_instance {
+                write!(slot_locals, "let {name} = {borrow}__arem_instance.{name}; ").unwrap();
+            } else {
+                let ty = self.native_type(source_type, binding.span)?;
+                internal.push(format!("{name}: {borrow}{ty}"));
+            }
         }
         internal.extend(parameters.iter().cloned());
         let mut code = format!(
-            "    pub fn __arem_binding_{}{generics}({}) -> {result_type}{bounds} {{\n        {body}\n    }}\n",
+            "    pub fn __arem_binding_{}{generics}({}) -> {result_type}{bounds} {{\n        {slot_locals}{body}\n    }}\n",
             function.binding,
             internal.join(", ")
         );
@@ -1170,18 +1286,20 @@ impl Generator<'_> {
             let parameters = std::iter::once("&self")
                 .chain(parameters.iter().map(String::as_str))
                 .collect::<Vec<_>>();
-            let forwarded = slots
-                .into_iter()
-                .map(|slot| {
+            let mut forwarded = Vec::new();
+            if needs_instance {
+                forwarded.push("self".into());
+            } else {
+                forwarded.extend(slots.into_iter().map(|slot| {
                     let borrow = if owned_initialized_value(self.definitions[&slot].ty) {
                         "&"
                     } else {
                         ""
                     };
                     format!("{borrow}self.{}", initialized_slot(slot))
-                })
-                .chain(arguments)
-                .collect::<Vec<_>>();
+                }));
+            }
+            forwarded.extend(arguments);
             let type_arguments = generic_arguments(
                 &self
                     .variables
@@ -1266,10 +1384,11 @@ impl Generator<'_> {
                     Ok(format!("|__value: {argument}| {body}"))
                 }
                 Some(Symbol::Function(function)) if function.arity == 1 => {
-                    if self
-                        .captures
-                        .get(function)
-                        .is_some_and(|slots| !slots.is_empty())
+                    if self.needs_instance(*function)
+                        || self
+                            .captures
+                            .get(function)
+                            .is_some_and(|slots| !slots.is_empty())
                     {
                         return Err(error(
                             span,
@@ -1485,12 +1604,11 @@ impl Generator<'_> {
                 ));
             }
             self.calls.insert(function);
-            let arguments = arguments
-                .into_iter()
-                .rev()
-                .map(|argument| self.expression(argument, environment))
-                .collect::<Result<Vec<_>, _>>()?;
-            return Ok(format!("{}({})", function.path(), arguments.join(", ")));
+            let mut inputs = self.captured_arguments(function);
+            for argument in arguments.into_iter().rev() {
+                inputs.push(self.expression(argument, environment)?);
+            }
+            return Ok(format!("{}({})", function.path(), inputs.join(", ")));
         }
         if matches!(
             callee.kind,
@@ -1567,7 +1685,7 @@ impl Generator<'_> {
         };
         let result = callables::after_arguments(self.definitions[function].ty, function.arity);
         if arguments.len() < function.arity
-            || (result.callable_parts().is_some() && callables::single_callable(result).is_none())
+            || (result.callable_parts().is_some() && !callables::supports_callable_result(result))
         {
             return self.partial_application(
                 *function,
@@ -1579,9 +1697,25 @@ impl Generator<'_> {
         }
         self.calls.insert(*function);
         let extra = arguments.len() - function.arity;
-        let mut inputs = self
-            .captures
-            .get(function)
+        let mut inputs = self.captured_arguments(*function);
+        inputs.extend(
+            arguments[extra..]
+                .iter()
+                .rev()
+                .map(|argument| self.expression(argument, environment))
+                .collect::<Result<Vec<_>, _>>()?,
+        );
+        let path = self.named_call_path(*function, callee.span)?;
+        let code = format!("{path}({})", inputs.join(", "));
+        self.callback_application(&code, &arguments[..extra], environment)
+    }
+
+    fn captured_arguments(&self, function: Function) -> Vec<String> {
+        if self.needs_instance(function) {
+            return vec!["__arem_instance".into()];
+        }
+        self.captures
+            .get(&function)
             .into_iter()
             .flatten()
             .copied()
@@ -1593,17 +1727,7 @@ impl Generator<'_> {
                     name
                 }
             })
-            .collect::<Vec<_>>();
-        inputs.extend(
-            arguments[extra..]
-                .iter()
-                .rev()
-                .map(|argument| self.expression(argument, environment))
-                .collect::<Result<Vec<_>, _>>()?,
-        );
-        let path = self.named_call_path(*function, callee.span)?;
-        let code = format!("{path}({})", inputs.join(", "));
-        self.callback_application(&code, &arguments[..extra], environment)
+            .collect()
     }
 
     fn named_call_path(&mut self, function: Function, span: Span) -> Result<String, Diagnostic> {
@@ -1662,14 +1786,17 @@ impl<'a> Generator<'a> {
             used_traits: BTreeSet::new(),
             next_local: 0,
             calls: BTreeSet::new(),
+            trait_calls: BTreeSet::new(),
             initialized: BTreeSet::new(),
             initializing: false,
             captures,
+            instance_dispatch: None,
             expression_types: &module.expression_types,
             unsupported: None,
             no_std,
             uses_alloc: false,
             uses_callable_contracts: false,
+            uses_callable_stages: false,
             uses_callable_selection: false,
             io_support: io::Support::None,
             uses_hosted_io: false,

@@ -122,17 +122,18 @@ impl Fixture {
         overflow_checks: bool,
     ) -> std::process::Output {
         let rust = aremc::codegen::emit_rust_no_std(checked).unwrap();
+        assert!(!rust.contains("extern crate alloc"));
         self.write("generated.rs", &rust);
         self.write("consumer.rs", consumer);
         for (source, extra, output) in [
             (
                 "generated.rs",
-                ["--crate-type=rlib", "--crate-name=signed"],
-                "libsigned.rlib",
+                ["--crate-type=rlib", "--crate-name=core_num"],
+                "libcore_num.rlib",
             ),
             (
                 "consumer.rs",
-                ["--extern", "signed=libsigned.rlib"],
+                ["--extern", "core_num=libcore_num.rlib"],
                 "program",
             ),
         ] {
@@ -154,6 +155,200 @@ impl Fixture {
         }
         Command::new(self.root.join("program")).output().unwrap()
     }
+}
+
+#[test]
+fn zero_and_one_infer_independent_result_bounds() {
+    let checked =
+        aremc::check("open Core.Num\nlet empty unit = zero unit\nlet identity unit = one unit")
+            .unwrap();
+    assert_eq!(
+        checked.bindings[0].to_string(),
+        "empty : Unit -> 'a where 'a: Core.Num.Zero"
+    );
+    assert_eq!(
+        checked.bindings[1].to_string(),
+        "identity : Unit -> 'a where 'a: Core.Num.One"
+    );
+    rejects(
+        "open Core.Num\nlet invalid<'a: Zero> (_ : Unit) : 'a = one ()",
+        "undeclared trait bound",
+    );
+    rejects(
+        "open Core.Num\nlet invalid : Bool = zero ()",
+        "no implementation of `Core.Num.Zero` for `Bool`",
+    );
+}
+
+#[test]
+fn zero_and_one_specialize_in_generated_executables() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Num
+
+type Counter = { value: U32 }
+impl Zero for Counter { let zero _ = { value = 0u32 } }
+let empty unit = zero unit
+let identity<'a: One> (unit : Unit) : 'a = One.one unit
+
+let counter : Counter = empty ()
+let signed_zero : I8 = empty ()
+let signed_one : I8 = identity ()
+let unsigned_zero : U64 = empty ()
+let unsigned_one : U64 = identity ()
+let float_zero : F32 = empty ()
+let float_one : F32 = identity ()
+let main =
+  if counter.value = 0u32
+     && signed_zero = 0i8 && signed_one = 1i8
+     && unsigned_zero = 0u64 && unsigned_one = 1u64
+     && float_zero = 0.0f32 && float_one = 1.0f32
+  then print_line "identities"
+  else pure ()
+"#,
+    )
+    .stdout("identities\n");
+}
+
+#[test]
+fn separate_rust_consumer_uses_native_zero_and_one_traits() {
+    let checked = aremc::project::check_bundled(&["Core".into(), "Num".into()]).unwrap();
+    let output = Fixture::new("").run_consumer(
+        &checked,
+        r#"
+use core_num::{One, Zero, one, zero};
+
+struct ZeroOnly(i32);
+struct OneOnly(i32);
+
+impl Zero for ZeroOnly {
+    fn zero(_: ()) -> Self { Self(0) }
+}
+
+impl One for OneOnly {
+    fn one(_: ()) -> Self { Self(1) }
+}
+
+fn main() {
+    assert_eq!(zero::<ZeroOnly>(()).0, 0);
+    assert_eq!(one::<OneOnly>(()).0, 1);
+
+    macro_rules! integer_identities {
+        ($($ty:ty),*) => {$(
+            assert_eq!(zero::<$ty>(()), 0);
+            assert_eq!(one::<$ty>(()), 1);
+        )*};
+    }
+    integer_identities!(i8, i16, i32, i64, u8, u16, u32, u64);
+    assert_eq!(zero::<f32>(()).to_bits(), 0.0f32.to_bits());
+    assert_eq!(zero::<f64>(()).to_bits(), 0.0f64.to_bits());
+    assert_eq!(one::<f32>(()).to_bits(), 1.0f32.to_bits());
+    assert_eq!(one::<f64>(()).to_bits(), 1.0f64.to_bits());
+}
+"#,
+        false,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn numeric_conversions_execute_with_native_integer_errors() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Result (Result, Ok, Err)
+open Core.Num.Convert
+
+let widen value = convert value
+let checked value = try_convert value
+let signed : I64 = widen 4_294_967_295u32
+let float : F64 = widen 4_294_967_295u32
+let within_range : Result<U8, TryFromIntError> = checked 255i16
+let overflow : Result<U8, TryFromIntError> = checked 256i16
+let negative : Result<U64, TryFromIntError> = checked (-1i8)
+let main =
+  match within_range with
+  | Err _ -> pure ()
+  | Ok value ->
+    match overflow with
+    | Ok _ -> pure ()
+    | Err _ ->
+      match negative with
+      | Ok _ -> pure ()
+      | Err _ ->
+        if value = 255u8 && signed = 4_294_967_295i64 && float = 4_294_967_295.0f64
+        then print_line "converted"
+        else pure ()
+"#,
+    )
+    .stdout("converted\n");
+}
+
+#[test]
+fn numeric_conversions_reject_pairs_without_evidence() {
+    rejects(
+        "open Core.Num.Convert\nlet narrowed : U8 = convert 1u16",
+        "no implementation of `Core.Num.Convert.From` for `U8`",
+    );
+    rejects(
+        "open Core.Result (Result)\nopen Core.Num.Convert\n\
+         let truncated : Result<I32, TryFromIntError> = try_convert 1.5f64",
+        "no implementation of `Core.Num.Convert.TryFrom` for `I32`",
+    );
+}
+
+#[test]
+fn separate_rust_consumer_uses_native_numeric_conversion_bounds() {
+    let checked =
+        aremc::project::check_bundled(&["Core".into(), "Num".into(), "Convert".into()]).unwrap();
+    let output = Fixture::new("").run_consumer(
+        &checked,
+        r#"
+use core_num::{TryFromIntError, convert, try_convert};
+
+struct Source(u16);
+struct Wide(u32);
+struct Small(u8);
+
+impl From<Source> for Wide {
+    fn from(value: Source) -> Self { Self(u32::from(value.0)) }
+}
+
+impl TryFrom<Source> for Small {
+    type Error = &'static str;
+    fn try_from(value: Source) -> Result<Self, Self::Error> {
+        u8::try_from(value.0).map(Self).map_err(|_| "too large")
+    }
+}
+
+fn main() {
+    let widened: i64 = convert(u32::MAX);
+    assert_eq!(widened, i64::from(u32::MAX));
+    let converted: Result<u8, TryFromIntError> = try_convert(255i16);
+    assert_eq!(converted, Ok(255));
+    let overflow: Result<u8, TryFromIntError> = try_convert(256i16);
+    assert_eq!(overflow, u8::try_from(256i16));
+
+    let wide: Wide = convert(Source(42));
+    assert_eq!(wide.0, 42);
+    let result: Result<Small, &str> = try_convert(Source(42));
+    assert_eq!(result.map(|small| small.0), Ok(42));
+    let result: Result<Small, &str> = try_convert(Source(256));
+    assert_eq!(result.err(), Some("too large"));
+}
+"#,
+        false,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]
@@ -265,19 +460,19 @@ fn separate_rust_consumers_use_signed_trait_bounds_and_primitive_semantics() {
     for checks in [false, true] {
         let output = Fixture::new("").run_consumer(&checked, r#"
 struct Foreign(i32);
-impl signed::Signed for Foreign {
+impl core_num::Signed for Foreign {
     fn abs(value: Self) -> Self { Self(value.0.abs()) }
     fn signum(value: Self) -> Self { Self(value.0.signum()) }
 }
 
 macro_rules! integer {
     ($ty:ty) => {{
-        assert_eq!(signed::abs(-42 as $ty), 42 as $ty);
-        assert_eq!(signed::signum(<$ty>::MIN), -1 as $ty);
-        assert_eq!(signed::signum(0 as $ty), 0 as $ty);
-        assert_eq!(signed::signum(<$ty>::MAX), 1 as $ty);
+        assert_eq!(core_num::abs(-42 as $ty), 42 as $ty);
+        assert_eq!(core_num::signum(<$ty>::MIN), -1 as $ty);
+        assert_eq!(core_num::signum(0 as $ty), 0 as $ty);
+        assert_eq!(core_num::signum(<$ty>::MAX), 1 as $ty);
         let minimum = std::hint::black_box(<$ty>::MIN);
-        if let Ok(result) = std::panic::catch_unwind(|| signed::abs(minimum)) {
+        if let Ok(result) = std::panic::catch_unwind(|| core_num::abs(minimum)) {
             assert_eq!(result, <$ty>::MIN);
             println!("wrap");
         } else {
@@ -289,8 +484,8 @@ macro_rules! integer {
 macro_rules! float {
     ($ty:ty, $bits:expr) => {{
         for value in [0.0 as $ty, -0.0, 2.0, -2.0, <$ty>::INFINITY, <$ty>::NEG_INFINITY, <$ty>::from_bits($bits)] {
-            assert_eq!(signed::abs(value).to_bits(), value.abs().to_bits());
-            let actual = signed::signum(value);
+            assert_eq!(core_num::abs(value).to_bits(), value.abs().to_bits());
+            let actual = core_num::signum(value);
             if value.is_nan() { assert!(actual.is_nan()); }
             else { assert_eq!(actual.to_bits(), value.signum().to_bits()); }
         }
@@ -304,8 +499,8 @@ fn main() {
     integer!(i64);
     float!(f32, 0xffc0_0042);
     float!(f64, 0xfff8_0000_0000_0042);
-    assert_eq!(signed::abs(Foreign(-42)).0, 42);
-    assert_eq!(signed::signum(Foreign(-42)).0, -1);
+    assert_eq!(core_num::abs(Foreign(-42)).0, 42);
+    assert_eq!(core_num::signum(Foreign(-42)).0, -1);
 }
 "#, checks);
         assert!(

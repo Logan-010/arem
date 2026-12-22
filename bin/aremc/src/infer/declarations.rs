@@ -16,6 +16,7 @@ pub struct DefinedField {
     pub public: bool,
     pub name: String,
     pub ty: Type,
+    pub callable_lifetime: Option<Type>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +122,17 @@ impl Inferencer {
                     return Err(self.error(field.span, "duplicate record field declaration"));
                 }
                 let ty = self.annotation(&field.ty, &mut variables)?;
+                let callable_lifetime = if let Some(lifetime) = &field.callable_lifetime {
+                    if ty.callable_parts().is_none() {
+                        return Err(self.error(
+                            field.span,
+                            "an environment lifetime requires a callable record field",
+                        ));
+                    }
+                    Some(self.annotation_lifetime(lifetime, &variables, field.span)?)
+                } else {
+                    None
+                };
                 if variables.len() != parameters.len() {
                     return Err(
                         self.error(field.span, "undeclared type variable in record definition")
@@ -138,6 +150,7 @@ impl Inferencer {
                     public: field.public,
                     name: field.name.clone(),
                     ty,
+                    callable_lifetime,
                 });
             }
             self.types.get_mut(&name).unwrap().fields = Some(defined);
@@ -192,7 +205,18 @@ impl Inferencer {
         for constructor in constructors {
             let result = Type::Named {
                 name: name.clone(),
-                arguments: parameters.iter().map(|id| Type::Variable(*id)).collect(),
+                arguments: parameters
+                    .iter()
+                    .enumerate()
+                    .map(|(index, id)| {
+                        let argument = Type::Variable(*id);
+                        if index < declaration.lifetimes.len() {
+                            lifetime_type(argument)
+                        } else {
+                            argument
+                        }
+                    })
+                    .collect(),
             };
             let ty = constructor
                 .payload

@@ -115,9 +115,27 @@ literals keep their positional Rust API. If a strict prefix must run before a
 closure is returned, the compiler can infer the return stage; that prefix runs
 during the factory call. Arem calls still use standard curried syntax.
 
+### Returning two callable stages
+
+A library can also return a statically known closure that itself returns one
+closure:
+
+```ocaml
+pub let build (offset : I32) : I32 -> FnOnce<I32, I32> =
+  fun first -> fun once second -> offset + first + second
+```
+
+Rust callers can use `build(1)(2)(39)` or save either stage. The outer stage
+above is reusable; each inner stage is consuming. In a chained call the factory
+and the first stage run before evaluation of the following stage's argument.
+Each stage retains its own `Fn` or `FnOnce` contract, including `FnOnce` stages
+whose captures happen to be Copy. The generated API uses the outer closure's
+associated type to expose the next closure, with no allocation or dynamic
+dispatch.
+
 ### Selecting a callable
 
-An `if` or `match` can select a single-stage callable. All branches must have
+An `if` or `match` can select a one- or two-stage callable. All branches must have
 the same Arem signature and callable kind, but their native Rust closure
 types and captures can differ.
 
@@ -127,20 +145,23 @@ pub let choose flag (first : I32 -> I32) (second : I32 -> I32) =
 ```
 
 The condition or scrutinee, guards, and the chosen branch's construction
-evaluate before the call. The compiler stores the selected callable in an inline
-enum. The returned `Fn` borrows it on each call; the returned `FnOnce` consumes
-it. The selected value can also be bound or called locally.
+evaluate once, before the first call. The compiler stores the selected callable
+in an inline enum. For two stages, calling the first stage runs the chosen
+branch's first closure and stores its returned closure in another inline enum;
+selection is never repeated. Each returned `Fn` borrows its choice, and each
+`FnOnce` consumes it. The selected value can also be bound or called locally.
 
 ## Remaining limits
 
 - [Single-stage record fields](library-data.md#callable-record-fields) use boxed
-  storage. Nested callable returns, standalone explicit borrowed callback
-  outputs, and runtime selection of multi-stage callables still lack a library
-  representation.
+  storage. Returns with more than two callable stages, explicit borrows in the
+  first input or final output of a two-stage return, standalone explicit
+  borrowed callback outputs still lack a library representation.
   Ordinary opaque Rust type parameters may still carry Rust callable values;
   this does not create a first-class structural Arem callable representation.
 - Closures returned by exports cannot take callable arguments. Native trait method callback
-  contracts, and borrowed callable layouts remain separate work.
+  contracts remain separate work. Single-stage record fields can name an
+  [explicit environment lifetime](library-data.md#callable-record-fields).
 - Curried named function values and first-class trait methods/constructors still
   need adapters. Fully apply them or forward a method through a unary function.
 - Local polymorphic callable aliases need concrete annotations; library emission

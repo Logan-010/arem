@@ -30,15 +30,16 @@ lowering; do not substitute erased runtime numeric values for native types.
   and floating-point values support identical operations.
 - Approved and implemented: contextual inference with I32/F64 defaults at module
   boundaries, no implicit promotions, Rust-profile integer arithmetic, native float
-  arithmetic/partial comparisons, and removal of the Int builtin. Explicit
-  conversions and numeric trait APIs still need design. Do not assume Rust's
+  arithmetic/partial comparisons, and removal of the Int builtin. Do not assume Rust's
   floats implement total `Ord` or that all numeric types have signed `abs`.
 - Test width/range boundaries, suffix errors, float literals, generic trait
   constraints, and concrete generated Rust types.
 
 The concrete numeric foundation and [Ord-generic Core.Cmp/Prelude min/max](comparison.md)
 are implemented, along with Signed-generic Core.Num and Prelude abs/signum.
-Separate numeric capabilities beyond Signed and explicit conversions remain future work.
+Core.Num also provides independent Zero and One capabilities.
+[Core.Num.Convert](numeric-traits.md#explicit-conversions) provides explicit
+lossless and checked conversions.
 [Trait-driven operator inference](operators.md) is implemented without erasing
 native numeric types.
 

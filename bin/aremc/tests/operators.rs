@@ -178,6 +178,102 @@ fn explicit_operator_bounds_are_checked_universally() {
 }
 
 #[test]
+fn explicit_associated_outputs_are_checked_at_definitions_and_calls() {
+    let checked = aremc::check(
+        "open Core.Ops (Add)\n\
+         let add<'a: Add<'b, Output = 'out>, 'b, 'out> (x : 'a) (y : 'b) : 'out = x + y",
+    )
+    .unwrap();
+    assert_eq!(
+        checked.bindings[0].to_string(),
+        "add : 'a -> 'b -> 'c where 'a: Core.Ops.Add<'b, Output = 'c>"
+    );
+    for (source, expected) in [
+        (
+            "let bad<'a: Add<'a, Missing = 'a>> (x : 'a) = x",
+            "has no associated type `Missing`",
+        ),
+        (
+            "let bad<'a: Add<'a, Output = 'a, Output = I32>> (x : 'a) = x",
+            "duplicate associated type equality `Output`",
+        ),
+        (
+            "let bad<'a: Add<'a, Output = 'b>> (x : 'a) = x",
+            "undeclared type parameter in trait bound",
+        ),
+        (
+            "let bad<'a: Add<'a, Output = 'a>> (x : 'a) : I32 = x + x",
+            "cannot specialize",
+        ),
+        (
+            "let add<'a: Add<'a, Output = I32>> (x : 'a) = x + x\nlet bad = add 1u8",
+            "type mismatch",
+        ),
+        (
+            "let add<'a: Add<'a, Output = 'a>> (x : 'a) = x + x\n\
+             let bad<'a: Add<'a>> (x : 'a) = add x",
+            "cannot prove associated type equality",
+        ),
+    ] {
+        let error = aremc::check(&format!("open Core.Ops (Add)\n{source}")).unwrap_err();
+        assert!(error.message.contains(expected), "{source}\n{error}");
+    }
+}
+
+#[test]
+fn explicit_associated_outputs_survive_imports_in_both_backends() {
+    let fixture =
+        Fixture::new("open Math\npub let add x y = Math.add x y\npub let negate x = Math.negate x");
+    fixture.write(
+        "Math.arem",
+        "open Core.Ops (Add, Neg)\n\
+         pub let add<'a: Add<'b, Output = 'out>, 'b, 'out> (x : 'a) (y : 'b) : 'out = x + y\n\
+         pub let negate<'a: Neg<Output = 'out>, 'out> (x : 'a) : 'out = -x",
+    );
+    fixture.library(
+        r#"
+struct Left;
+struct Right(String);
+impl core::ops::Add<Right> for Left {
+    type Output = String;
+    fn add(self, right: Right) -> Self::Output { right.0 }
+}
+
+fn main() {
+    assert_eq!(operators::add(Left, Right(String::from("owned"))), "owned");
+    assert_eq!(operators::negate(42i64), -42);
+}
+"#,
+        true,
+    );
+    fixture.write(
+        "Main.arem",
+        r#"
+open Core.IO
+open Std.IO
+open Math
+open Core.Ops (Sub)
+open Core.Cmp.PartialEq (PartialEq)
+foreign type Instant = rust "std::time::Instant"
+foreign type Duration = rust "core::time::Duration"
+foreign impl Sub<Instant> for Instant { type Output = Duration }
+foreign impl PartialEq<Duration> for Duration {}
+foreign now : Unit -> IO<Instant> = rust "std::time::Instant::now"
+foreign zero : Unit -> IO<Duration> = rust "core::time::Duration::default"
+let subtract<'a: Sub<'b, Output = 'out>, 'b, 'out> (x : 'a) (y : 'b) : 'out = x - y
+let sum : U16 = add 20u16 22u16
+let main =
+  let* instant = now () in
+  let* zero = zero () in
+  let elapsed : Duration = subtract instant instant in
+  if sum = 42u16 && negate 42i64 = -42i64 && elapsed = zero
+  then print_line "explicit associated outputs" else pure ()
+"#,
+    );
+    fixture.executable("explicit associated outputs\n");
+}
+
+#[test]
 fn nested_outputs_become_operand_predicates_without_assuming_injectivity() {
     let checked = aremc::check("let combined x y z = (x + y) * z").unwrap();
     let binding = &checked.bindings[0];

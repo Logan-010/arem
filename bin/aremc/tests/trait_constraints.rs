@@ -373,11 +373,11 @@ fn projections_are_not_injective_and_generic_equalities_are_not_assumed() {
         &format!(
             "{COMBINE}let distinct<'a: Combine, 'b: Combine> (x : 'a) (y : 'b) : Combine.Output<'a> = if true then Combine.combine x x else Combine.combine y y"
         ),
-        "associated equality bounds are not implemented",
+        "cannot prove associated type equality",
     );
     rejects(
         &format!("{COMBINE}let wrong<'a: Combine> (x : 'a) : Bool = Combine.combine x x"),
-        "associated equality bounds are not implemented",
+        "cannot prove associated type equality",
     );
     rejects(
         "trait Make { type Output; let make : Unit -> Output }\nimpl Make for I32 { type Output = Bool; let make _ = true }\nlet ambiguous _ = Make.make ()",

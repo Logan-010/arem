@@ -11,7 +11,7 @@ checker-supported programs already transpile.
   library functions, associated outputs, and pure Rust-trait bridges.
 - Kept foreign implementation evidence live and checked by rustc, even when no
    exported function calls it. Added native foreign type aliases, including
-   type-only generic mappings in both backends.
+   positional generic mappings and explicit lifetime parameters for Rust aliases.
 - Added fully applied contiguous returned function literals, preserving explicit
   Fn/FnOnce capture contracts instead of introducing hidden cloning.
 - Added separate Rust-consumer, no_std, ownership-failure, evidence-failure,
@@ -37,8 +37,10 @@ checker-supported programs already transpile.
   family, with diagnostics for unknown or incompatible families.
 - Added allocation-free runtime selection of deferred IO actions in Rust
   libraries, with native Result values verified by a separate consumer.
-- Added allocation-free runtime selection of single-stage library callables,
+- Added allocation-free runtime selection of one- and two-stage library callables,
   preserving native `Fn` and `FnOnce` contracts.
+- Added statically known two-stage library callable returns, with stage order
+  and consuming ownership verified by separate Rust consumers.
 - Added boxed single-stage record fields, verifying repeatable `Fn` calls and
   consuming `FnOnce` moves across the Rust-library boundary.
 - Added owned deferred IO fields in records; separate Rust consumers verify
@@ -47,6 +49,8 @@ checker-supported programs already transpile.
   a separate Rust consumer.
 - Added named lifetimes for borrowed record fields in the Rust library backend;
   separate Rust consumers verify both valid borrows and rejected escapes.
+- Added named environment lifetimes for stored `Fn` and `FnOnce` fields,
+  including independent borrowed captures and rejected escapes.
 - Added borrowed records with explicit lifetimes in generated executables,
   verifying independent borrows and rustc diagnostics for escapes.
 - Added explicit scalar library initialization, with source-ordered, per-instance
@@ -57,6 +61,14 @@ checker-supported programs already transpile.
   Rust consumer verifies that each instance retains the initializer's buffer.
 - Added concrete owned record slots, with shared accessors and cross-call
   borrows verified by a separate Rust consumer.
+- Added concrete owned algebraic slots, with source-order initialization and
+  borrowed variant payloads verified by a separate Rust consumer.
+- Added concrete owned tuple slots, including nested tuples and borrowed
+  elements verified by a separate Rust consumer.
+- Added native trait methods with shared instance arguments, verified with
+  independent instances and once-only initialization in a separate Rust consumer.
+- Forwarded that instance through generic Arem trait calls, helper functions,
+  and stateful `let*` dispatch.
 - Enforced a [value restriction](higher-order.md#value-restriction) for strict
   non-callable bindings, including no-replay and incompatible-use regressions.
 
@@ -70,8 +82,11 @@ are proposals for user approval, not silently adopted language rules.
 1. **Rust-library initialization and error transport.** A Rust library has no
    automatic Arem entry point, particularly in no_std. Proposed direction:
    an explicit initializer constructs an owned module/program context in source
-   dependency order. Scalar, String, and owned record slots and functions that read them
-   use that context; other owned layouts and stateful trait methods still need an API.
+    dependency order. Scalar, String, owned tuple, owned record, and owned algebraic slots
+    and functions that read them use that context. Native trait methods that
+    read initialized slots take a shared instance argument, which generic Arem
+    calls forward. During initialization, concrete calls can read earlier slots
+    without a completed instance. Other owned layouts still need lowering.
    Context-free first-order pure functions retain their current native Rust APIs.
     Library IO factories return inline thunks and can select actions using
     `if` or `match`. Records can store a boxed owned action, and direct owned
@@ -84,21 +99,20 @@ are proposals for user approval, not silently adopted language rules.
 
 2. **Broader lifetime support.** Borrowed record fields in libraries and executables and
    their APIs now use `lifetime 'env` in generic headers and `&'env T` for
-   explicit references. Callable environments and foreign layouts still need
-   lifetime support.
+    explicit references. Callable record fields can name their environment
+    with `+ 'env`. Opaque Rust-backed type mappings retain explicit lifetime
+    arguments in library signatures and exported aliases.
 
 3. **Owned polymorphic values.** Strict non-callable bindings use a single
    storage type, with no generalization or initializer replay. Functions can
    construct fresh instances at different types. Callable staging keeps its
    existing restrictions on eligible recipes.
 
-4. **Numeric capability contracts.** Operator bounds need associated-output
-   equalities for many useful generic signatures. Proposed syntax follows Rust's
-   argument lists, for example `Add<'rhs, Output = 'out>`. Source-defined
-   Zero/One/Signed capabilities still need their API settled. Float abs/signum
-   must preserve NaN and signed-zero behavior, not merely generalize integer
-   comparison branches. Their ordinary source wrappers also depend on the IO /
-   pure Rust-boundary contract above.
+4. **Numeric capability contracts.** Operator bounds support Rust-style
+    associated-output equalities such as `Add<'rhs, Output = 'out>`.
+    Core.Num provides independent Zero and One traits, and Signed abs/signum
+    preserve NaN and signed-zero behavior. Core.Num.Convert exposes native
+    From/TryFrom bounds for explicit lossless and checked conversions.
 
 ## Remaining acceptance work
 

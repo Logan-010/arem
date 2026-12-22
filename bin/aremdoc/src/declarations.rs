@@ -145,10 +145,14 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
                         name: field.name.clone(),
                         span: field.span,
                         signature: format!(
-                            "{}{}: {}",
+                            "{}{}: {}{}",
                             visibility(field.public),
                             field.name,
-                            type_signature(&field.ty)
+                            type_signature(&field.ty),
+                            field
+                                .callable_lifetime
+                                .as_ref()
+                                .map_or_else(String::new, |lifetime| format!(" + '{lifetime}"),),
                         ),
                         visible: !declaration.opaque || field.public,
                         checked: false,

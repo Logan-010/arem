@@ -1,0 +1,108 @@
+(** Explicit numeric conversions backed by Rust's core::convert traits. *)
+unopen Core.Prelude
+open Core.Result (Result)
+
+(** Infallible conversion. Bundled evidence covers lossless primitive conversions. *)
+pub pure foreign trait From<'source> = rust "core::convert::From" {
+  let from : 'source -> Self
+}
+
+(** Checked conversion, returning the native error associated with the type pair. *)
+pub pure foreign trait TryFrom<'source> = rust "core::convert::TryFrom" {
+  type Error;
+  let try_from : 'source -> Result<Self, Error>
+}
+
+pub foreign type TryFromIntError = rust "core::num::TryFromIntError"
+
+-- Identity and lossless integer conversions, grouped by destination.
+foreign impl From<I8> for I8 {}
+foreign impl From<I8> for I16 {}
+foreign impl From<I16> for I16 {}
+foreign impl From<U8> for I16 {}
+foreign impl From<I8> for I32 {}
+foreign impl From<I16> for I32 {}
+foreign impl From<I32> for I32 {}
+foreign impl From<U8> for I32 {}
+foreign impl From<U16> for I32 {}
+foreign impl From<I8> for I64 {}
+foreign impl From<I16> for I64 {}
+foreign impl From<I32> for I64 {}
+foreign impl From<I64> for I64 {}
+foreign impl From<U8> for I64 {}
+foreign impl From<U16> for I64 {}
+foreign impl From<U32> for I64 {}
+foreign impl From<U8> for U8 {}
+foreign impl From<U8> for U16 {}
+foreign impl From<U16> for U16 {}
+foreign impl From<U8> for U32 {}
+foreign impl From<U16> for U32 {}
+foreign impl From<U32> for U32 {}
+foreign impl From<U8> for U64 {}
+foreign impl From<U16> for U64 {}
+foreign impl From<U32> for U64 {}
+foreign impl From<U64> for U64 {}
+
+-- Only exact integer-to-float conversions and float widening/identity.
+foreign impl From<I8> for F32 {}
+foreign impl From<I16> for F32 {}
+foreign impl From<U8> for F32 {}
+foreign impl From<U16> for F32 {}
+foreign impl From<F32> for F32 {}
+foreign impl From<I8> for F64 {}
+foreign impl From<I16> for F64 {}
+foreign impl From<I32> for F64 {}
+foreign impl From<U8> for F64 {}
+foreign impl From<U16> for F64 {}
+foreign impl From<U32> for F64 {}
+foreign impl From<F32> for F64 {}
+foreign impl From<F64> for F64 {}
+
+-- Integer pairs whose source range is not contained in the destination range.
+foreign impl TryFrom<I16> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<I32> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<U8> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<U16> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<U32> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for I8 { type Error = TryFromIntError }
+foreign impl TryFrom<I32> for I16 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for I16 { type Error = TryFromIntError }
+foreign impl TryFrom<U16> for I16 { type Error = TryFromIntError }
+foreign impl TryFrom<U32> for I16 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for I16 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for I32 { type Error = TryFromIntError }
+foreign impl TryFrom<U32> for I32 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for I32 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for I64 { type Error = TryFromIntError }
+foreign impl TryFrom<I8> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<I16> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<I32> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<U16> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<U32> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for U8 { type Error = TryFromIntError }
+foreign impl TryFrom<I8> for U16 { type Error = TryFromIntError }
+foreign impl TryFrom<I16> for U16 { type Error = TryFromIntError }
+foreign impl TryFrom<I32> for U16 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for U16 { type Error = TryFromIntError }
+foreign impl TryFrom<U32> for U16 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for U16 { type Error = TryFromIntError }
+foreign impl TryFrom<I8> for U32 { type Error = TryFromIntError }
+foreign impl TryFrom<I16> for U32 { type Error = TryFromIntError }
+foreign impl TryFrom<I32> for U32 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for U32 { type Error = TryFromIntError }
+foreign impl TryFrom<U64> for U32 { type Error = TryFromIntError }
+foreign impl TryFrom<I8> for U64 { type Error = TryFromIntError }
+foreign impl TryFrom<I16> for U64 { type Error = TryFromIntError }
+foreign impl TryFrom<I32> for U64 { type Error = TryFromIntError }
+foreign impl TryFrom<I64> for U64 { type Error = TryFromIntError }
+
+(** Convert a value without loss. The result type selects the destination. *)
+pub let convert<'target: From<'source>, 'source> (value : 'source) : 'target =
+  From.from value
+
+(** Convert a value if representable. The result retains Rust's native error. *)
+pub let try_convert<'target: TryFrom<'source>, 'source> (value : 'source)
+    : Result<'target, TryFrom.Error<'target, 'source>> =
+  TryFrom.try_from value

@@ -23,7 +23,9 @@ mod operators;
 mod patterns;
 mod records;
 mod traits;
-pub use declarations::{DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition};
+pub use declarations::{
+    DefinedField, DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition,
+};
 pub use patterns::CheckedPattern;
 pub use traits::{TraitInstance, TypeAlias, normalize_type};
 pub(crate) use traits::{
@@ -219,6 +221,15 @@ pub struct Predicate {
     pub trait_name: String,
     pub arguments: Vec<Type>,
     pub self_type: Type,
+    pub associated: BTreeMap<String, Type>,
+}
+
+impl Predicate {
+    pub(crate) fn types(&self) -> impl Iterator<Item = &Type> {
+        std::iter::once(&self.self_type)
+            .chain(&self.arguments)
+            .chain(self.associated.values())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,13 +249,20 @@ impl fmt::Display for CheckedBinding {
             write!(f, "{}", if index == 0 { " where " } else { ", " })?;
             predicate.self_type.format(f, &mut names, false)?;
             write!(f, ": {}", predicate.trait_name)?;
-            if !predicate.arguments.is_empty() {
+            if !predicate.arguments.is_empty() || !predicate.associated.is_empty() {
                 write!(f, "<")?;
                 for (index, argument) in predicate.arguments.iter().enumerate() {
                     if index > 0 {
                         write!(f, ", ")?;
                     }
                     argument.format(f, &mut names, false)?;
+                }
+                for (index, (name, ty)) in predicate.associated.iter().enumerate() {
+                    if index > 0 || !predicate.arguments.is_empty() {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{name} = ")?;
+                    ty.format(f, &mut names, false)?;
                 }
                 write!(f, ">")?;
             }
@@ -420,21 +438,32 @@ impl Inferencer {
     }
 
     fn resolve_type(&self, ty: &Type, preserve_monad_action: bool) -> Type {
+        self.resolve_with_bounds(ty, preserve_monad_action, true)
+    }
+
+    fn resolve_with_bounds(
+        &self,
+        ty: &Type,
+        preserve_monad_action: bool,
+        use_bounds: bool,
+    ) -> Type {
         match ty {
             Type::Variable(id) => self.substitutions.get(id).map_or_else(
                 || ty.clone(),
-                |ty| self.resolve_type(ty, preserve_monad_action),
+                |ty| self.resolve_with_bounds(ty, preserve_monad_action, use_bounds),
             ),
             Type::Named { name, arguments } => {
                 let arguments: Vec<_> = arguments
                     .iter()
-                    .map(|ty| self.resolve_type(ty, preserve_monad_action))
+                    .map(|ty| self.resolve_with_bounds(ty, preserve_monad_action, use_bounds))
                     .collect();
-                if !(preserve_monad_action
+                if use_bounds && let Some(assumed) = self.given_projection(name, &arguments) {
+                    self.resolve_with_bounds(assumed, preserve_monad_action, false)
+                } else if !(preserve_monad_action
                     && traits::projection_parts(name) == Some(("Core.Monad.Monad", "Action")))
                     && let Some(expanded) = self.expand_projection(name, &arguments)
                 {
-                    self.resolve_type(&expanded, preserve_monad_action)
+                    self.resolve_with_bounds(&expanded, preserve_monad_action, use_bounds)
                 } else {
                     Type::Named {
                         name: name.clone(),
@@ -443,8 +472,8 @@ impl Inferencer {
                 }
             }
             Type::Function(argument, result) => Type::function(
-                self.resolve_type(argument, preserve_monad_action),
-                self.resolve_type(result, preserve_monad_action),
+                self.resolve_with_bounds(argument, preserve_monad_action, use_bounds),
+                self.resolve_with_bounds(result, preserve_monad_action, use_bounds),
             ),
         }
     }
@@ -539,9 +568,8 @@ impl Inferencer {
             let mut free = BTreeSet::new();
             self.resolve(&scheme.ty).free_variables(&mut free);
             for predicate in &scheme.predicates {
-                self.resolve(&predicate.self_type).free_variables(&mut free);
-                for argument in &predicate.arguments {
-                    self.resolve(argument).free_variables(&mut free);
+                for ty in predicate.types() {
+                    self.resolve(ty).free_variables(&mut free);
                 }
             }
             for variable in free.difference(&scheme.variables) {
@@ -605,6 +633,11 @@ impl Inferencer {
                         .map(|ty| self.resolve(ty).replace(&replacements))
                         .collect(),
                     self_type: self_type.replace(&replacements),
+                    associated: predicate
+                        .associated
+                        .iter()
+                        .map(|(name, ty)| (name.clone(), self.resolve(ty).replace(&replacements)))
+                        .collect(),
                 },
                 span: span.unwrap_or(Span { start: 0, end: 0 }),
             });
@@ -973,8 +1006,8 @@ impl Inferencer {
         self.expression_expected(&local, &binding.value, &mut annotations, &result)?;
         self.finish_generic_binding(environment, binding, &ty, &annotations, &setup)?;
         self.finish_trait_methods(pending_start)?;
-        self.end_generic_binding(setup);
         let ty = self.resolve(&ty);
+        self.end_generic_binding(setup);
         self.binding_types.insert(binding.span, ty.clone());
         Ok(ty)
     }
@@ -1299,6 +1332,7 @@ impl Inferencer {
                             trait_name: "Core.Monad.Monad".into(),
                             self_type: target.clone(),
                             arguments: Vec::new(),
+                            associated: BTreeMap::new(),
                         },
                         span,
                     });

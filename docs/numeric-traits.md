@@ -41,7 +41,8 @@ and `Core.Cmp.Ord.Ord` provide the capabilities used by the generic helpers.
   addition, subtraction, multiplication, and negation. Division by zero and
   signed minimum divided by minus one still panic. Literal range checking is
   unaffected. Custom Rust trait implementations retain their own behavior.
-- Use explicit Zero/One and signed-number capabilities for `abs`/`signum`.
+- Provide independent Zero and One identity capabilities and use a
+  signed-number capability for `abs`/`signum`.
   These signed helpers should accept signed integers and floats, not unsigned
   integers. Floats follow Rust's inherent methods: `abs` clears the sign bit,
   and `signum` returns positive/negative one even for positive/negative zero,
@@ -64,6 +65,58 @@ trait calls (`core::ops::Add::add`, `Sub::sub`, `Mul::mul`, `Div::div`, and
 floats retain IEEE behavior. Inference uses the ordinary source-defined Core
 bridges, also loading and checking their implementation evidence.
 
+## Additive and multiplicative identities
+
+`Core.Num.Zero` and `Core.Num.One` are independent traits. `zero ()` and
+`one ()` use the result type to select an implementation:
+
+```ocaml
+open Core.Num (Zero, One, zero, one)
+
+let start<'a: Zero> (_ : Unit) : 'a = zero ()
+let unit_factor : F32 = one ()
+let initial_count : U64 = start ()
+```
+
+All ten primitive numeric types implement both traits. Float `zero ()`
+returns positive zero. Neither trait requires arithmetic, conversion, or the
+other identity trait. Supply a result annotation when context does not fix
+the type; identity calls do not default like numeric literals.
+
+The generated `no_std` Core.Num library exposes both native Rust traits and
+generic functions, such as `zero::<u64>(())`. Rust consumers can implement
+either trait for their own types without requiring `Clone`, `Copy`, or `alloc`.
+
+## Explicit conversions
+
+Open `Core.Num.Convert` to use `convert` with Rust's `From` bound or
+`try_convert` with Rust's `TryFrom` bound. The argument supplies the source
+type; the result context supplies the destination:
+
+```ocaml
+open Core.Num.Convert
+open Core.Result (Result)
+
+let widened : I64 = convert 42u32
+let within_range : Result<U8, TryFromIntError> = try_convert 255i16
+let overflow : Result<U8, TryFromIntError> = try_convert 256i16
+```
+
+Arem includes `From` evidence for lossless conversions among the fixed-width
+integer types, for integer-to-float pairs that represent every source value
+exactly, and for float identity and F32-to-F64 widening. `TryFrom` evidence
+covers integer pairs where some source values do not fit. Failed conversions
+return `Err` with Rust's `core::num::TryFromIntError`. Float narrowing and
+float-to-integer casts are outside this API. Use `convert` for bundled
+lossless pairs; Arem does not infer Rust's blanket `TryFrom` evidence for them.
+
+Generated `no_std` libraries keep `core::convert::From<Source>` and
+`core::convert::TryFrom<Source>` bounds. Rust consumers can use their own
+implementations, including custom `TryFrom::Error` types, through the generic
+exports. Calls in Arem require checked foreign implementation evidence. These
+bridges use Arem's explicit pure foreign trait contract; a Rust trait bound
+alone does not make a custom implementation pure.
+
 ## Signed magnitude and sign
 
 `open Core.Num (Signed)` makes the capability available for explicit bounds.
@@ -78,8 +131,7 @@ Float implementations call Rust's inherent `abs`/`signum` methods.
 `signum` returns NaN for NaN, −1 for negative zero, and 1 for positive zero.
 The Core.Num Rust-library export exposes the native `Signed` trait; separate
 Rust consumers can implement it for their own types. The emitted Core.Num
-library requires neither `alloc` nor `std`. Separate generic Zero and One traits
-and numeric conversions are outside this capability.
+library requires neither `alloc` nor `std`.
 
 The arithmetic calls also preserve runtime behavior for literal-only expressions such as
 `255u8 + 1`: these compile without suppressing Rust's constant-overflow lints,
@@ -103,12 +155,23 @@ Both executables print `Incrementing 255u8` first. The checked build then panics
 with nonzero status; the wrapping build prints `Wrapped to 0u8` and succeeds.
 As with other compiler examples, the emitted `.rs` output path must be new.
 
-Binding headers accept named trait bounds, not parameterized trait bounds or
-associated-output equalities. Their parameters are checked universally and their
-bounds must justify all generic trait operations in the body. Unknown, duplicate,
-and missing bounds are diagnosed. Qualified projections support generic
-associated arguments, with Self first. Existing type/implementation headers are
-unchanged; `aremdoc` remains syntax-based.
+Binding headers accept parameterized trait bounds and associated-output
+equalities. For example:
+
+```ocaml
+open Core.Ops (Add)
+pub let add<'a: Add<'b, Output = 'out>, 'b, 'out>
+    (left : 'a) (right : 'b) : 'out =
+  left + right
+```
+
+Positional type arguments come before the equalities. Equality bindings apply
+to non-generic associated types and are checked both when using the bound in a
+body and when selecting a concrete implementation. Libraries emit native Rust
+bounds; executable specializations keep the implementation's concrete output.
+The parameters are checked universally. A trait bound without an output
+equality makes no claim that the output is the same as either operand.
+Qualified projections remain available, with Self first.
 
 ## Implementation sequence
 
@@ -129,14 +192,19 @@ unchanged; `aremdoc` remains syntax-based.
    Operator syntax now infers predicates and preserves associated outputs;
    primitive integers retain the selected profile behavior.
 6. Core.Cmp/Prelude min/max are Ord-generic; Core.Num/Prelude abs/signum use
-   Signed. Executable and separate Rust-consumer tests cover IEEE edge cases
-   and both overflow-check settings.
+    Signed. Executable and separate Rust-consumer tests cover IEEE edge cases
+    and both overflow-check settings.
+7. Core.Num Zero and One provide independent result-type bounds in both
+   backends, with primitive implementations and native Rust extension points.
+8. Core.Num.Convert exports explicit lossless and checked conversions with
+   native Rust trait bounds and associated errors.
+9. Explicit associated-output equalities are checked in generic binding
+   headers and retained in native Rust bounds.
 
 ## Still requires design before implementation
 
 - Explicit pure Rust trait bridge syntax, right-hand operand parameters, and the
-  initial operator bridge set are implemented. Associated-output equality
-  constraints and the numeric capability APIs still need design.
+  initial operator bridge set are implemented.
 - Ordinary static trait/impl syntax and trait-qualified concrete method selection
   are implemented. Implementations require the trait in scope, not local trait/type
   ownership, and duplicate instances are rejected across the loaded project.
@@ -144,8 +212,8 @@ unchanged; `aremdoc` remains syntax-based.
   still need design.
   A Rust arithmetic trait bound alone does not guarantee a pure implementation.
 - Complete explicit bounds and qualified projection syntax are settled and
-  checked. Generic associated equality-bound syntax, literal-to-generic conversion,
-  and Zero/One APIs still require design.
+  checked. Equality bounds on generic associated types and literal-to-generic
+  conversion still require design.
 - Public Rust ABI details, borrowing/ownership for comparison methods, and which
   nonnumeric Rust types can satisfy Core ordering/arithmetic capabilities.
 

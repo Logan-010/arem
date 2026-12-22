@@ -108,11 +108,13 @@ impl Generator<'_> {
             }
         };
         let continuation_type = Type::once(input.clone(), body_type.clone());
+        let mut instance = None;
         let bind = if matches!(dispatch, BindTarget::Concrete(method) if method.module == std::path::Path::new("Core/IO.arem"))
         {
             self.io_support = self.io_support.max(Support::Inline);
             "super::__arem_io::bind".into()
         } else {
+            instance = self.trait_instance_argument("Core.Monad.Monad", "bind");
             let target = self.native_type(target, span)?;
             let monad = self.trait_path("Core.Monad.Monad", &[], span)?;
             let input = self.native_type(input, span)?;
@@ -126,7 +128,10 @@ impl Generator<'_> {
             &continuation_type,
             environment,
         )?;
-        Ok(format!("{bind}({action}, {continuation})"))
+        let inputs = instance
+            .into_iter()
+            .chain([action.as_str(), continuation.as_str()]);
+        Ok(format!("{bind}({})", inputs.collect::<Vec<_>>().join(", ")))
     }
 
     pub(super) fn deferred_foreign(

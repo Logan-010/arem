@@ -312,11 +312,16 @@ impl Generator<'_> {
             if let Some(fields) = &definition.fields {
                 let mut members = String::new();
                 for (field, definition) in fields.iter().enumerate() {
-                    let native = self.native(
-                        &self.checked.project.entry,
-                        Span { start: 0, end: 0 },
-                        &substitute(&definition.ty, &substitutions),
-                    )?;
+                    let module = &self.checked.project.entry;
+                    let span = Span { start: 0, end: 0 };
+                    let ty = substitute(&definition.ty, &substitutions);
+                    let native = if let Some(lifetime) = &definition.callable_lifetime {
+                        let lifetime =
+                            self.native(module, span, &substitute(lifetime, &substitutions))?;
+                        self.native_callable(module, span, &ty, &lifetime)?
+                    } else {
+                        self.native(module, span, &ty)?
+                    };
                     let native = if crate::infer::recursive_edge(&definition.ty, nominal) {
                         format!("::alloc::boxed::Box<{native}>")
                     } else {
@@ -474,8 +479,7 @@ impl Generator<'_> {
             Type::Named { name, arguments } if name == crate::stdlib::IO_TYPE => Ok(format!("__arem::IO<__arem::Once<{}, (), {}>>", self.lifetime, self.native(module, span, &arguments[0])?)),
             Type::Named { name, arguments } if name == crate::stdlib::RESULT_TYPE => Ok(format!("::core::result::Result<{}, {}>", self.native(module, span, &arguments[0])?, self.native(module, span, &arguments[1])?)),
             Type::Named { name, arguments } if name == "@tuple" => Ok(format!("({})", arguments.iter().map(|ty| self.native(module, span, ty)).collect::<Result<Vec<_>, _>>()?.join(", "))),
-            Type::Function(a, b) => Ok(format!("__arem::Function<{}, {}, {}>", self.lifetime, self.native(module, span, a)?, self.native(module, span, b)?)),
-            Type::Named { name, arguments } if name == "FnOnce" => Ok(format!("__arem::Once<{}, {}, {}>", self.lifetime, self.native(module, span, &arguments[0])?, self.native(module, span, &arguments[1])?)),
+            _ if ty.callable_parts().is_some() => self.native_callable(module, span, ty, &self.lifetime),
             Type::Named { name, arguments } if name == "@ref" => {
                 let lifetime = arguments.get(1)
                     .map(|argument| self.native(module, span, argument))
@@ -510,6 +514,20 @@ impl Generator<'_> {
                 .ok_or_else(|| self.error(module, span, format!("no native executable representation for {ty}"))),
             _ => Err(self.error(module, span, format!("native executable lowering needs a concrete type, found {ty}; annotate unconstrained parameters or values (non-callable polymorphic values still need concrete annotations)"))),
         }
+    }
+
+    fn native_callable(
+        &self,
+        module: &PathBuf,
+        span: Span,
+        ty: &Type,
+        lifetime: &str,
+    ) -> Result<String, ProjectError> {
+        let (argument, result, once) = ty.callable_parts().expect("checked callable type");
+        let kind = if once { "Once" } else { "Function" };
+        let argument = self.native(module, span, argument)?;
+        let result = self.native(module, span, result)?;
+        Ok(format!("__arem::{kind}<{lifetime}, {argument}, {result}>"))
     }
 
     fn binding(

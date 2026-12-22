@@ -445,10 +445,23 @@ impl Parser {
                 let name = self.identifier()?;
                 self.expect(&TokenKind::Colon, ": after record field")?;
                 let ty = self.type_expression()?;
+                let callable_lifetime = if self.eat(&TokenKind::Operator("+".into())) {
+                    let token = self.bump()?;
+                    let TokenKind::TypeVariable(name) = token.kind else {
+                        return Err(ParseError {
+                            span: token.span,
+                            message: "expected a callable environment lifetime after +".into(),
+                        });
+                    };
+                    Some(name)
+                } else {
+                    None
+                };
                 fields.push(FieldDeclaration {
                     public,
                     name,
                     ty,
+                    callable_lifetime,
                     span: Span {
                         start,
                         end: self.previous_end(),
@@ -464,11 +477,6 @@ impl Parser {
         } else {
             None
         };
-        if fields.is_none() && !lifetimes.is_empty() {
-            return Err(self.error(
-                "explicit lifetime parameters are currently supported only on record types",
-            ));
-        }
         let (constructors, rust) = if foreign {
             self.expect(&TokenKind::Rust, "rust")?;
             (Vec::new(), Some(self.string_literal()?))
@@ -549,26 +557,20 @@ impl Parser {
                     return Err(self.error("lifetime bounds are not supported yet"));
                 }
                 loop {
-                    let start = self.position().start;
-                    let path = self.path()?;
-                    let arguments = self.type_arguments()?;
-                    let span = Span {
-                        start,
-                        end: self.previous_end(),
-                    };
-                    if bounds.iter().any(|bound| {
-                        bound.path == path && bound.arguments.is_empty() && arguments.is_empty()
+                    let bound = self.trait_bound()?;
+                    if bounds.iter().any(|previous| {
+                        previous.path == bound.path
+                            && previous.arguments.is_empty()
+                            && previous.associated.is_empty()
+                            && bound.arguments.is_empty()
+                            && bound.associated.is_empty()
                     }) {
                         return Err(ParseError {
-                            span,
-                            message: format!("duplicate trait bound `{}`", path.join(".")),
+                            span: bound.span,
+                            message: format!("duplicate trait bound `{}`", bound.path.join(".")),
                         });
                     }
-                    bounds.push(TraitBound {
-                        path,
-                        arguments,
-                        span,
-                    });
+                    bounds.push(bound);
                     if !self.eat(&TokenKind::Operator("+".into())) {
                         break;
                     }
@@ -759,6 +761,46 @@ impl Parser {
             self.close_type_arguments()?;
         }
         Ok(arguments)
+    }
+
+    fn trait_bound(&mut self) -> Result<TraitBound, ParseError> {
+        let start = self.position().start;
+        let path = self.path()?;
+        let mut arguments = Vec::new();
+        let mut associated = Vec::new();
+        if self.eat(&TokenKind::Operator("<".into())) {
+            loop {
+                if let (Some(TokenKind::Identifier(name)), Some(TokenKind::Equal)) = (
+                    self.peek(),
+                    self.tokens.get(self.cursor + 1).map(|token| &token.kind),
+                ) {
+                    let name = name.clone();
+                    self.bump()?;
+                    self.bump()?;
+                    associated.push((name, self.type_expression()?));
+                } else {
+                    if !associated.is_empty() {
+                        return Err(self.error(
+                            "positional trait arguments must precede associated type equalities",
+                        ));
+                    }
+                    arguments.push(self.type_expression()?);
+                }
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.close_type_arguments()?;
+        }
+        Ok(TraitBound {
+            path,
+            arguments,
+            associated,
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+        })
     }
 
     fn close_type_arguments(&mut self) -> Result<(), ParseError> {

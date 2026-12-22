@@ -89,6 +89,7 @@ impl Inferencer {
                 trait_name: trait_name.into(),
                 arguments: arguments.clone(),
                 self_type: left.clone(),
+                associated: Default::default(),
             },
             span,
         });

@@ -1,5 +1,43 @@
 unopen Core.Prelude
 
+(** Additive identity. Implemented for all primitive numeric types. *)
+pub trait Zero {
+  let zero : Unit -> Self
+}
+
+(** Multiplicative identity. Implemented for all primitive numeric types. *)
+pub trait One {
+  let one : Unit -> Self
+}
+
+impl Zero for I8 { let zero _ = 0 }
+impl Zero for I16 { let zero _ = 0 }
+impl Zero for I32 { let zero _ = 0 }
+impl Zero for I64 { let zero _ = 0 }
+impl Zero for U8 { let zero _ = 0 }
+impl Zero for U16 { let zero _ = 0 }
+impl Zero for U32 { let zero _ = 0 }
+impl Zero for U64 { let zero _ = 0 }
+impl Zero for F32 { let zero _ = 0.0 }
+impl Zero for F64 { let zero _ = 0.0 }
+
+impl One for I8 { let one _ = 1 }
+impl One for I16 { let one _ = 1 }
+impl One for I32 { let one _ = 1 }
+impl One for I64 { let one _ = 1 }
+impl One for U8 { let one _ = 1 }
+impl One for U16 { let one _ = 1 }
+impl One for U32 { let one _ = 1 }
+impl One for U64 { let one _ = 1 }
+impl One for F32 { let one _ = 1.0 }
+impl One for F64 { let one _ = 1.0 }
+
+(** Returns the additive identity of the requested type. *)
+pub let zero (unit : Unit) = Zero.zero unit
+
+(** Returns the multiplicative identity of the requested type. *)
+pub let one (unit : Unit) = One.one unit
+
 (** Signed numeric operations. Implemented for signed integers and IEEE floats. *)
 pub trait Signed {
   let abs : Self -> Self;

@@ -52,7 +52,7 @@ See `docs/ffi.md`.
 1. [x] Validate the existing products/tuple-backed-list work without discarding it.
    Baseline: 544 workspace tests pass serially; formatting and diff checks pass.
    Log: `target/compiler-completion-tests.log`.
-2. [ ] Complete generic operators/numeric traits and constrained Rust-library exports.
+2. [x] Complete generic operators/numeric traits and constrained Rust-library exports.
    - [x] Add pure foreign-trait library bounds, projections, calls, concrete foreign
      types, and unconditional Rust validation of foreign implementation evidence.
     - [x] Emit ordinary static Arem traits/implementations as Rust source APIs.
@@ -62,8 +62,14 @@ See `docs/ffi.md`.
      defaults, and verify generated Rust in both backends.
    - [x] Generalize Core.Cmp min/max via Ord, preserve consuming Prelude stages,
      and verify executable partials plus separate hosted/no_std Rust consumers.
-   - [x] Generalize Core.Num and Prelude abs/signum through Signed, preserving
-     Rust-profile overflow and native IEEE signed-zero and NaN semantics.
+    - [x] Generalize Core.Num and Prelude abs/signum through Signed, preserving
+      Rust-profile overflow and native IEEE signed-zero and NaN semantics.
+    - [x] Add independent Core.Num Zero and One traits for all primitive numeric
+      types and verify executable dispatch and separate `no_std` Rust consumers.
+     - [x] Add explicit Core.Num.Convert lossless and checked conversions with
+       native Rust From/TryFrom bounds and associated errors; verify both backends.
+     - [x] Preserve explicit operator bounds such as `Add<'rhs, Output = 'out>` in
+       executable specialization and native Rust library signatures.
 3. [ ] Close library/executable gaps for higher-order functions, callable data,
    partial application, IO exports, and strict module initialization.
    - [x] Fully apply contiguous returned function literals as native Rust arguments
@@ -75,10 +81,14 @@ See `docs/ffi.md`.
      boxing, preserving consuming stages, lexical scope, and strict evaluation.
    - [x] Lower local partial applications of statically resolved named
      functions, with strict argument evaluation and consuming captures.
-   - [x] Export single-stage statically known closures as Rust `impl Fn` or
-     `impl FnOnce` and test separate consumers, borrowed captures, and moves.
-   - [x] Select single-stage callables through `if` and `match` without boxing,
-     preserving `Fn` reuse and `FnOnce` consumption for Rust consumers.
+    - [x] Export single-stage statically known closures as Rust `impl Fn` or
+      `impl FnOnce` and test separate consumers, borrowed captures, and moves.
+    - [x] Export statically known two-stage callables and verify evaluation
+      order and per-stage `FnOnce` ownership in separate Rust consumers.
+    - [x] Select single-stage callables through `if` and `match` without boxing,
+      preserving `Fn` reuse and `FnOnce` consumption for Rust consumers.
+    - [x] Select two-stage callables through `if` and `match` without boxing;
+      verify branch evaluation and per-stage ownership in separate Rust consumers.
    - [x] Lower single-stage callable record fields to boxed Rust `Fn` and
      `FnOnce` fields; verify reuse and move errors in a separate consumer.
    - [x] Export statically known deferred IO actions through inline thunks;
@@ -95,16 +105,28 @@ See `docs/ffi.md`.
      methods, including transitive and cross-module reads.
    - [x] Store an owned `String` per instance and verify that Rust borrows
      the original buffer without cloning or rerunning initialization.
-   - [x] Store concrete owned records per instance and verify that accessors
-     and instance methods borrow the same record without cloning.
+    - [x] Store concrete owned records per instance and verify that accessors
+      and instance methods borrow the same record without cloning.
+    - [x] Store concrete owned algebraic values per instance and verify source
+      order and borrowed payloads without cloning in a separate Rust consumer.
+    - [x] Store concrete owned tuples per instance and verify source order and
+      borrowed elements without cloning in a separate Rust consumer.
+    - [x] Let native Rust trait methods borrow initialized instance state and
+      verify independent instances and once-only initialization in a separate consumer.
+    - [x] Forward the supplied instance through generic Arem trait calls,
+      including transitive dispatch and stateful `let*`.
 4. [ ] Finish borrowing/lifetimes, generic Monad constraints,
     and polymorphic-value contracts; record design decisions before implementation.
    - [x] Lower explicit record and binding lifetimes in Rust libraries and
      verify valid borrowed fields and rejected escapes in separate consumers.
-   - [x] Lower borrowed record lifetimes in generated executables and verify
-     independent valid borrows and rejected escapes.
-   - [x] Lower opaque foreign types with positional type parameters in both
-     backends and export native generic Rust aliases.
+    - [x] Lower borrowed record lifetimes in generated executables and verify
+      independent valid borrows and rejected escapes.
+    - [x] Add explicit environment lifetimes for stored `Fn` and `FnOnce` fields;
+      verify independent borrows and reject escapes in both backends.
+    - [x] Lower opaque foreign types with positional type parameters in both
+      backends and export native generic Rust aliases.
+    - [x] Preserve explicit lifetimes on opaque Rust-backed types in library
+      aliases and signatures; verify independent borrows and reject escapes.
    - [x] Check and export explicitly Monad-bounded `Monad.pure` functions that
      return `Monad.Action`, and link separate Rust consumers.
    - [x] Specialize calls to those functions from concrete `Monad.Action`
@@ -115,7 +137,7 @@ See `docs/ffi.md`.
      and reject ambiguous or incompatible families.
    - [x] Enforce one storage type for strict non-callable bindings and verify
      that incompatible uses are rejected without initializer replay.
-5. [ ] Add release-contract documentation and CI; validate executable programs,
+5. [x] Add release-contract documentation and CI; validate executable programs,
     separate Rust consumers, ownership failures, and diagnostics for all promised APIs.
     - [x] Add compiler-contract CI for locked workspace tests, generated Rust
       consumers, formatting, strict Clippy, and whitespace checks.
@@ -125,7 +147,8 @@ See `docs/ffi.md`.
      deferred foreign IO with native `Result`.
    - [x] Verify rustc rejects a deferred action used after its borrowed instance
      is dropped.
-   - [ ] Close the remaining checks in the matrix and record release-candidate CI.
+    - [x] Close the checks in the matrix and record the passing
+      [release-candidate CI run](https://github.com/Logan-010/arem/actions/runs/50894835454).
 
 Do not expand aremgo/aremfmt/aremlsp/aremdoc while this objective is active.
 Remaining language/API proposals awaiting approval are recorded in

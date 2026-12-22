@@ -135,14 +135,17 @@ pub(super) fn emit(
             used_traits: BTreeSet::new(),
             next_local: 0,
             calls: BTreeSet::new(),
+            trait_calls: BTreeSet::new(),
             initialized: BTreeSet::new(),
             initializing: false,
             captures: &BTreeMap::new(),
+            instance_dispatch: None,
             expression_types: &checked.entry().expression_types,
             unsupported: None,
             no_std,
             uses_alloc: false,
             uses_callable_contracts: false,
+            uses_callable_stages: false,
             uses_callable_selection: false,
             io_support: io::Support::None,
             uses_hosted_io: false,
@@ -177,7 +180,9 @@ pub(super) fn emit(
                     let span = record.declaration.constructors[index].span;
                     let name = export_name(&constructor.name, span)?;
                     variants.push(if let Some(payload) = &constructor.payload {
-                        if borrowed_layout(payload) { return Err(error(span, "borrowed algebraic payloads require explicit lifetimes and are not supported by the Rust library backend")); }
+                        if elided_borrow(payload) {
+                            return Err(error(span, "borrowed algebraic payloads require explicit lifetimes in Rust libraries"));
+                        }
                         let native = generator.native_type(payload, span)?;
                         let native = if crate::infer::recursive_edge(payload, &nominal) {
                             generator.uses_alloc = true;
@@ -248,7 +253,7 @@ pub(super) fn emit(
                             "callable record fields require allocation; define them outside Core",
                         ));
                     }
-                    generator.callable_field_type(&field.ty, span)?
+                    generator.callable_field_type(field, span)?
                 } else {
                     if elided_borrow(&field.ty) {
                         return Err(error(
@@ -321,8 +326,12 @@ pub(super) fn emit(
 }
 
 impl Generator<'_> {
-    fn callable_field_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
-        let Some((argument, result, once)) = callables::single_callable(ty) else {
+    fn callable_field_type(
+        &mut self,
+        field: &crate::infer::DefinedField,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let Some((argument, result, once)) = callables::single_callable(&field.ty) else {
             return Err(error(
                 span,
                 "callable record fields require a single-stage signature without callable data or borrowed results",
@@ -331,9 +340,14 @@ impl Generator<'_> {
         let kind = if once { "FnOnce" } else { "Fn" };
         let argument = self.native_type(argument, span)?;
         let result = self.native_type(result, span)?;
+        let lifetime = if let Some(lifetime) = &field.callable_lifetime {
+            self.native_type(lifetime, span)?
+        } else {
+            "'static".into()
+        };
         self.uses_alloc = true;
         Ok(format!(
-            "::{}::boxed::Box<dyn ::core::ops::{kind}({argument}) -> {result} + 'static>",
+            "::{}::boxed::Box<dyn ::core::ops::{kind}({argument}) -> {result} + {lifetime}>",
             self.allocation_crate()
         ))
     }

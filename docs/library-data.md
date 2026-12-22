@@ -37,8 +37,9 @@ wildcard for implementation details. No extra source constructor is introduced.
 
 ## Strict library initialization
 
-A Rust library with concrete scalar, `String`, or owned record top-level values exposes
-`__arem_initialization::initialize()`. Call it to evaluate the values, including
+A Rust library with concrete scalar, `String`, owned tuple, owned record, or
+owned algebraic top-level values exposes `__arem_initialization::initialize()`. Call it to
+evaluate the values, including
 unused ones, in dependency order and then in source order within each module.
 Loading the Rust library does not run them. Each call constructs a separate
 instance; public entry-module values are available as methods on that instance.
@@ -58,14 +59,17 @@ Initializers can use earlier values and call functions that read initialized
 slots. Exported functions that read those slots, directly or through a helper,
 are methods on the instance. Context-free exports remain ordinary Rust
 functions. Boolean, character, numeric, and Unit slots are read by value.
-Each `String` or record slot is owned by the instance. Its accessor returns
+Each `String`, tuple, record, or algebraic slot is owned by the instance. Its accessor returns
 a shared reference, and functions that capture the slot receive a shared
 borrow. Neither path clones the value or reruns its initializer. The borrow
-cannot outlive the instance. An initialized record must have a concrete type
-with no borrowed fields or lifetime parameters.
-If an initializer panics, no instance is returned. Other owned layouts,
-trait implementations with initialized captures, and first-class use of
-functions that read initialized state require additional lowering.
+cannot outlive the instance. Initialized tuples can nest any supported slot
+types. Initialized tuples, records, and algebraic values must have concrete
+types with no borrowed data or lifetime parameters. Match a tuple or algebraic
+slot by reference to read its elements or payload without moving them.
+If an initializer panics, no instance is returned. Other owned layouts and
+first-class use of functions that read initialized state require additional
+lowering. [Native trait methods](library-traits.md#trait-methods-with-initialized-state)
+can borrow the same instance.
 
 ## Borrowed record fields
 
@@ -86,14 +90,15 @@ record that would outlive the borrowed value. `aremc --check` checks the
 lifetime names and their use; rustc checks the actual borrow.
 
 The executable backend also supports named borrowed record fields.
-Lifetime bounds, stored borrowed callable environments, and borrowed
+Lifetime bounds and borrowed
 variant payloads in Rust libraries remain unsupported.
 
 ## Callable record fields
 
 Single-stage callable fields have a fixed Rust layout. A reusable `A -> B`
-field is `Box<dyn Fn(A) -> B + 'static>`; a consuming `FnOnce<A, B>` field
-is `Box<dyn FnOnce(A) -> B + 'static>`. Arem record literals and updates box
+field is `Box<dyn Fn(A) -> B>`; a consuming `FnOnce<A, B>` field
+is `Box<dyn FnOnce(A) -> B>`. Both default to a `'static` environment.
+Arem record literals and updates box
 the callable they assign. `Type::new(...)` takes a boxed callable for each
 such field, so a Rust caller can use `Box::new` with its own closure.
 
@@ -112,9 +117,24 @@ assert_eq!((callbacks.take)(()), "owned");
 
 Calling a reusable field borrows the callable. Calling a consuming field moves
 it out of its record; Rust rejects a second call, and the remaining fields are
-still available. The stored callable's environment must be `'static` (owned
-captures are supported). Borrowing an input for the duration of a call does
-not require that input to be `'static`. `--no-std` uses `alloc` for these fields.
+still available. Borrowing an input for the duration of a call does not require
+that input to be `'static`. `--no-std` uses `alloc` for these fields.
+
+Add `+ 'env` to a callable field to tie its captures to a declared record
+lifetime:
+
+```ocaml
+pub type Reader<lifetime 'env> = { pub read: Unit -> I32 + 'env }
+
+pub let reader<lifetime 'env> (value : &'env I32) : Reader<'env> =
+  { read = fun _ -> *value }
+```
+
+The generated field is `Box<dyn Fn(()) -> i32 + 'env>` with the record's
+lifetime. `FnOnce<Unit, I32> + 'env` works the same way and is still consuming.
+Different fields can name different lifetimes. This annotation constrains the
+closure's environment, independently of its call arguments. Rust checks that
+the closure does not outlive anything it captures.
 
 ## Matching
 
@@ -192,11 +212,12 @@ rustc --edition=2024 --crate-type=rlib --crate-name=data_library target/data_lib
 ```
 
 Native [Fn/FnOnce callback parameters](library-callables.md) are supported.
-Exports can also return a single [opaque closure](library-callables.md).
+Exports can also return [one- or two-stage opaque closures](library-callables.md).
 Records can also store [owned deferred IO actions](ffi.md#exporting-a-deferred-action-to-rust).
-Nested callable results, callable variant payloads, fields with elided
+Callable results beyond two stages, callable variant payloads, fields with elided
 borrows, and top-level initialization of other owned layouts remain
 unsupported. A callable record field cannot take another callable or return a
-borrowed value. Rust checks the storage lifetime, including when a generic
-callback is offered without a `'static` guarantee. The checker and executable
+borrowed value. Rust checks the storage lifetime; a generic callback parameter
+without a matching outlives guarantee cannot be boxed into a callable field.
+The checker and executable
 backend support a broader subset.

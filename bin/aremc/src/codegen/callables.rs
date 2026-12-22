@@ -15,15 +15,36 @@ impl Generator<'_> {
                 "super::__arem_io::IO<impl ::core::ops::FnOnce(()) -> {result}>"
             ));
         }
-        let Some((argument, result, once)) = single_callable(ty) else {
-            return self.native_type(ty, span);
-        };
+        if let Some((argument, result, once)) = single_callable(ty) {
+            return Ok(format!(
+                "impl {}",
+                self.callable_bound(argument, result, once, span)?
+            ));
+        }
+        if let Some((argument, next, once)) = two_stage_callable(ty) {
+            let argument = self.native_type(argument, span)?;
+            let (input, output, next_once) = single_callable(next).expect("checked final stage");
+            let next = self.callable_bound(input, output, next_once, span)?;
+            let stage = if once { "Consuming" } else { "Reusable" };
+            self.uses_callable_stages = true;
+            return Ok(format!(
+                "impl super::__arem_callable_stages::{stage}<{argument}, Next: {next}>"
+            ));
+        }
+        self.native_type(ty, span)
+    }
+
+    fn callable_bound(
+        &mut self,
+        argument: &Type,
+        result: &Type,
+        once: bool,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
         let argument = self.native_type(argument, span)?;
         let result = self.native_type(result, span)?;
         let trait_name = if once { "FnOnce" } else { "Fn" };
-        Ok(format!(
-            "impl ::core::ops::{trait_name}({argument}) -> {result}"
-        ))
+        Ok(format!("::core::ops::{trait_name}({argument}) -> {result}"))
     }
 
     pub(super) fn partial_application(
@@ -95,14 +116,17 @@ impl Generator<'_> {
             used_traits: BTreeSet::new(),
             next_local: self.next_local,
             calls: BTreeSet::new(),
+            trait_calls: BTreeSet::new(),
             initialized: BTreeSet::new(),
             initializing: self.initializing,
             captures: self.captures,
+            instance_dispatch: self.instance_dispatch,
             expression_types: &module.expression_types,
             unsupported: None,
             no_std: self.no_std,
             uses_alloc: false,
             uses_callable_contracts: false,
+            uses_callable_stages: false,
             uses_callable_selection: false,
             io_support: io::Support::None,
             uses_hosted_io: false,
@@ -136,11 +160,13 @@ impl Generator<'_> {
         })?;
         self.next_local = body.next_local;
         self.calls.extend(body.calls);
+        self.trait_calls.extend(body.trait_calls);
         self.initialized.extend(body.initialized);
         self.used_records.extend(body.used_records);
         self.used_traits.extend(body.used_traits);
         self.uses_alloc |= body.uses_alloc;
         self.uses_callable_contracts |= body.uses_callable_contracts;
+        self.uses_callable_stages |= body.uses_callable_stages;
         self.uses_callable_selection |= body.uses_callable_selection;
         self.io_support = self.io_support.max(body.io_support);
         self.uses_hosted_io |= body.uses_hosted_io;
@@ -301,6 +327,18 @@ pub(super) fn single_callable(ty: &Type) -> Option<(&Type, &Type, bool)> {
     let (argument, result, once) = ty.callable_parts()?;
     (!contains_callable(argument) && !contains_callable(result) && explicit_borrows(result) == 0)
         .then_some((argument, result, once))
+}
+
+fn two_stage_callable(ty: &Type) -> Option<(&Type, &Type, bool)> {
+    let (argument, next, once) = ty.callable_parts()?;
+    (!contains_callable(argument)
+        && explicit_borrows(argument) == 0
+        && single_callable(next).is_some())
+    .then_some((argument, next, once))
+}
+
+pub(super) fn supports_callable_result(ty: &Type) -> bool {
+    single_callable(ty).is_some() || two_stage_callable(ty).is_some()
 }
 
 fn match_types(template: &Type, actual: &Type, replacements: &mut BTreeMap<u32, Type>) {

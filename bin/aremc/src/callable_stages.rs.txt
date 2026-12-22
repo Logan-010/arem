@@ -1,0 +1,20 @@
+/// Callable return stages, with the next closure named as an associated type.
+#[doc(hidden)]
+pub mod __arem_callable_stages {
+    pub trait Reusable<A>: Fn(A) -> <Self as Reusable<A>>::Next {
+        type Next;
+    }
+
+    impl<A, B, F: Fn(A) -> B> Reusable<A> for F {
+        type Next = B;
+    }
+
+    pub trait Consuming<A>: FnOnce(A) -> <Self as Consuming<A>>::Next {
+        type Next;
+    }
+
+    impl<A, B, F: FnOnce(A) -> B> Consuming<A> for F {
+        type Next = B;
+    }
+}
+

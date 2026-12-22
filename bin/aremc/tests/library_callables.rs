@@ -50,6 +50,84 @@ fn exported_closure_factories_run_strict_prefixes_before_returning() {
 }
 
 #[test]
+fn two_stage_closure_exports_preserve_rust_and_arem_call_order() {
+    let fixture = Fixture::new(
+        r#"
+pub let build (observe : I32 -> I32) owned =
+  let prefix = observe 1 in
+  fun once (first : I32) ->
+    let middle = observe (first + prefix) in
+    fun once (second : I32) ->
+      let finished = observe (second + middle - 2) in owned
+
+pub let run observe (argument : I32 -> I32) owned =
+  build observe owned (argument 2) (argument 4)
+
+pub let repeat (offset : I32) : I32 -> FnOnce<I32, I32> =
+  fun first -> fun once second -> offset + first + second
+
+pub let forward (callback : I32 -> I32 -> I32) = callback
+"#,
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            r#"
+use core::cell::RefCell;
+
+struct Owned(String);
+
+fn main() {
+    let events = RefCell::new(Vec::new());
+    let observe = |value| { events.borrow_mut().push(value); value };
+    let first = callables::build(observe, Owned(String::from("owned")));
+    assert_eq!(*events.borrow(), [1]);
+    let second = first(observe(2));
+    assert_eq!(*events.borrow(), [1, 2, 3]);
+    let owned = second(observe(4));
+    assert_eq!(*events.borrow(), [1, 2, 3, 4, 5]);
+    assert_eq!(owned.0, "owned");
+
+    events.borrow_mut().clear();
+    let owned = callables::run(observe, observe, Owned(String::from("forwarded")));
+    assert_eq!(*events.borrow(), [1, 2, 3, 4, 5]);
+    assert_eq!(owned.0, "forwarded");
+
+    let repeat = callables::repeat(1);
+    let add_two = repeat(2);
+    let add_three = repeat(3);
+    assert_eq!(add_two(39), 42);
+    assert_eq!(add_three(38), 42);
+    assert_eq!(callables::forward(|a| move |b| a + b)(40)(2), 42);
+}
+"#,
+            no_std,
+        );
+    }
+    let rust = fixture.emit(true).unwrap();
+    assert!(!rust.contains("extern crate alloc"));
+}
+
+#[test]
+fn two_stage_closure_exports_enforce_fn_once_at_each_stage() {
+    let fixture = Fixture::new(
+        "pub let build value : FnOnce<Unit, FnOnce<Unit, 'a>> = fun once _ -> fun once _ -> value",
+    );
+    succeeds(fixture.compile(true));
+    for calls in [
+        "let first = callables::build(42); let _ = first(()); let _ = first(());",
+        "let second = callables::build(42)(()); let _ = second(()); let _ = second(());",
+    ] {
+        let output = fixture.consumer(&format!("fn main() {{ {calls} }}"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("error[E0382]") && stderr.contains("moved value"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn opaque_closure_exports_forward_imported_partials_and_keep_source_calls_curried() {
     let fixture = Fixture::new(
         "open Helpers\n\
@@ -464,8 +542,8 @@ fn rust_once_or_mutable_only_closures_cannot_satisfy_a_reusable_contract() {
 #[test]
 fn unsupported_callable_shapes_remain_explicit_diagnostics() {
     for source in [
-        "pub let returned (f : I32 -> I32 -> I32) = f",
-        "pub let choose flag (f : I32 -> I32 -> I32) (g : I32 -> I32 -> I32) = if flag then f else g",
+        "pub let returned (f : I32 -> I32 -> I32 -> I32) = f",
+        "pub let choose flag (f : I32 -> I32 -> I32 -> I32) (g : I32 -> I32 -> I32 -> I32) = if flag then f else g",
         "pub let accept (f : (I32 -> I32) -> I32) (g : I32 -> I32) = f g",
         "open Core.Function\nopen Core.Ops (Neg)\npub let run (value : I32) = apply Neg.neg value",
         "open Core.Function\ntrait Step { let step : Self -> Self }\nimpl Step for I32 { let step value = value + 1 }\npub let run (value : I32) = apply Step.step value",
@@ -574,6 +652,106 @@ fn main() {
     );
     assert!(!failure.status.success());
     assert!(String::from_utf8_lossy(&failure.stderr).contains("moved value"));
+}
+
+#[test]
+fn runtime_selected_two_stage_exports_preserve_order_and_ownership() {
+    let fixture = Fixture::new(
+        r#"
+pub let build (test : Unit -> Bool) (observe : I32 -> I32) left right =
+  if test () then
+    let prefix = observe 10 in
+    fun once (first : I32) ->
+      let middle = observe (first + prefix) in
+      fun once (second : I32) ->
+        let finished = observe (second + middle) in left
+  else
+    let prefix = observe 20 in
+    fun once (first : I32) ->
+      let middle = observe (first + prefix) in
+      fun once (second : I32) ->
+        let finished = observe (second + middle) in right
+
+pub let run test observe (argument : I32 -> I32) left right =
+  let selected = build test observe left right in
+  selected (argument 1) (argument 2)
+
+pub let matched (tag : Unit -> I32) (observe : I32 -> I32) =
+  match tag () with
+  | 0i32 when observe 1 = 0i32 ->
+    let offset = observe 2 in fun (a : I32) -> fun (b : &I32) -> a + *b + offset
+  | 0i32 ->
+    let offset = observe 3 in fun (a : I32) -> fun (b : &I32) -> a + *b + offset
+  | _ ->
+    let offset = observe 4 in fun (a : I32) -> fun (b : &I32) -> a - *b + offset
+"#,
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            r#"
+use core::cell::RefCell;
+
+struct Owned(String);
+
+fn main() {
+    let events = RefCell::new(Vec::new());
+    let observe = |value| { events.borrow_mut().push(value); value };
+    for (flag, mark, expected) in [(true, 10, "left"), (false, 20, "right")] {
+        events.borrow_mut().clear();
+        let test = |()| { observe(0); flag };
+        let first = callables::build(test, observe, Owned("left".into()), Owned("right".into()));
+        assert_eq!(*events.borrow(), [0, mark]);
+        let second = first(observe(1));
+        assert_eq!(*events.borrow(), [0, mark, 1, mark + 1]);
+        assert_eq!(second(observe(2)).0, expected);
+        assert_eq!(*events.borrow(), [0, mark, 1, mark + 1, 2, mark + 3]);
+
+        events.borrow_mut().clear();
+        let result = callables::run(test, observe, observe, Owned("left".into()), Owned("right".into()));
+        assert_eq!(result.0, expected);
+        assert_eq!(*events.borrow(), [0, mark, 1, mark + 1, 2, mark + 3]);
+    }
+
+    events.borrow_mut().clear();
+    let chosen = callables::matched(|()| observe(0), observe);
+    assert_eq!(*events.borrow(), [0, 1, 3]);
+    let next = chosen(10);
+    assert_eq!(next(&29), 42);
+    assert_eq!(next(&30), 43);
+    assert_eq!(chosen(20)(&19), 42);
+    assert_eq!(*events.borrow(), [0, 1, 3]);
+
+    events.borrow_mut().clear();
+    let guarded = callables::matched(|()| observe(0), |n| { observe(n); if n == 1 { 0 } else { n } });
+    assert_eq!(guarded(20)(&20), 42);
+    assert_eq!(*events.borrow(), [0, 1, 2]);
+
+    events.borrow_mut().clear();
+    let fallback = callables::matched(|()| { observe(0); 1 }, observe);
+    assert_eq!(fallback(40)(&2), 42);
+    assert_eq!(*events.borrow(), [0, 4]);
+}
+"#,
+            no_std,
+        );
+    }
+    let rust = fixture.emit(true).unwrap();
+    assert!(!rust.contains("extern crate alloc") && !rust.contains("Box<"));
+
+    for calls in [
+        "let _ = first(1); let _ = first(1);",
+        "let second = first(1); let _ = second(2); let _ = second(2);",
+    ] {
+        let output = fixture.consumer(&format!(
+            "fn main() {{ let first = callables::build(|()| true, |n| n, 1, 2); {calls} }}"
+        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("error[E0382]") && stderr.contains("moved value"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

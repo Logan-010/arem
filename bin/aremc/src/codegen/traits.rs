@@ -24,12 +24,20 @@ type NativeTrait = (
     io::Support,
 );
 
+pub(super) struct InstanceMethods<'a> {
+    pub(super) captures: &'a Captures,
+    pub(super) definitions: &'a BTreeMap<Function, Definition<'a>>,
+    pub(super) methods: &'a BTreeSet<String>,
+    pub(super) instance_functions: &'a BTreeSet<Function>,
+}
+
 pub(super) fn native_trait(
     checked: &CheckedProject,
     records: &BTreeMap<String, records::Record<'_>>,
     name: &str,
     method_functions: &BTreeMap<crate::infer::MethodRef, Function>,
     no_std: bool,
+    state: Option<InstanceMethods<'_>>,
 ) -> Result<NativeTrait, ProjectError> {
     let definition = &checked.entry().traits[name];
     let mut generator = Generator {
@@ -42,14 +50,17 @@ pub(super) fn native_trait(
         used_traits: BTreeSet::new(),
         next_local: 0,
         calls: BTreeSet::new(),
+        trait_calls: BTreeSet::new(),
         initialized: BTreeSet::new(),
         initializing: false,
         captures: &BTreeMap::new(),
+        instance_dispatch: None,
         expression_types: &checked.entry().expression_types,
         unsupported: None,
         no_std,
         uses_alloc: false,
         uses_callable_contracts: false,
+        uses_callable_stages: false,
         uses_callable_selection: false,
         io_support: io::Support::None,
         uses_hosted_io: false,
@@ -86,6 +97,11 @@ pub(super) fn native_trait(
         Span { start: 0, end: 0 },
     ));
     let mut diagnostic_source = source;
+    let is_stateful = |method: &str| {
+        state
+            .as_ref()
+            .is_some_and(|state| state.methods.contains(method))
+    };
     let generated = (|| -> Result<String, Diagnostic> {
         let mut names = BTreeMap::from([(definition.self_name.clone(), "Self".into())]);
         for (local, canonical) in &definition.associated {
@@ -110,7 +126,14 @@ pub(super) fn native_trait(
             let mut free = BTreeSet::new();
             type_variables(&signature, &mut free);
             free.retain(|id| !definition.parameters.contains(id));
-            let (signature, _) = native_method(&mut generator, method, &signature, &free, span)?;
+            let (signature, _) = native_method(
+                &mut generator,
+                method,
+                &signature,
+                &free,
+                is_stateful(method),
+                span,
+            )?;
             writeln!(output, "{signature};").unwrap();
         }
         output.push_str("}\n");
@@ -169,11 +192,14 @@ pub(super) fn native_trait(
                         crate::infer::expand_trait_aliases(&signature, &instance.aliases)
                             .map_err(|message| error(span, message))?;
                     generator.variables = scope.clone();
-                    let (signature, arity) =
-                        native_method(&mut generator, method, &signature, &free, span)?;
-                    let arguments = (0..arity)
-                        .map(|index| format!("arg{index}"))
-                        .collect::<Vec<_>>();
+                    let (signature, arity) = native_method(
+                        &mut generator,
+                        method,
+                        &signature,
+                        &free,
+                        is_stateful(method),
+                        span,
+                    )?;
                     let function = method_functions[&instance.methods[method]];
                     if arity != function.arity {
                         return Err(error(
@@ -181,6 +207,25 @@ pub(super) fn native_trait(
                             "library implementation methods currently require explicit parameters for every argument",
                         ));
                     }
+                    let mut arguments = Vec::new();
+                    if let Some(state) = &state
+                        && state.instance_functions.contains(&function)
+                    {
+                        arguments.push("__arem_instance".into());
+                    } else if let Some(state) = &state {
+                        for slot in state.captures.get(&function).into_iter().flatten() {
+                            let borrow = if owned_initialized_value(state.definitions[slot].ty) {
+                                "&"
+                            } else {
+                                ""
+                            };
+                            arguments.push(format!(
+                                "{borrow}__arem_instance.{}",
+                                initialized_slot(*slot)
+                            ));
+                        }
+                    }
+                    arguments.extend((0..arity).map(|index| format!("arg{index}")));
                     generator.calls.insert(function);
                     writeln!(
                         output,
@@ -241,6 +286,7 @@ fn native_method(
     name: &str,
     ty: &Type,
     variables: &BTreeSet<u32>,
+    stateful: bool,
     span: Span,
 ) -> Result<(String, usize), Diagnostic> {
     generator.callables.clear();
@@ -275,16 +321,41 @@ fn native_method(
     } else {
         format!(" where {}", bounds.join(", "))
     };
+    let arity = inputs.len();
+    if stateful {
+        inputs.insert(
+            0,
+            "__arem_instance: &super::__arem_initialization::Instance".into(),
+        );
+    }
     Ok((
         format!(
             "fn r#{name}{generics}({}) -> {result}{bounds}",
             inputs.join(", ")
         ),
-        inputs.len(),
+        arity,
     ))
 }
 
 impl Generator<'_> {
+    pub(super) fn trait_bound_path(
+        &mut self,
+        predicate: &crate::infer::Predicate,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let path = self.trait_path(&predicate.trait_name, &[], span)?;
+        let mut arguments = predicate
+            .arguments
+            .iter()
+            .map(|ty| self.native_type(ty, span))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (name, ty) in &predicate.associated {
+            let ty = self.native_type(ty, span)?;
+            arguments.push(format!("r#{name} = {ty}"));
+        }
+        Ok(format!("{path}{}", generic_arguments(&arguments)))
+    }
+
     pub(super) fn trait_path(
         &mut self,
         name: &str,
@@ -344,6 +415,11 @@ impl Generator<'_> {
         let target = self.native_type(&method.self_type, span)?;
         let path = self.trait_path(&method.trait_name, &method.arguments, span)?;
         let definition = &self.checked.entry().traits[&method.trait_name];
+        let instance = if definition.rust.is_none() {
+            self.trait_instance_argument(&method.trait_name, &method.method)
+        } else {
+            None
+        };
         let mapping = definition.rust_methods.get(&method.method).cloned();
         let mut result = &self.expression_types[&span];
         let mut arity = 0;
@@ -369,6 +445,9 @@ impl Generator<'_> {
         }
         if mapping.as_ref().is_some_and(|mapping| mapping.nullary) {
             inputs.clear();
+        }
+        if let Some(instance) = instance {
+            inputs.insert(0, instance.into());
         }
         let method_name = mapping
             .as_ref()
@@ -397,14 +476,17 @@ pub(super) fn evidence(
         used_traits: BTreeSet::new(),
         next_local: 0,
         calls: BTreeSet::new(),
+        trait_calls: BTreeSet::new(),
         initialized: BTreeSet::new(),
         initializing: false,
         captures: &BTreeMap::new(),
+        instance_dispatch: None,
         expression_types: &checked.entry().expression_types,
         unsupported: None,
         no_std,
         uses_alloc: false,
         uses_callable_contracts: false,
+        uses_callable_stages: false,
         uses_callable_selection: false,
         io_support: io::Support::None,
         uses_hosted_io: false,

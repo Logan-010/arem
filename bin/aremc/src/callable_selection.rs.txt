@@ -37,3 +37,53 @@ impl<A, B, L: CallOnce<A, B>, R: CallOnce<A, B>> CallOnce<A, B> for Choice<L, R>
         }
     }
 }
+
+// The branches can return different closure types. Keep the selected output
+// in the same shape of choice tree so the final stage can use Call or CallOnce.
+pub(crate) trait CallStage<A> {
+    type Next;
+    fn call_stage(&self, argument: A) -> Self::Next;
+}
+
+impl<A, B, F: Fn(A) -> B> CallStage<A> for Callable<F> {
+    type Next = Callable<B>;
+
+    fn call_stage(&self, argument: A) -> Self::Next {
+        Callable((self.0)(argument))
+    }
+}
+
+impl<A, L: CallStage<A>, R: CallStage<A>> CallStage<A> for Choice<L, R> {
+    type Next = Choice<L::Next, R::Next>;
+
+    fn call_stage(&self, argument: A) -> Self::Next {
+        match self {
+            Self::Left(callable) => Choice::Left(callable.call_stage(argument)),
+            Self::Right(callable) => Choice::Right(callable.call_stage(argument)),
+        }
+    }
+}
+
+pub(crate) trait CallStageOnce<A> {
+    type Next;
+    fn call_stage_once(self, argument: A) -> Self::Next;
+}
+
+impl<A, B, F: FnOnce(A) -> B> CallStageOnce<A> for Callable<F> {
+    type Next = Callable<B>;
+
+    fn call_stage_once(self, argument: A) -> Self::Next {
+        Callable((self.0)(argument))
+    }
+}
+
+impl<A, L: CallStageOnce<A>, R: CallStageOnce<A>> CallStageOnce<A> for Choice<L, R> {
+    type Next = Choice<L::Next, R::Next>;
+
+    fn call_stage_once(self, argument: A) -> Self::Next {
+        match self {
+            Self::Left(callable) => Choice::Left(callable.call_stage_once(argument)),
+            Self::Right(callable) => Choice::Right(callable.call_stage_once(argument)),
+        }
+    }
+}

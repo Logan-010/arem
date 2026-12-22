@@ -232,6 +232,92 @@ fn main() {
 }
 
 #[test]
+fn foreign_type_lifetimes_preserve_independent_borrows_for_rust_consumers() {
+    let fixture = Fixture::new(
+        r#"
+open Text (Chars)
+pub foreign type Items<lifetime 'env, 'item> = rust "core::slice::Iter"
+
+pub let keep<lifetime 'left, lifetime 'right, 'item>
+    (items : Items<'left, 'item>) (_ : Chars<'right>) : Items<'left, 'item> =
+  items
+"#,
+    );
+    fixture.write(
+        "Text.arem",
+        r#"pub foreign type Chars<lifetime 'env> = rust "core::str::Chars""#,
+    );
+    fixture.run(
+        r#"
+struct Item(String);
+
+fn main() {
+    let items = [Item(String::from("borrowed"))];
+    let mut iter: traits::Items<'_, Item> = {
+        let temporary = String::from("this borrow ends first");
+        traits::keep(items.iter(), temporary.chars())
+    };
+    assert!(core::ptr::eq(iter.next().unwrap(), &items[0]));
+    assert_eq!(items[0].0, "borrowed");
+}
+"#,
+        true,
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+fn escape<'a>() -> traits::Items<'a, i32> {
+    let local = [42];
+    traits::keep(local.iter(), "unrelated".chars())
+}
+
+fn main() { let _ = escape(); }
+"#,
+    );
+    let output = fixture.rustc(
+        "consumer.rs",
+        &["--extern", "traits=libtraits.rlib"],
+        "consumer",
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("error[E0515]") && stderr.contains("local"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn foreign_type_lifetime_arguments_are_checked_at_both_boundaries() {
+    let declaration = r#"pub foreign type Items<lifetime 'env, 'item> = rust "core::slice::Iter""#;
+    for (binding, expected) in [
+        (
+            "let keep (items : Items<I32>) = items",
+            "expects 2 type argument(s)",
+        ),
+        (
+            "let keep (items : Items<I32, I32>) = items",
+            "expected a declared lifetime argument",
+        ),
+        (
+            "let keep<'item> (items : Items<'item, I32>) = items",
+            "undeclared lifetime `'item`",
+        ),
+    ] {
+        let error = aremc::check(&format!("{declaration}\n{binding}")).unwrap_err();
+        assert!(error.message.contains(expected), "{binding}\n{error}");
+    }
+
+    let wrong = Fixture::new(
+        r#"pub foreign type Wrong<lifetime 'a, lifetime 'b> = rust "core::str::Chars""#,
+    );
+    let output = wrong.compile(true);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("error[E0107]"), "{stderr}");
+}
+
+#[test]
 fn generic_foreign_type_arity_is_checked_at_both_boundaries() {
     let declaration = r#"pub foreign type Maybe<'a> = rust "core::option::Option""#;
     let error =
@@ -430,6 +516,43 @@ fn main() {
         Other::<i32>::Missing, |_| panic!("skipped inferred continuation ran"));
     assert!(matches!(absent, Other::Missing));
     assert_eq!(traits::unwrap(traits::from_value::<Wrap<()>, _>(19)), 19);
+}
+"#,
+        true,
+    );
+}
+
+#[test]
+fn generic_let_star_passes_instance_state_to_native_bind() {
+    let fixture = Fixture::new(
+        r#"
+open Core.Monad
+pub type Choice<'a> = Value of 'a | Empty
+let enabled = false
+
+impl<'a> Monad for Choice<'a> {
+  type Action<'a> = Choice<'a>;
+  let pure value = Value value;
+  let bind (action : Choice<'a>) =
+    fun once (next : FnOnce<'a, Choice<'b>>) ->
+      if enabled then (match action with | Value value -> next value | Empty -> Empty)
+      else Empty
+}
+
+pub let sequence<'m: Monad, 'a, 'b>
+  (action : Monad.Action<'m, 'a>) (next : FnOnce<'a, Monad.Action<'m, 'b>>) =
+  let* value = action in next value
+"#,
+    );
+    fixture.run(
+        r#"
+use traits::{Choice, __arem_initialization::initialize};
+
+fn main() {
+    let instance = initialize();
+    let result: Choice<i32> =
+        instance.sequence::<Choice<()>, _, _, _>(Choice::Value(42), |_| panic!("continuation ran"));
+    assert!(matches!(result, Choice::Empty));
 }
 "#,
         true,

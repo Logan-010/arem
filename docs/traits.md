@@ -130,7 +130,8 @@ supertrait contracts.
 Projections are not injective. A result type alone does not identify Self, and
 matching projected types does not imply equal type arguments. Ambiguous
 constraints and unproven generic associated equalities are errors; associated
-equality-bound syntax remains unimplemented. Explicit parameters used only in
+equalities can be declared in a bound such as `Add<'rhs, Output = 'out>`.
+Explicit parameters used only in
 undetermined projections cannot be selected by a caller. Public signatures may
 not hide private traits in bounds or projected types.
 
@@ -167,8 +168,8 @@ Monad bound can select `Monad.pure` through its projected result. A projected
 input action can also identify the family and infer a bound for `let*`.
 [Operator syntax](operators.md) now infers
 ordinary arithmetic/comparison predicates and associated outputs. Generic
-numeric literal conversions and associated-output equality bounds remain separate
-work; primitive literal widths/defaulting are preserved.
+numeric literal conversions remain separate work; primitive literal
+widths/defaulting are preserved.
 
 ## Pure Rust trait bridges
 
@@ -194,5 +195,5 @@ scope, but evidence need not be local to the trait or target type.
 Bundled bridges include `Core.Clone`, `Core.Ops`, `Core.Cmp.PartialOrd`, and
 `Core.Cmp.Ord`. Floats have partial-order evidence, not total-order evidence.
 See [native ownership and bridge limits](ownership-revision.md) for the current
-reference, target-type, and lifetime restrictions. Supertraits and associated
-equality-bound syntax remain future work.
+reference, target-type, and lifetime restrictions. Supertraits and equality
+bounds on generic associated types remain future work.

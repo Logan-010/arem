@@ -132,8 +132,44 @@ Every explicit `foreign impl` is validated in generated Rust, even when unused.
 Evidence includes associated-type equalities and adapters checking method
 signatures, not just the existence of the Rust trait. False evidence therefore
 fails in rustc rather than disappearing through reachability pruning.
-[Opaque foreign types](ffi.md#generic-rust-types), including generic types, can
-appear in function contracts and be exported as Rust aliases.
+[Opaque foreign types](ffi.md#generic-rust-types) can carry positional lifetime
+and type arguments in function contracts and exported Rust aliases.
+
+## Trait methods with initialized state
+
+If an Arem implementation reads initialized state, directly or through a
+helper, the generated Rust trait method takes `&Instance` before its usual
+arguments. The argument belongs to that method's contract across all its
+implementations. Other methods on the same trait keep their original Rust
+signatures.
+
+```ocaml
+pub trait Label {
+  let label : Self -> &String
+}
+
+let title = "ready"
+impl Label for Bool { let label _ = &title }
+pub let read value = Label.label value
+```
+
+```rust
+let instance = generated::__arem_initialization::initialize();
+let direct: &String = <bool as generated::Label>::label(&instance, true);
+let through_arem: &String = instance.read(true);
+assert!(core::ptr::eq(direct, through_arem));
+```
+
+The implementation borrows the selected instance's slots. Calling a method
+does not rerun initialization or clone those slots, and the borrow cannot
+outlive the instance. Generic Arem calls, including `let*` through a stateful
+native `Monad.bind`, forward that same instance through helpers and trait
+implementations. A public function that needs the instance becomes an instance
+method. This also works with Rust implementations of the generated trait.
+
+A strict initializer cannot use a call that needs the whole instance before
+it exists. A concrete, fully applied Arem call can instead pass only the slots
+that have already been initialized.
 
 ## Current limits
 

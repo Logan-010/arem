@@ -66,6 +66,7 @@ pub struct FieldDeclaration {
     pub public: bool,
     pub name: String,
     pub ty: Type,
+    pub callable_lifetime: Option<String>,
     pub span: Span,
 }
 
@@ -175,6 +176,7 @@ pub struct Implementation {
 pub struct TraitBound {
     pub path: Vec<String>,
     pub arguments: Vec<Type>,
+    pub associated: Vec<(String, Type)>,
     pub span: Span,
 }
 

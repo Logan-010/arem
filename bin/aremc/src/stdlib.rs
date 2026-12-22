@@ -188,6 +188,11 @@ pub static CORE_MODULES: &[CoreModule] = &[
         source: include_str!("../../../Arem/Core/Num.arem"),
     },
     CoreModule {
+        name: &["Core", "Num", "Convert"],
+        path: "Core/Num/Convert.arem",
+        source: include_str!("../../../Arem/Core/Num/Convert.arem"),
+    },
+    CoreModule {
         name: &["Core", "Prelude"],
         path: "Core/Prelude.arem",
         source: include_str!("../../../Arem/Core/Prelude.arem"),
