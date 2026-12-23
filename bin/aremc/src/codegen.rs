@@ -338,7 +338,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                             module: module_id,
                             binding: binding_id,
                             arity: if binding.annotation.is_some()
-                                && callables::supports_callable_result(callables::after_arguments(
+                                && callables::supports_function_result(callables::after_arguments(
                                     &signature.ty,
                                     binding.parameters.len(),
                                 )) {
@@ -410,7 +410,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let mut uses_callable_contracts = false;
     let mut uses_callable_stages = false;
     let mut uses_callable_selection = false;
-    let mut io_support = io::Support::None;
+    let mut io_support = io::Support::default();
     let mut uses_hosted_io = false;
     uses_alloc |= public_foreign_types
         .iter()
@@ -422,7 +422,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
             }
             let (code, allocated, used, methods, dependencies, trait_io) =
                 traits::native_trait(checked, &records, &name, &method_functions, no_std, None)?;
-            io_support = io_support.max(trait_io);
+            io_support.merge(trait_io);
             uses_alloc |= allocated;
             used_records.extend(used);
             pending.extend(methods);
@@ -450,7 +450,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         uses_callable_contracts |= generator.uses_callable_contracts;
         uses_callable_stages |= generator.uses_callable_stages;
         uses_callable_selection |= generator.uses_callable_selection;
-        io_support = io_support.max(generator.io_support);
+        io_support.merge(generator.io_support);
         uses_hosted_io |= generator.uses_hosted_io;
         used_records.extend(generator.used_records);
         pending_traits.extend(generator.used_traits);
@@ -612,7 +612,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                 .foreign_factory(name, rust, declaration, signature)
                 .map_err(|diagnostic| source.error(diagnostic))?;
             foreign_exports.push_str(&code);
-            io_support = io_support.max(generator.io_support);
+            io_support.merge(generator.io_support);
             uses_alloc |= generator.uses_alloc;
             uses_hosted_io |= generator.uses_hosted_io;
             used_records.extend(generator.used_records);
@@ -644,7 +644,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     )?;
     let mut current_module = None;
     output.push_str(&record_code);
-    if uses_callable_selection || io_support == io::Support::Selection {
+    if uses_callable_selection || io_support.selection {
         let callables = if uses_callable_selection {
             include_str!("callable_selection.rs.txt")
         } else {
@@ -656,8 +656,8 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         )
         .unwrap();
     }
-    if io_support != io::Support::None || stored_io {
-        let selection = if io_support == io::Support::Selection {
+    if io_support.inline || io_support.selection || io_support.callback_input || stored_io {
+        let selection = if io_support.selection {
             include_str!("io_selection.rs.txt")
         } else {
             ""
@@ -667,9 +667,14 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         } else {
             ""
         };
+        let callback_input = if io_support.callback_input {
+            include_str!("io_callback_input.rs.txt")
+        } else {
+            ""
+        };
         writeln!(
             output,
-            "pub mod __arem_io {{\n{}\n{}\n{selection}{storage}}}\n",
+            "pub mod __arem_io {{\n{}\n{}\n{selection}{storage}{callback_input}}}\n",
             include_str!("io_type.rs.txt"),
             include_str!("io_library.rs.txt")
         )
@@ -681,6 +686,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
 #[allow(dead_code)]
 mod __arem_callable_contracts {
     pub(crate) struct Once;
+    pub(crate) struct Outlives<'a, T: 'a>(::core::marker::PhantomData<&'a T>);
     pub(crate) fn reusable<A, B, F: Fn(A) -> B>(value: F) -> F { value }
     pub(crate) fn consuming<A, B, F: FnOnce(A) -> B>(value: F) -> F { value }
     pub(crate) fn reusable_ref<A, B, F: Fn(&A) -> B>(value: F) -> F { value }
@@ -951,7 +957,7 @@ fn function_type_variables(ty: &Type, predicates: &[crate::infer::Predicate]) ->
     variables
 }
 
-fn lifetime_variables(ty: &Type, lifetimes: &mut BTreeSet<u32>) {
+pub(crate) fn lifetime_variables(ty: &Type, lifetimes: &mut BTreeSet<u32>) {
     match ty {
         Type::Named { name, arguments } if name == "@lifetime" => {
             type_variables(&arguments[0], lifetimes);
@@ -1671,7 +1677,12 @@ impl Generator<'_> {
                     .is_some_and(|path| environment.contains_key(&path.join(".")))
         {
             let closure = self.expression(callee, environment)?;
-            return self.callback_application(&closure, &arguments, environment);
+            return self.callback_application(
+                &closure,
+                &arguments,
+                environment,
+                Some(&self.expression_types[&callee.span]),
+            );
         }
         let Some(path) = callee.value_path() else {
             return Err(error(
@@ -1722,7 +1733,12 @@ impl Generator<'_> {
                     .callable_parts()
                     .is_some() =>
             {
-                return self.callback_application(name, &arguments, environment);
+                return self.callback_application(
+                    name,
+                    &arguments,
+                    environment,
+                    Some(&self.expression_types[&callee.span]),
+                );
             }
             Some(Symbol::Local(_) | Symbol::Initialized(_)) => {
                 return Err(error(callee.span, "expected a checked callable parameter"));
@@ -1736,7 +1752,7 @@ impl Generator<'_> {
         };
         let result = callables::after_arguments(self.definitions[function].ty, function.arity);
         if arguments.len() < function.arity
-            || (result.callable_parts().is_some() && !callables::supports_callable_result(result))
+            || (result.callable_parts().is_some() && !callables::supports_function_result(result))
         {
             return self.partial_application(
                 *function,
@@ -1758,7 +1774,9 @@ impl Generator<'_> {
         );
         let path = self.named_call_path(*function, callee.span)?;
         let code = format!("{path}({})", inputs.join(", "));
-        self.callback_application(&code, &arguments[..extra], environment)
+        let result =
+            callables::after_arguments(&self.expression_types[&callee.span], function.arity);
+        self.callback_application(&code, &arguments[..extra], environment, Some(result))
     }
 
     fn captured_arguments(&self, function: Function) -> Vec<String> {
@@ -1797,19 +1815,15 @@ impl Generator<'_> {
                 None => Ok("_".into()),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        // Each IO input and callback stage adds a Rust type parameter after
-        // the callee's Arem type parameters.
+        // Leave the generated callback and thunk types to Rust inference.
         let mut signature = definition.ty;
         for _ in 0..function.arity {
-            let (mut parameter, result, _) =
+            let (parameter, result, _) =
                 signature.callable_parts().expect("checked function arity");
-            if io::action_result(parameter).is_some() {
-                arguments.push("_".into());
-            }
-            while let Some((_, output, _)) = parameter.callable_parts() {
-                arguments.push("_".into());
-                parameter = output;
-            }
+            arguments.extend(std::iter::repeat_n(
+                "_".into(),
+                callables::parameter_callable_count(parameter),
+            ));
             signature = result;
         }
         Ok(format!("{path}::{}", generic_arguments(&arguments)))
@@ -1849,7 +1863,7 @@ impl<'a> Generator<'a> {
             uses_callable_contracts: false,
             uses_callable_stages: false,
             uses_callable_selection: false,
-            io_support: io::Support::None,
+            io_support: io::Support::default(),
             uses_hosted_io: false,
             records,
             used_records: BTreeSet::new(),

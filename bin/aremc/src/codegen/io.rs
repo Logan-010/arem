@@ -2,11 +2,19 @@
 use super::*;
 use crate::syntax::Parameter;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Support {
-    None,
-    Inline,
-    Selection,
+#[derive(Clone, Copy, Default)]
+pub(super) struct Support {
+    pub inline: bool,
+    pub selection: bool,
+    pub callback_input: bool,
+}
+
+impl Support {
+    pub fn merge(&mut self, other: Self) {
+        self.inline |= other.inline;
+        self.selection |= other.selection;
+        self.callback_input |= other.callback_input;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -37,6 +45,84 @@ pub(super) fn action_result(ty: &Type) -> Option<&Type> {
 }
 
 impl Generator<'_> {
+    pub(super) fn callback_action_type(
+        &mut self,
+        ty: &Type,
+        lifetime: &str,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let Some(result) = action_result(ty) else {
+            if records::elided_borrow(ty) {
+                return Err(error(
+                    span,
+                    "IO callback inputs with borrowed results require explicit lifetimes",
+                ));
+            }
+            return self.native_type(ty, span);
+        };
+        self.io_support.callback_input = true;
+        self.uses_alloc = true;
+        let result = self.callback_action_type(result, lifetime, span)?;
+        Ok(format!(
+            "super::__arem_io::CallbackIO<{lifetime}, {result}>"
+        ))
+    }
+
+    pub(super) fn box_callback_action(&mut self, code: &str, ty: &Type) -> String {
+        self.io_support.callback_input = true;
+        self.uses_alloc = true;
+        let io = "super::__arem_io";
+        let result = action_result(ty).expect("checked callback action");
+        if action_result(result).is_some() {
+            let local = self.local();
+            let inner =
+                self.box_callback_action(&format!("{io}::unsafe_perform_io({local})"), result);
+            format!(
+                "{{ let {local} = {code}; {io}::box_callback_action({io}::defer(move |()| {inner})) }}"
+            )
+        } else {
+            format!("{io}::box_callback_action({code})")
+        }
+    }
+
+    pub(super) fn io_thunk_bound(
+        &mut self,
+        result: &Type,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        if let Some(inner) = action_result(result) {
+            let bound = self.io_thunk_bound(inner, span)?;
+            Ok(format!("super::__arem_io::Nested<Next: {bound}>"))
+        } else {
+            let result = self.native_type(result, span)?;
+            Ok(format!("::core::ops::FnOnce(()) -> {result}"))
+        }
+    }
+
+    pub(super) fn io_parameter_type(
+        &mut self,
+        ty: &Type,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let Some(result) = action_result(ty) else {
+            if records::elided_borrow(ty) {
+                return Err(error(
+                    span,
+                    "IO parameters with borrowed results require explicit lifetimes",
+                ));
+            }
+            return self.native_type(ty, span);
+        };
+        let result = self.io_parameter_type(result, span)?;
+        let thunk = format!("F{}", self.callables.len());
+        self.callables.push((
+            thunk.clone(),
+            format!("{thunk}: ::core::ops::FnOnce(()) -> {result}"),
+        ));
+        self.io_support.inline = true;
+        Ok(format!("super::__arem_io::IO<{thunk}>"))
+    }
+
     pub(super) fn io_helper(
         &mut self,
         helper: Helper,
@@ -61,7 +147,7 @@ impl Generator<'_> {
             .rev()
             .map(|expr| self.expression(expr, environment))
             .collect::<Result<Vec<_>, _>>()?;
-        self.io_support = self.io_support.max(Support::Inline);
+        self.io_support.inline = true;
         Ok(format!(
             "super::__arem_io::{name}({})",
             arguments.join(", ")
@@ -111,7 +197,7 @@ impl Generator<'_> {
         let mut instance = None;
         let bind = if matches!(dispatch, BindTarget::Concrete(method) if method.module == std::path::Path::new("Core/IO.arem"))
         {
-            self.io_support = self.io_support.max(Support::Inline);
+            self.io_support.inline = true;
             "super::__arem_io::bind".into()
         } else {
             instance = self.trait_instance_argument("Core.Monad.Monad", "bind");
@@ -196,7 +282,7 @@ impl Generator<'_> {
         let (argument, remaining) = arguments.split_last().expect("foreign argument");
         let argument = self.expression(argument, environment)?;
         let code = format!("{{ let {name}: {native} = {argument}; {code} }}");
-        self.callback_application(&code, remaining, environment)
+        self.callback_application(&code, remaining, environment, None)
     }
 
     fn foreign_thunk(
@@ -226,7 +312,7 @@ impl Generator<'_> {
         };
         let result = action_result(action).expect("checked effectful foreign signature");
         let result = self.native_type(result, span)?;
-        self.io_support = self.io_support.max(Support::Inline);
+        self.io_support.inline = true;
         Ok(format!(
             "super::__arem_io::defer(move |()| -> {result} {{ {target}({inputs}) }})"
         ))

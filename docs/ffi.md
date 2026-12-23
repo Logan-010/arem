@@ -171,9 +171,41 @@ the parameter adds neither allocation nor a `'static` requirement. A function
 can return the action, compose it with `let*`, or run it explicitly with
 `unsafe_perform_io`. The caller cannot reuse the action after passing it.
 
-This applies to direct owned parameters of generated library functions. IO
-nested in callback signatures and IO payloads with borrowed results still
-require additional lowering.
+### Nesting deferred actions
+
+Direct library parameters and results can contain consecutive IO layers:
+
+```ocaml
+open Core.IO
+
+pub let wrap (action : IO<'a>) : IO<IO<'a>> = pure action
+pub let flatten (action : IO<IO<'a>>) : IO<'a> =
+  let* inner = action in inner
+```
+
+Each layer has its own consuming thunk. Executing `wrap(action)` once returns
+the original action without running it. A Rust consumer can run the two
+layers separately, or use `flatten` to compose them into one deferred action.
+This representation needs no boxing, allocation, or `'static` bound, and
+preserves a native `Result<T, E>` at the innermost layer.
+
+Rust callback parameters may also return nested actions, such as
+`FnOnce<Unit, IO<IO<Result<I32, Bool>>>>`. Calling the callback constructs
+its result; each action can then be run separately or composed with `let*`.
+
+Callbacks can take nested actions as owned inputs. For example,
+`FnOnce<IO<IO<I32>>, I32>` accepts a
+`CallbackIO<'io, CallbackIO<'io, i32>>`, where the callback must accept
+any `'io` chosen at the call site. `CallbackIO` is a boxed consuming thunk
+in `generated::__arem_io`. Passing an action boxes the outer thunk without
+running it; the inner action is adapted only when the outer thunk runs.
+This boundary uses `alloc` and does not require `'static` captures. The
+callback's return type is independent of the input's temporary `'io`
+lifetime; it cannot return that borrowed input unchanged.
+
+IO nested inside other payload containers, nested IO in foreign target
+signatures, and IO parameters with elided borrowed results still require
+additional lowering.
 
 ### Storing a deferred action in a record
 

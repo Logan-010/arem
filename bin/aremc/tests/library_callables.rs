@@ -6,6 +6,147 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn rust_callbacks_receive_nested_io_without_running_it() {
+    let fixture = Fixture::new(
+        r#"
+open Core.IO
+open Core.Result (Result, Ok)
+
+pub let relay
+    (callback : FnOnce<IO<IO<Result<I32, Bool>>>, Result<I32, Bool>>)
+    (action : IO<IO<Result<I32, Bool>>>) =
+  let saved = callback in saved action
+
+pub let curried
+    (callback : I32 -> FnOnce<IO<IO<Result<I32, Bool>>>, Result<I32, Bool>>) =
+  callback 1i32 (pure (pure (Ok 41i32)))
+"#,
+    );
+    fixture.run(
+        r#"
+use callables::__arem_io::{defer, unsafe_perform_io as run};
+use core::cell::Cell;
+
+fn main() {
+    for expected in [Ok(42), Err(true)] {
+        let calls = Cell::new(0);
+        let count = &calls;
+        let outer = defer(move |()| {
+            count.set(count.get() + 1);
+            defer(move |()| {
+                count.set(count.get() + 1);
+                expected
+            })
+        });
+        let result: Result<i32, bool> = callables::relay(|action| {
+            assert_eq!(calls.get(), 0);
+            let inner = run(action);
+            assert_eq!(calls.get(), 1);
+            let result = run(inner);
+            assert_eq!(calls.get(), 2);
+            result
+        }, outer);
+        assert_eq!(result, expected);
+    }
+
+    let calls = Cell::new(0);
+    let outer = defer(|()| { calls.set(1); defer(|()| Ok(0)) });
+    assert_eq!(callables::relay(|action| { drop(action); Err(false) }, outer), Err(false));
+    assert_eq!(calls.get(), 0);
+
+    assert_eq!(callables::curried(|offset| move |action| {
+        run(run(action)).map(|value| value + offset)
+    }), Ok(42));
+}
+"#,
+        true,
+    );
+}
+
+#[test]
+fn rust_callbacks_return_independently_deferred_nested_io() {
+    let fixture = Fixture::new(
+        r#"
+open Core.IO
+open Core.Result (Result)
+
+pub let request (callback : FnOnce<Unit, IO<IO<Result<I32, Bool>>>>)
+    : IO<IO<Result<I32, Bool>>> =
+  callback ()
+
+pub let flatten (callback : FnOnce<Unit, IO<IO<Result<I32, Bool>>>>)
+    : IO<Result<I32, Bool>> =
+  let* inner = request callback in inner
+
+pub let select (build : Bool -> IO<IO<Result<I32, Bool>>>) (reject : Bool)
+    : IO<IO<Result<I32, Bool>>> =
+  build reject
+
+pub let curried (build : I32 -> FnOnce<Bool, IO<IO<Result<I32, Bool>>>>)
+    (reject : Bool) : IO<IO<Result<I32, Bool>>> =
+  build 42i32 reject
+"#,
+    );
+    fixture.run(
+        r#"
+use callables::__arem_io::{defer, unsafe_perform_io as run};
+use core::cell::RefCell;
+
+fn main() {
+    let events = RefCell::new(Vec::new());
+    let log = &events;
+    let source = defer(move |()| {
+        log.borrow_mut().push("outer");
+        defer(move |()| {
+            log.borrow_mut().push("inner");
+            Ok(41)
+        })
+    });
+    let owned = String::from("callback");
+    let outer = callables::request(move |()| {
+        assert_eq!(owned, "callback");
+        drop(owned);
+        log.borrow_mut().push("callback");
+        source
+    });
+    assert_eq!(*log.borrow(), ["callback"]);
+    let inner = run(outer);
+    assert_eq!(*log.borrow(), ["callback", "outer"]);
+    let result: Result<i32, bool> = run(inner);
+    assert_eq!(result, Ok(41));
+    assert_eq!(*log.borrow(), ["callback", "outer", "inner"]);
+
+    let build = |reject| defer(move |()| {
+        log.borrow_mut().push("selected outer");
+        defer(move |()| {
+            log.borrow_mut().push("selected inner");
+            if reject { Err(true) } else { Ok(7) }
+        })
+    });
+    drop(callables::select(build, false));
+    assert_eq!(log.borrow().len(), 3);
+    let inner = run(callables::select(build, true));
+    assert_eq!(log.borrow().last(), Some(&"selected outer"));
+    assert_eq!(run(inner), Err(true));
+    assert_eq!(log.borrow().last(), Some(&"selected inner"));
+
+    let flattened = callables::flatten(|()| build(false));
+    assert_eq!(log.borrow().len(), 5);
+    assert_eq!(run(flattened), Ok(7));
+    assert_eq!(&log.borrow()[5..], ["selected outer", "selected inner"]);
+
+    let outer = callables::curried(|value| move |reject| {
+        defer(move |()| defer(move |()| if reject { Err(true) } else { Ok(value) }))
+    }, false);
+    assert_eq!(run(run(outer)), Ok(42));
+}
+"#,
+        true,
+    );
+    assert!(!fixture.emit(true).unwrap().contains("extern crate alloc"));
+}
+
+#[test]
 fn rust_consumers_call_opaque_closure_exports_without_allocation() {
     let fixture = Fixture::new(
         "pub let increment (offset : I32) : I32 -> I32 = fun value -> offset + value\n\

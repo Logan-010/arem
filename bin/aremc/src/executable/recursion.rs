@@ -5,11 +5,11 @@ use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SpecializationKey {
-    module: PathBuf,
-    span: Span,
-    ty: Type,
-    substitutions: Substitutions,
-    captures: BTreeMap<String, Type>,
+    pub(super) module: PathBuf,
+    pub(super) span: Span,
+    pub(super) ty: Type,
+    pub(super) substitutions: Substitutions,
+    pub(super) captures: BTreeMap<String, Type>,
 }
 
 pub(super) struct RecursiveFunction {
@@ -68,6 +68,7 @@ impl Generator<'_> {
         self.next += 1;
         let once = ty.callable_parts().is_some_and(|(_, _, once)| once);
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
+        let saved_names = std::mem::take(&mut self.named_lifetimes);
         let saved_aliases = self.value_aliases.clone();
         let native = self.native(module, span, ty)?;
         let parameters = captures
@@ -131,6 +132,7 @@ impl Generator<'_> {
             "#[allow(unused_variables, unused_braces, unused_parens)]\nfn {name}<'env>({parameters}) -> {native} {{ {body} }}\n"
         );
         self.lifetime = saved_lifetime;
+        self.named_lifetimes = saved_names;
         self.value_aliases = saved_aliases;
         Ok(function.construct(self))
     }

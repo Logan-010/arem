@@ -1,0 +1,10 @@
+/// An owned action erased at the callback boundary for the given lifetime.
+pub type CallbackIO<'env, A> = IO<::alloc::boxed::Box<dyn FnOnce(()) -> A + 'env>>;
+
+/// Adapt an action for a callback without executing it.
+pub fn box_callback_action<'env, A, F>(action: IO<F>) -> CallbackIO<'env, A>
+where
+    F: FnOnce(()) -> A + 'env,
+{
+    IO(::alloc::boxed::Box::new(action.0))
+}

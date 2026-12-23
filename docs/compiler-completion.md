@@ -105,7 +105,10 @@ are proposals for user approval, not silently adopted language rules.
      arguments in library signatures and exported aliases. Record and algebraic
      declarations preserve explicit lifetime and type outlives bounds in Rust.
      Module-level Rust-library functions also preserve explicit outlives bounds
-     from their binding headers.
+     from their binding headers. Executable specialization preserves the same
+     bounds for fully applied named calls and concrete named partial applications.
+     Rust-library partial applications preserve specialized outlives bounds
+     and support named borrowed captures and single-stage results.
 
 3. **Owned polymorphic values.** Strict non-callable bindings use a single
    storage type, with no generalization or initializer replay. Functions can

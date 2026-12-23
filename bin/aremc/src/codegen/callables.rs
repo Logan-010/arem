@@ -9,13 +9,13 @@ impl Generator<'_> {
         span: Span,
     ) -> Result<String, Diagnostic> {
         if let Some(result) = io::action_result(ty) {
-            self.io_support = self.io_support.max(io::Support::Inline);
-            let result = self.native_type(result, span)?;
+            self.io_support.inline = true;
             return Ok(format!(
-                "super::__arem_io::IO<impl ::core::ops::FnOnce(()) -> {result}>"
+                "super::__arem_io::IO<impl {}>",
+                self.io_thunk_bound(result, span)?
             ));
         }
-        if let Some((argument, result, once)) = single_callable(ty) {
+        if let Some((argument, result, once)) = exported_single_callable(ty) {
             return Ok(format!(
                 "impl {}",
                 self.callable_bound(argument, result, once, span)?
@@ -68,12 +68,6 @@ impl Generator<'_> {
             ));
         }
         let definition = &self.definitions[&function];
-        if !definition.binding.outlives.is_empty() {
-            return Err(error(
-                span,
-                "partially applied functions with outlives bounds are not supported in Rust libraries; fully apply the function",
-            ));
-        }
         let actual = &self.expression_types[&callee.span];
         self.check_local_callable(actual, span)?;
         let first =
@@ -88,6 +82,19 @@ impl Generator<'_> {
         if let Some(arguments) = self.module.monad_call_arguments.get(&callee.span) {
             replacements.extend(arguments.clone());
         }
+        let (checks, capture_type) = if definition.binding.outlives.is_empty() {
+            (String::new(), String::new())
+        } else {
+            let checks = self.partial_outlives_checks(function, &replacements, span)?;
+            let (input, _, _) = actual.callable_parts().expect("named function type");
+            let capture_type =
+                if input.callable_parts().is_some() || io::action_result(input).is_some() {
+                    String::new()
+                } else {
+                    format!(": {}", self.native_type(input, span)?)
+                };
+            (checks, capture_type)
+        };
         let mut module = self.checked.modules[&definition.source.path].clone();
         for ty in module
             .expression_types
@@ -134,7 +141,7 @@ impl Generator<'_> {
             uses_callable_contracts: false,
             uses_callable_stages: false,
             uses_callable_selection: false,
-            io_support: io::Support::None,
+            io_support: io::Support::default(),
             uses_hosted_io: false,
             records: self.records,
             used_records: BTreeSet::new(),
@@ -174,10 +181,64 @@ impl Generator<'_> {
         self.uses_callable_contracts |= body.uses_callable_contracts;
         self.uses_callable_stages |= body.uses_callable_stages;
         self.uses_callable_selection |= body.uses_callable_selection;
-        self.io_support = self.io_support.max(body.io_support);
+        self.io_support.merge(body.io_support);
         self.uses_hosted_io |= body.uses_hosted_io;
-        let code = format!("{{ let {captured} = {first}; {code} }}");
-        self.callback_application(&code, &arguments[..arguments.len() - 1], environment)
+        let code = format!("{{ let {captured}{capture_type} = {first}; {checks}{code} }}");
+        self.callback_application(
+            &code,
+            &arguments[..arguments.len() - 1],
+            environment,
+            Some(remaining),
+        )
+    }
+
+    fn partial_outlives_checks(
+        &mut self,
+        function: Function,
+        replacements: &BTreeMap<u32, Type>,
+        span: Span,
+    ) -> Result<String, Diagnostic> {
+        let definition = &self.definitions[&function];
+        let checked = self.checked.modules[&definition.source.path]
+            .bindings
+            .iter()
+            .find(|checked| checked.span == definition.binding.span)
+            .expect("checked module-level outlives bounds");
+        let mut checks = String::new();
+        for (longer, shorter) in &checked.outlives {
+            let longer = longer.replace(replacements);
+            let shorter = shorter.replace(replacements);
+            let mut variables = BTreeSet::new();
+            type_variables(&longer, &mut variables);
+            type_variables(&shorter, &mut variables);
+            if variables.iter().any(|id| !self.variables.contains_key(id))
+                || records::elided_borrow(&longer)
+            {
+                return Err(error(
+                    span,
+                    "partial application requires named lifetimes for its specialized outlives bounds",
+                ));
+            }
+            let shorter = self.native_type(&shorter, span)?;
+            let longer = match &longer {
+                Type::Named { name, .. } if name == "@lifetime" => {
+                    format!("&{} ()", self.native_type(&longer, span)?)
+                }
+                _ => self.native_type(&longer, span)?,
+            };
+            // A reference outlives another lifetime exactly when its own
+            // lifetime does. A type-only witness checks that without a call.
+            write!(
+                checks,
+                "let _: super::__arem_callable_contracts::Outlives<{shorter}, {longer}>; "
+            )
+            .unwrap();
+        }
+        self.uses_callable_contracts = true;
+        // Check the source body with its universal bounds too. An inline
+        // specialization may make two distinct source lifetimes coincide.
+        self.calls.insert(function);
+        Ok(checks)
     }
 
     pub(super) fn check_local_callable(&self, ty: &Type, span: Span) -> Result<(), Diagnostic> {
@@ -201,15 +262,19 @@ impl Generator<'_> {
     ) -> Result<String, Diagnostic> {
         self.check_local_callable(ty, body.span)?;
         let fresh_borrow = parameters.len() == 1
-            && single_callable(ty).is_some_and(
-                |(argument, _, _)| matches!(argument, Type::Named { name, .. } if name == "@ref"),
+            && exported_single_callable(ty).is_some_and(
+                |(argument, _, _)| matches!(argument, Type::Named { name, arguments } if name == "@ref" && arguments.len() == 1),
             );
         let mut local = environment.clone();
         let mut stages = Vec::new();
         let mut ty = ty;
         for parameter in parameters {
             let (argument, result, once) = ty.callable_parts().expect("checked closure parameter");
-            let native = self.native_type(argument, parameter.span)?;
+            let native = if io::action_result(argument).is_some() {
+                "_".into()
+            } else {
+                self.native_type(argument, parameter.span)?
+            };
             let name = self.local();
             if parameter.name != "_" {
                 local.insert(parameter.name.clone(), Symbol::Local(name.clone()));
@@ -251,21 +316,8 @@ impl Generator<'_> {
     }
 
     pub(super) fn parameter_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
-        if let Some(result) = io::action_result(ty) {
-            if explicit_borrows(result) != 0 {
-                return Err(error(
-                    span,
-                    "IO parameters with borrowed results require explicit lifetimes",
-                ));
-            }
-            let result = self.native_type(result, span)?;
-            let thunk = format!("F{}", self.callables.len());
-            self.callables.push((
-                thunk.clone(),
-                format!("{thunk}: ::core::ops::FnOnce(()) -> {result}"),
-            ));
-            self.io_support = self.io_support.max(io::Support::Inline);
-            return Ok(format!("super::__arem_io::IO<{thunk}>"));
+        if io::action_result(ty).is_some() {
+            return self.io_parameter_type(ty, span);
         }
         if ty.callable_parts().is_none() {
             return self.native_type(ty, span);
@@ -293,14 +345,17 @@ impl Generator<'_> {
         let index = self.callables.len();
         let name = format!("F{index}");
         self.callables.push((name.clone(), String::new()));
-        let argument = self.native_type(argument, span)?;
-        let result = if result.callable_parts().is_some() {
-            self.callback_type(result, span)?
+        let (argument, binder) = if io::action_result(argument).is_some() {
+            (
+                self.callback_action_type(argument, "'io", span)?,
+                "for<'io> ",
+            )
         } else {
-            self.native_type(result, span)?
+            (self.native_type(argument, span)?, "")
         };
+        let result = self.parameter_type(result, span)?;
         self.callables[index].1 = format!(
-            "{name}: ::core::ops::{}({argument}) -> {result}",
+            "{name}: {binder}::core::ops::{}({argument}) -> {result}",
             if once { "FnOnce" } else { "Fn" }
         );
         Ok(name)
@@ -311,14 +366,34 @@ impl Generator<'_> {
         name: &str,
         arguments: &[&Expr],
         environment: &Environment,
+        mut signature: Option<&Type>,
     ) -> Result<String, Diagnostic> {
         let mut code = name.to_owned();
         // Curried calls evaluate each returned stage before the next argument,
         // rather than evaluating every argument before the first callback call.
         for argument in arguments.iter().rev() {
-            code = format!("({code})({})", self.expression(argument, environment)?);
+            let mut value = self.expression(argument, environment)?;
+            if let Some((input, output, _)) = signature.and_then(Type::callable_parts) {
+                if io::action_result(input).is_some() {
+                    value = self.box_callback_action(&value, input);
+                }
+                signature = Some(output);
+            }
+            code = format!("({code})({value})");
         }
         Ok(code)
+    }
+}
+
+// Matches the generic parameters introduced by parameter_type, including
+// thunks returned by callbacks.
+pub(super) fn parameter_callable_count(ty: &Type) -> usize {
+    if let Some(result) = io::action_result(ty) {
+        1 + parameter_callable_count(result)
+    } else if let Some((_, result, _)) = ty.callable_parts() {
+        1 + parameter_callable_count(result)
+    } else {
+        0
     }
 }
 
@@ -345,6 +420,16 @@ fn two_stage_callable(ty: &Type) -> Option<(&Type, &Type, bool)> {
 
 pub(super) fn supports_callable_result(ty: &Type) -> bool {
     single_callable(ty).is_some() || two_stage_callable(ty).is_some()
+}
+
+fn exported_single_callable(ty: &Type) -> Option<(&Type, &Type, bool)> {
+    let (argument, result, once) = ty.callable_parts()?;
+    (!contains_callable(argument) && !contains_callable(result) && !records::elided_borrow(result))
+        .then_some((argument, result, once))
+}
+
+pub(super) fn supports_function_result(ty: &Type) -> bool {
+    exported_single_callable(ty).is_some() || two_stage_callable(ty).is_some()
 }
 
 fn match_types(template: &Type, actual: &Type, replacements: &mut BTreeMap<u32, Type>) {

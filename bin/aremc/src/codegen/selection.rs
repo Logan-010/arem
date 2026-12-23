@@ -58,7 +58,7 @@ impl<'a> Generator<'a> {
     ) -> Result<String, Diagnostic> {
         match selection {
             Selection::Io => {
-                self.io_support = io::Support::Selection;
+                self.io_support.selection = true;
                 Ok(format!("super::__arem_io::selected({choice})"))
             }
             Selection::Callable(ty) => {

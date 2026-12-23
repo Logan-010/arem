@@ -99,8 +99,14 @@ See `docs/ffi.md`.
      representation; verify strict selection and deferred native Result in Rust.
    - [x] Store owned deferred IO in record fields and verify construction,
      updates, native Result, and single consumption in Rust.
-   - [x] Accept direct owned IO parameters without boxing or requiring
-     `'static`, and verify deferred forwarding and single consumption in Rust.
+    - [x] Accept direct owned IO parameters without boxing or requiring
+      `'static`, and verify deferred forwarding and single consumption in Rust.
+    - [x] Preserve consecutive IO layers in direct library parameters and
+      results; verify each layer's deferral and native Result in Rust.
+    - [x] Preserve nested IO results of native Rust callbacks, including
+      curried and consuming callbacks; verify deferral and native Result.
+    - [x] Pass nested IO inputs to Rust callbacks without running them or
+      requiring `'static` captures; verify both layers and native Result.
    - [x] Add explicit, source-ordered scalar library initialization and
      verify independent instances from a separate Rust consumer.
    - [x] Expose functions that read initialized scalar values as instance
@@ -135,6 +141,12 @@ See `docs/ffi.md`.
         types; verify valid and rejected borrows in generated Rust.
       - [x] Emit explicit outlives bounds on module-level Rust-library
         functions and verify valid reborrows and rejected violations.
+      - [x] Preserve function outlives bounds in fully applied executable
+        specializations and verify valid reborrows and rejected violations.
+      - [x] Preserve outlives bounds on Rust-library partial applications and
+        verify valid borrowed captures and rejected escapes.
+      - [x] Preserve outlives bounds on concrete named executable partial
+        applications and verify valid borrowed captures and rejected escapes.
    - [x] Check and export explicitly Monad-bounded `Monad.pure` functions that
      return `Monad.Action`, and link separate Rust consumers.
    - [x] Specialize calls to those functions from concrete `Monad.Action`

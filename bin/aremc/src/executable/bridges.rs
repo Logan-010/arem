@@ -48,6 +48,7 @@ impl Generator<'_> {
 
     pub(super) fn bridge_definitions(&mut self) -> Result<String, ProjectError> {
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
+        let saved_names = std::mem::take(&mut self.named_lifetimes);
         let entries = self
             .checked
             .entry()
@@ -161,6 +162,7 @@ impl Generator<'_> {
             }
         }
         self.lifetime = saved_lifetime;
+        self.named_lifetimes = saved_names;
         Ok(output)
     }
 

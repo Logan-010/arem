@@ -81,6 +81,9 @@ once per application. Imports keep their definition-site names. A reusable
 partial can own a Rust callback and borrow it on repeated calls; a consuming
 partial moves its captures and may be invoked only once. No boxing is required.
 Local generic partials may need annotations to select a single checked type.
+Partials of functions with [outlives bounds](library-data.md#outlives-bounds-on-functions)
+retain those bounds and can return single-stage closures with a named borrowed
+result. Their specialized bounds must use named lifetimes.
 
 Fully applied Core.Function combinators now emit as Rust-library APIs, as do
 Core.Option's higher-order map/and_then helpers. Their native Rust callback
@@ -89,8 +92,13 @@ not change a reusable source callback into FnOnce merely because one path calls
 it only once.
 
 Pure Rust callbacks return values directly, including native Rust `Result` when
-the result type calls for it. [IO action exports](ffi.md#exporting-a-deferred-action-to-rust)
-use a separate inline-thunk representation. A Rust callback's Fn bound is not a purity
+the result type calls for it. A callback can also return
+[nested IO actions](ffi.md#nesting-deferred-actions); each layer has an
+independent native thunk type. The callback call constructs the action, and
+running the outer action does not run its inner action. A callback can also
+accept a nested action; those inputs use the
+[boxed callback boundary](ffi.md#nesting-deferred-actions) and may capture
+non-`'static` borrows. A Rust callback's Fn bound is not a purity
 proof: Rust hosts must honor Arem's purity contract. Rust panics remain panics.
 
 ## Returning closures from Rust-library exports

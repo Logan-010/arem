@@ -27,6 +27,15 @@ pub(super) fn has_variables(ty: &Type) -> bool {
     }
 }
 
+pub(super) fn has_type_variables(ty: &Type) -> bool {
+    match ty {
+        Type::Variable(_) => true,
+        Type::Named { name, .. } if name == "@lifetime" => false,
+        Type::Named { arguments, .. } => arguments.iter().any(has_type_variables),
+        Type::Function(a, b) => has_type_variables(a) || has_type_variables(b),
+    }
+}
+
 impl Generator<'_> {
     pub(super) fn move_staged(&mut self, symbol: Symbol, statements: &mut String) -> Symbol {
         if let Symbol::Staged(function) = &symbol
@@ -275,6 +284,9 @@ impl Generator<'_> {
         let (source, parameters, body, mut environment, mut substitutions, template, stage_body) =
             match &callable {
                 Symbol::Template(definition) => {
+                    if !definition.binding.outlives.is_empty() {
+                        return Err(self.error(module, span, "polymorphic partial application of executable functions with outlives bounds requires a concrete callable type"));
+                    }
                     let mut environment = definition.environment.clone();
                     if definition.binding.recursive {
                         environment.insert(definition.binding.name.clone(), callable.clone());

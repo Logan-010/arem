@@ -28,3 +28,16 @@ where
 {
     defer(move |()| unsafe_perform_io(continuation(unsafe_perform_io(action))))
 }
+
+/// A thunk that returns another action without executing it.
+#[doc(hidden)]
+pub trait Nested: FnOnce(()) -> IO<Self::Next> {
+    type Next;
+}
+
+impl<F, G> Nested for F
+where
+    F: FnOnce(()) -> IO<G>,
+{
+    type Next = G;
+}

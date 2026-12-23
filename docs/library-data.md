@@ -129,8 +129,8 @@ For foreign types, declare the bounds on the mapped Rust type.
 
 ### Outlives bounds on functions
 
-A module-level function in a generated Rust library can declare the same
-outlives bounds. A type parameter can combine trait and outlives bounds, for
+A module-level function can declare the same outlives bounds. A type parameter
+can combine trait and outlives bounds, for
 example `'a: Copy + 'env` when `Copy` is in scope.
 
 ```ocaml
@@ -139,11 +139,28 @@ pub let shorten<lifetime 'long: 'short, lifetime 'short>
   &( *value)
 ```
 
-The function explicitly reborrows `value`. Its Rust signature includes
-`where 'long: 'short`, which rustc checks in the generated body and at call
-sites. These bounds require Rust-library emission and fully applied Arem
-calls; the executable backend, local functions, and trait implementations
-do not yet accept them on function bindings.
+The function explicitly reborrows `value`. Its Rust signature includes a
+constraint equivalent to `where 'long: 'short`, which rustc checks in the
+generated body and at call sites. Rust-library functions can also partially
+apply `shorten` using named lifetimes:
+
+```ocaml
+pub let bind<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) : &'short I32 -> &'short I32 =
+  shorten value
+```
+
+The returned closure captures `value` without copying its referent. Rust
+checks the specialized outlives bounds and rejects use of the closure after
+the referent expires. For a fully applied named call in an
+executable, the compiler specializes the ordinary types but keeps the
+declared lifetimes distinct in a native Rust function. This also works for
+recursive calls. Named partial applications with concrete callable types
+also preserve the bounds. They evaluate supplied arguments once and store
+them in the executable's boxed closure; captured borrows and later borrowed
+arguments must be valid for the closure's inferred lifetimes. Bounded
+executable functions must declare their parameters in the binding. Local
+function declarations and trait implementations do not yet support these bounds.
 
 ## Callable record fields
 

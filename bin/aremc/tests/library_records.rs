@@ -349,31 +349,217 @@ fn generated_library_rejects_a_reborrow_with_the_wrong_outlives_direction() {
 }
 
 #[test]
-fn unsupported_outlives_function_lowering_is_diagnosed() {
+fn library_partials_preserve_outlives_bounds_and_borrowed_captures() {
     let fixture = Fixture::new(
         r#"
-pub let shorten<lifetime 'long: 'short, lifetime 'short>
+let shorten<lifetime 'long: 'short, lifetime 'short>
     (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)
-pub let partial<lifetime 'env> (value : &'env I32) (witness : &'env I32) =
-  let later = shorten value in *(later witness)
+
+pub let bind<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) : &'short I32 -> &'short I32 = shorten value
+
+pub type Entry<'a> = { pub number: I32; pub data: 'a }
+let add<lifetime 'env, 'a: 'env>
+    (entry : Entry<'a>) (witness : &'env I32) : I32 = entry.number + *witness
+pub let bind_entry<lifetime 'env, 'a: 'env>
+    (entry : Entry<'a>) : &'env I32 -> I32 = add entry
 "#,
     );
-    let error = fixture.emit(true).unwrap_err();
+    fixture.run(
+        r#"
+fn main() {
+    let owner = 42;
+    let witness = 1;
+    let partial = records::bind(&owner);
+    assert!(core::ptr::eq(partial(&witness), &owner));
+    assert!(core::ptr::eq(partial(&witness), &owner));
+    let entry = records::bind_entry(records::Entry::new(41, &owner));
+    assert_eq!(entry(&witness), 42);
+    assert_eq!(entry(&witness), 42);
+}
+"#,
+        true,
+    );
+    let output = fixture.consumer(
+        r#"
+fn main() {
+    let witness = 1;
+    let partial = {
+        let local = 42;
+        records::bind(&local)
+    };
+    assert_eq!(*partial(&witness), 42);
+}
+"#,
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
     assert!(
-        error
-            .diagnostic
-            .message
-            .contains("partially applied functions with outlives bounds"),
-        "{error}"
+        stderr.contains("error[E0597]") && stderr.contains("local"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn library_partials_reject_missing_outlives_bounds_even_when_the_body_does_not_need_them() {
+    for source in [
+        r#"
+let add<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (witness : &'short I32) : I32 = *value + *witness
+pub let invalid<lifetime 'long, lifetime 'short>
+    (value : &'long I32) : &'short I32 -> I32 = add value
+"#,
+        r#"
+let select<lifetime 'env, 'a: 'env> (item : 'a) (witness : &'env I32) : I32 = *witness
+pub let invalid<lifetime 'env, 'a> (item : 'a) : &'env I32 -> I32 = select item
+"#,
+    ] {
+        let fixture = Fixture::new(source);
+        fixture.write("generated.rs", &fixture.emit(true).unwrap());
+        let output = fixture.rustc("generated.rs", &["--crate-type=rlib"], "invalid.rlib");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("may not live long enough") && stderr.contains("Outlives"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn a_partial_only_callee_is_still_checked_at_its_original_bounds() {
+    let fixture = Fixture::new(
+        r#"
+let invalid<lifetime 'long, lifetime 'short: 'long>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)
+pub let bind<lifetime 'env> (value : &'env I32) : &'env I32 -> &'env I32 = invalid value
+"#,
+    );
+    fixture.write("generated.rs", &fixture.emit(true).unwrap());
+    let output = fixture.rustc("generated.rs", &["--crate-type=rlib"], "invalid.rlib");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("lifetime may not live long enough"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn executable_partials_preserve_borrowed_captures_and_reject_escapes() {
+    let definitions = r#"
+open Core.IO
+let shorten<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)
+"#;
+    let fixture = Fixture::new("");
+    let output = fixture.executable(&format!(
+        r#"{definitions}
+let main =
+  let owner = 42i32 in
+  let witness = 7i32 in
+  let later = shorten (let marked = unsafe_perform_io (print_line "capture") in &owner) in
+  let marked = unsafe_perform_io (print_line "constructed") in
+  if *(later (&witness)) = owner && *(later (&witness)) = owner
+  then print_line "borrowed partial" else pure ()
+"#
+    ));
+    assert_eq!(output.stdout, b"capture\nconstructed\nborrowed partial\n");
+    succeeds(output);
+
+    fixture.write(
+        "Main.arem",
+        &format!(
+            r#"{definitions}
+let main =
+  let witness = 7i32 in
+  let later = let owner = 42i32 in shorten (&owner) in
+  if *(later (&witness)) = 42i32 then pure () else pure ()
+"#
+        ),
     );
     let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
-    let error = aremc::executable::emit_rust_bin(&checked).unwrap_err();
-    assert!(
-        error.diagnostic.message.contains(
-            "outlives bounds on function bindings currently require Rust library emission"
-        ),
-        "{error}"
+    fixture.write(
+        "executable.rs",
+        &aremc::executable::emit_rust_bin(&checked).unwrap(),
     );
+    let output = fixture.rustc("executable.rs", &[], "invalid");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("error[E0597]") || stderr.contains("error[E0515]"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn executable_outlives_specializations_keep_independent_lifetimes() {
+    let fixture = Fixture::new("");
+    let output = fixture.executable(
+        r#"
+open Core.IO
+let offset = 40i32
+
+let shorten<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)
+
+let forward<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (witness : &'short I32) : &'short I32 =
+  shorten value witness
+
+let attach<lifetime 'env, 'a: 'env>
+    (value : &'env I32) (item : 'a) : &'env I32 * 'a = (value, item)
+
+let rec read<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (witness : &'short I32) (remaining : I32) : I32 =
+  if remaining = 0i32 then offset + *(forward value witness)
+  else read value witness (remaining - 1i32)
+
+let main =
+  let owner = 2i32 in
+  let answer =
+    let short = 7i32 in
+    match attach (&short) (&owner) with
+    | (witness, value) -> read value witness 2i32
+  in
+  if answer = 42i32 then print_line "bounded executable" else pure ()
+"#,
+    );
+    assert_eq!(output.stdout, b"bounded executable\n");
+    succeeds(output);
+    let rust = fs::read_to_string(fixture.root.join("executable.rs")).unwrap();
+    assert!(rust.contains("where 'bound0: 'bound1"));
+}
+
+#[test]
+fn executable_outlives_specialization_rejects_invalid_bodies_and_calls() {
+    for body in ["&( *value)", "shorten value witness"] {
+        let fixture = Fixture::new(&format!(
+            r#"
+open Core.IO
+let shorten<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (_ : &'short I32) : &'short I32 = &( *value)
+
+let invalid<lifetime 'long, lifetime 'short: 'long>
+    (value : &'long I32) (witness : &'short I32) : &'short I32 = {body}
+let main =
+  let owner = 42i32 in
+  if *(invalid (&owner) (&owner)) = owner then pure () else pure ()
+"#,
+        ));
+        let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
+        fixture.write(
+            "executable.rs",
+            &aremc::executable::emit_rust_bin(&checked).unwrap(),
+        );
+        let output = fixture.rustc("executable.rs", &[], "invalid");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success());
+        assert!(
+            stderr.contains("lifetime may not live long enough"),
+            "{stderr}"
+        );
+    }
 }
 
 #[test]

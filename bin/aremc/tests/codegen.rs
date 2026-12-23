@@ -491,6 +491,62 @@ const PROBE_LINKAGE: &[&str] = &[
 ];
 
 #[test]
+fn nested_io_signatures_defer_each_stage_for_rust_consumers() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+open Core.Result
+open Std.IO
+
+pub let request (reject : Bool) : IO<IO<Result<I32, Bool>>> =
+  let* _ = Std.IO.print_line "outer" in
+  pure (let* _ = Std.IO.print_line "inner" in
+        pure (if reject then Err true else Ok 42i32))
+
+pub let wrap (action : IO<Result<I32, Bool>>) : IO<IO<IO<Result<I32, Bool>>>> =
+  pure (pure action)
+
+pub let flatten (action : IO<IO<Result<I32, Bool>>>) : IO<Result<I32, Bool>> =
+  let* inner = action in inner
+"#,
+    )]);
+    let output = fixture.run(
+        r#"
+use generated::__arem_io::{defer, unsafe_perform_io as run};
+use std::cell::Cell;
+
+drop(generated::request(false));
+let success = generated::request(false);
+let failure = generated::request(true);
+println!("constructed");
+let inner = run(success);
+println!("outer ran");
+let success: Result<i32, bool> = run(inner);
+assert_eq!(success, Ok(42));
+let failure: Result<i32, bool> = run(generated::flatten(failure));
+assert_eq!(failure, Err(true));
+
+let calls = Cell::new(0);
+let borrowed = defer(|()| { calls.set(calls.get() + 1); Ok(7) });
+let nested = generated::wrap(borrowed);
+let nested = run(nested);
+assert_eq!(calls.get(), 0);
+let action = generated::flatten(nested);
+assert_eq!(calls.get(), 0);
+assert_eq!(run(action), Ok(7));
+assert_eq!(calls.get(), 1);
+"#,
+        true,
+    );
+    assert_eq!(
+        output.stdout,
+        b"constructed\nouter\nouter ran\ninner\nouter\ninner\n"
+    );
+    succeeds(output);
+}
+
+#[test]
 fn direct_foreign_exports_defer_calls_and_preserve_native_results() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
@@ -502,6 +558,8 @@ pub foreign type Failure = rust "probe::Failure"
 pub foreign request : U32 -> Bool -> IO<Result<U32, Failure>> = rust "probe::request"
 pub foreign tick : Unit -> IO<U32> = rust "probe::tick"
 pub foreign keep : 'a -> IO<'a> = rust "core::convert::identity"
+pub let staged (code : U32) (reject : Bool) : IO<IO<Result<U32, Failure>>> =
+  let* _ = tick () in pure (request code reject)
 "#,
     )]);
     let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
@@ -565,6 +623,13 @@ fn main() {
     assert_eq!(unsafe_perform_io(tick), 3);
     assert_eq!(unsafe_perform_io(owned).0, "owned");
     assert_eq!(probe::CALLS.load(Relaxed), 3);
+
+    let outer = library::staged(43, true);
+    assert_eq!(probe::CALLS.load(Relaxed), 3);
+    let inner = unsafe_perform_io(outer);
+    assert_eq!(probe::CALLS.load(Relaxed), 4);
+    assert_eq!(unsafe_perform_io(inner), Err(probe::Failure(43)));
+    assert_eq!(probe::CALLS.load(Relaxed), 5);
 }
 "#,
     );

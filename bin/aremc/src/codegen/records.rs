@@ -12,7 +12,7 @@ pub(super) fn borrowed_layout(ty: &Type) -> bool {
     }
 }
 
-fn elided_borrow(ty: &Type) -> bool {
+pub(super) fn elided_borrow(ty: &Type) -> bool {
     match ty {
         Type::Named { name, arguments } => {
             (name == "@ref" && arguments.len() == 1) || arguments.iter().any(elided_borrow)
@@ -147,7 +147,7 @@ pub(super) fn emit(
             uses_callable_contracts: false,
             uses_callable_stages: false,
             uses_callable_selection: false,
-            io_support: io::Support::None,
+            io_support: io::Support::default(),
             uses_hosted_io: false,
             records,
             used_records: BTreeSet::new(),
