@@ -152,6 +152,13 @@ impl Generator<'_> {
             .chain(names.values().map(String::as_str))
             .collect::<Vec<_>>()
             .join(", ");
+        // A runtime callable is only valid while every region it may
+        // mention remains alive, so the body's environment must be
+        // bounded by each named region in the specialized signature.
+        let closure_bounds = names
+            .values()
+            .map(|name| format!("{name}: 'env"))
+            .collect::<Vec<_>>();
 
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
         let saved_names = std::mem::replace(&mut self.named_lifetimes, names);
@@ -197,6 +204,10 @@ impl Generator<'_> {
                     Ok(format!("{longer}: {shorter}"))
                 })
                 .collect::<Result<Vec<_>, ProjectError>>()?;
+            // A runtime callable is only valid while every region it may
+            // mention remains alive, so the body's environment must be
+            // bounded by each named region in the specialized signature.
+            bounds.extend(closure_bounds.iter().cloned());
             let body = if partial {
                 // All stages of the runtime callable share its environment
                 // region. Arguments retained for a later stage must live

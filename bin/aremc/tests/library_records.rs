@@ -532,6 +532,38 @@ let main =
 }
 
 #[test]
+fn executable_outlives_specializations_bound_the_callable_environment() {
+    // Runtime callables live for their environment region. A callable
+    // whose signature mentions a shorter region is only valid while
+    // that region outlives the environment.
+    let fixture = Fixture::new("");
+    let output = fixture.executable(
+        r#"
+open Core.IO
+let capture<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (witness : &'short I32) : FnOnce<Unit, &'short I32> =
+  fun once _ -> witness
+
+let wrap<lifetime 'long: 'short, lifetime 'short>
+    (value : &'long I32) (witness : &'short I32) : FnOnce<Unit, &'short I32> =
+  fun once _ -> (capture value witness) ()
+
+let main =
+  let owner = 42i32 in
+  let saved = capture (&owner) (&owner) in
+  let nested = wrap (&owner) (&owner) in
+  if *(saved ()) = owner && *(nested ()) = owner
+  then print_line "bounded callables"
+  else pure ()
+"#,
+    );
+    assert_eq!(output.stdout, b"bounded callables\n");
+    succeeds(output);
+    let rust = fs::read_to_string(fixture.root.join("executable.rs")).unwrap();
+    assert!(rust.contains("'bound0: 'env"));
+}
+
+#[test]
 fn executable_outlives_specialization_rejects_invalid_bodies_and_calls() {
     for body in ["&( *value)", "shorten value witness"] {
         let fixture = Fixture::new(&format!(
