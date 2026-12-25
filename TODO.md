@@ -270,7 +270,11 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Load reachable Arem modules using exact `Module.arem` and `Module/Sub.arem` paths.
 - [x] Add fixed-root imports, a CLI root override, qualified value access, and cross-module polymorphism.
 - [x] Cache dependencies and diagnose missing sources, cycles, and dependency errors.
-- [ ] Finalize visibility/re-export syntax and module-to-Rust name mapping.
+- [x] Finalize visibility/re-export syntax and module-to-Rust name mapping.
+  Re-exports use a `public open` extension (values/types/constructors, cycles
+  still forbidden, Arem-level only); design recorded in `docs/language.md`.
+- [ ] Implement `public open` re-exports with selective selectors, cycle
+  diagnostics, privacy checks, and compiled-output regressions.
 - [x] Extend resolution and checking to imports, user-defined types, effects, and traits.
 - [x] Emit Rust for one small end-to-end program.
 - [x] Emit native Rust libraries for monomorphic first-order functions across source modules.
@@ -281,7 +285,11 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Add first-order function reachability rooted at public entry exports, pruning dead helpers/modules.
 - [ ] Extend tree shaking to generic specializations, types/traits, executable initialization, and macro references.
 - [x] Implement match expressions over algebraic variants with exhaustiveness checks.
-- [ ] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
+- [x] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
+  Approved: std/core `foreign macro` declarations with declared trust levels,
+  annotated invocations, and exactly-once argument passing; see `docs/language.md`.
+- [ ] Implement `foreign macro` invocations with declared trust levels,
+  exactly-once argument bindings, annotated results, and separate Rust consumers.
 - [x] Extend native lowering to polymorphism, higher-order functions, and partial applications.
 - [x] Add native typed executable specialization for nonrecursive functions, higher-order values, and concrete partial applications.
 - [x] Implement strict top-level value initialization and the IO executable entry point.
@@ -576,7 +584,9 @@ does not enable no_std executable emission.
 - [x] Test multiple arguments, partial applications, imports, generic instantiation, captures, deferred IO, and callable ownership failures.
 - [x] Add examples/HigherOrder.arem and docs/higher-order.md; document concrete-annotation fallbacks for unsupported polymorphic initializers.
 - [x] Validate 442 serial workspace tests (31 new higher-order regressions), strict Clippy, workspace rustfmt, and `git diff --check`.
-- [ ] Extend staging to runtime-selected polymorphic callables after their representation/ownership design is settled.
+- [ ] Extend staging to runtime-selected polymorphic callables. Design settled
+  (boxed `dyn Fn`/`FnOnce + 'env`, binding-site monomorphization, Fn/FnOnce
+  split, full parity); see `docs/language.md`.
 
 ### OCaml-style records
 
@@ -640,7 +650,11 @@ does not enable no_std executable emission.
 - [x] Update documentation and verify workspace tests and linting (228 tests and
   strict Clippy pass; workspace formatting still has pre-existing differences).
 - [x] Extend patterns to nesting, guards, and literals.
-- [ ] Design recursive algebraic types and alternative/alias patterns.
+- [x] Design recursive algebraic types and alternative/alias patterns. Recursive
+  algebraic types ship (Core.List); alternatives and `as` aliases are approved in
+  `docs/language.md`.
+- [ ] Implement alternative (`p | q`) and alias (`x as p`) patterns everywhere
+  patterns do, with same-bindings rules, coverage, guards, and regressions.
 
 - [ ] Add agreed language features incrementally, with regression tests.
 - [x] Exercise Rust interoperability and effect-safety boundaries.

@@ -438,8 +438,9 @@ Coverage is structural: all possible nested shapes must be covered, potentially
 by several arms (for example, `Some true` and `Some false`). Guarded arms never
 establish coverage, even with `when true`. Missing shapes and unreachable arms
 subsumed by preceding unguarded patterns are errors. Guards are not constant-folded
-for these diagnostics. Alternative (`p | q`) patterns and aliases
-remain deferred. Nested **match expressions** work; parenthesize an inner match
+for these diagnostics. Alternative (`p | q`) patterns and aliases are approved
+but not yet implemented; see [Approved designs](#approved-designs-implementation-pending).
+Nested **match expressions** work; parenthesize an inner match
 to distinguish its arms from the outer match's arms. See `examples/Patterns.arem`.
 
 `Core.Option` and `Core.Result` provide ordinary source-defined types and pure
@@ -449,6 +450,66 @@ helpers can be emitted in libraries; higher-order helpers still require executab
 emission (`--emit-rust-bin`). Unconstrained polymorphic
 value initializers still need concrete annotations. Native representation is an
 Arem-specific Rust enum, not an automatic mapping to Rust's standard Option/Result.
+
+## Approved designs (implementation pending)
+
+These decisions are approved by the user but not yet implemented. They follow
+existing syntax conventions and change no settled semantics.
+
+### Re-exports: public open extension
+
+Re-exports extend the existing `open` mechanism with a `public` marker,
+reusing its module paths and named/constructor selectors:
+
+```ocaml
+open public Core.Num (add, sub)   (* selective re-export *)
+open public Core.Bool             (* whole-module re-export *)
+```
+
+The selected names — values, types, and constructors, the same selector set as
+selective imports — become part of this module's public surface for downstream
+importers. Inside the defining file they behave as ordinary opens and follow the
+existing shadowing rules. All import cycles remain forbidden under the current
+resolver diagnostics. Re-exports are Arem-level only: the public Rust-library
+export roots remain each module's own declarations.
+
+### Rust macro invocation
+
+Foreign declarations gain a macro form restricted to std/core paths:
+
+- A `foreign macro` declaration names a Rust macro and declares its trust level:
+  `pure`, `safe`, or `unsafe` (unsafe is explicit and recorded).
+- The compiler cannot verify the expansion; the declared trust level is the
+  effect/trust boundary.
+- Every invocation must carry an explicit type annotation; the annotation is the
+  type contract, because the checker never sees inside the expansion.
+- Arguments are strict expressions, evaluated exactly once, and passed to the
+  macro as generated bindings. A macro that repeats its arguments therefore
+  cannot re-evaluate them, preserving Arem's single-evaluation contract.
+
+### Runtime-selected polymorphic callables
+
+- Representation: boxed Rust trait objects — `Box<dyn Fn(...) -> ... + 'env>`
+  or `Box<dyn FnOnce(...) -> ... + 'env>`. The executable backend already boxes
+  general callable values; the library backend extends the same representation
+  with alloc.
+- Monomorphization is at the binding site: a polymorphic function bound to a
+  value gets one concrete instantiation from the type inferred at the binding
+  (value-restriction-style). Uses are not individually specialized.
+- Ownership keeps the Fn/FnOnce split: `Fn` selections are reusable, `FnOnce`
+  selections are consumed on call, and the selection itself is strict.
+- Scope: full parity with statically known callables — selection through
+  `if`/`match`, passing as arguments, and storage in record and list fields.
+
+### Alias and alternative patterns
+
+- Alternative patterns `p | q` are allowed within one arm and bind the same set
+  of names in every alternative, with matching types (OCaml-style). Existing
+  structural coverage and guard rules compose unchanged.
+- Alias patterns bind a name to the whole pattern while keeping inner bindings
+  live: `x as Some (y)` binds both `x` (the whole value) and `y`.
+- Both forms appear everywhere patterns do: match arms, function parameters, and
+  `let` patterns, including irrefutable aliases such as `let x as (a, b) = e`.
 
 ## Implementation milestones
 
