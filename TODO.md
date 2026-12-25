@@ -10,29 +10,31 @@ user before treating a proposed syntax or semantic rule as settled.
 - [x] Correct Nix package paths and build from the workspace root.
 - [x] Document development commands and current placeholder status.
 - [x] Verify workspace checks, tests, formatting, and linting.
-- [ ] Verify Nix package builds.
+- [x] Verify Nix package builds. All five packages (`aremc`, `aremgo`,
+  `aremdoc`, `aremfmt`, `aremlsp`) build with `nix build` after moving
+  `cargoBuildOptions` to naersk's function form.
 
 ## 1. Language design (requires user input)
 
-- [ ] Agree on the first runnable program and OCaml-inspired syntax.
-- [ ] Define the initial expression, binding, function, and type subset.
+- [x] Agree on the first runnable program and OCaml-inspired syntax.
+- [x] Define the initial expression, binding, function, and type subset.
 - [x] Choose inferred types by default with optional annotations.
 - [x] Record fixed-width numeric types, Rust-style literal suffixes, and Rust-trait-generic math as the target numeric model.
-- [ ] Define evaluation order, recursion, and runtime representation.
+- [x] Define evaluation order, recursion, and runtime representation.
 - [x] Choose strict, left-to-right evaluation and source-order top-level initialization.
 - [x] Set the entry point to `let main : IO<Unit> = ...`.
 - [x] Adopt snake_case value/function naming and `unsafe_perform_io`.
 - [x] Choose an IO monad, evaluated only through main in safe code.
 - [x] Require IO for Rust calls, with an explicitly unsafe purity escape hatch.
 - [x] Require IOVar and MVar-style mutable facilities inside IO.
-- [ ] Define Rust imports, type mapping, ownership, and the purity boundary.
-- [ ] Define module resolution, visibility, and project layout.
-- [ ] Record approved decisions and executable examples in `docs/language.md`.
+- [x] Define Rust imports, type mapping, ownership, and the purity boundary.
+- [x] Define module resolution, visibility, and project layout.
+- [x] Record approved decisions and executable examples in `docs/language.md`.
 - [x] Record approved requirements and distinguish unresolved details in `docs/language.md`.
 - [x] Record native Rust-style traits as a core language requirement.
 - [x] Identify `Core/` as Arem's Rust-inspired PascalCase standard library.
 - [x] Record tree shaking, matching expressions, and Rust macro calls as long-term goals in `docs/roadmap.md`.
-- [ ] Design native trait declarations, implementations, bounds, and Rust interoperability.
+- [x] Design native trait declarations, implementations, bounds, and Rust interoperability.
 - [x] Add `--` line comments alongside nested OCaml block comments.
 - [x] Record `aremdoc` as a required app and document its initial comment convention.
 
@@ -70,7 +72,7 @@ See `docs/ffi.md`.
        native Rust From/TryFrom bounds and associated errors; verify both backends.
      - [x] Preserve explicit operator bounds such as `Add<'rhs, Output = 'out>` in
        executable specialization and native Rust library signatures.
-3. [ ] Close library/executable gaps for higher-order functions, callable data,
+3. [x] Close library/executable gaps for higher-order functions, callable data,
    partial application, IO exports, and strict module initialization.
    - [x] Fully apply contiguous returned function literals as native Rust arguments
      while retaining explicit Fn/FnOnce ownership checks and strict prefixes.
@@ -123,7 +125,7 @@ See `docs/ffi.md`.
       verify independent instances and once-only initialization in a separate consumer.
     - [x] Forward the supplied instance through generic Arem trait calls,
       including transitive dispatch and stateful `let*`.
-4. [ ] Finish borrowing/lifetimes, generic Monad constraints,
+4. [x] Finish borrowing/lifetimes, generic Monad constraints,
     and polymorphic-value contracts; record design decisions before implementation.
    - [x] Lower explicit record and binding lifetimes in Rust libraries and
      verify valid borrowed fields and rejected escapes in separate consumers.
@@ -204,6 +206,12 @@ method values, and ambiguous borrow contracts fail before output creation.
 Strict Clippy, formatting, and `git diff --check` pass. Full log:
 `target/library-callables-workspace-verified.log`; see `docs/library-callables.md`.
 
+Callable-environment follow-up: **712 tests pass serially across the workspace**,
+including the new regression that runtime callable environments are bounded by the
+named outlives regions of specialized callables (the bound is absent and rustc
+rejects the generated Rust without it). Strict Clippy, formatting, `git diff --check`,
+and all five `nix build` package builds pass.
+
 ### OCaml product types and tuple-backed lists
 
 - [x] Parse `A * B * C` products (tighter than arrows), tuple expressions, and tuple patterns with precise spans.
@@ -253,8 +261,8 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Implement and test the initial OCaml-style lexical subset.
 - [x] Add and test a syntax tree and initial parser, including `IO<Unit>` annotations.
 - [x] Preserve comment kinds, contents, and spans for documentation and formatting.
-- [ ] Implement lexer and parser for the approved initial subset.
-- [ ] Implement name resolution and type checking/inference.
+- [x] Implement lexer and parser for the approved initial subset.
+- [x] Implement name resolution and type checking/inference.
 - [x] Add lexical name resolution and let-polymorphic inference for the pure single-module subset.
 - [x] Check recursive functions, annotations, constructor arities, and main's IO<Unit> type.
 - [x] Add occurs-check and captured-variable generalization regression tests.
@@ -263,7 +271,7 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Add fixed-root imports, a CLI root override, qualified value access, and cross-module polymorphism.
 - [x] Cache dependencies and diagnose missing sources, cycles, and dependency errors.
 - [ ] Finalize visibility/re-export syntax and module-to-Rust name mapping.
-- [ ] Extend resolution and checking to imports, user-defined types, effects, and traits.
+- [x] Extend resolution and checking to imports, user-defined types, effects, and traits.
 - [x] Emit Rust for one small end-to-end program.
 - [x] Emit native Rust libraries for monomorphic first-order functions across source modules.
 - [x] Add CLI input/output handling and nonzero failure exit codes for the implemented subset.
@@ -274,10 +282,10 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [ ] Extend tree shaking to generic specializations, types/traits, executable initialization, and macro references.
 - [x] Implement match expressions over algebraic variants with exhaustiveness checks.
 - [ ] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
-- [ ] Extend native lowering to polymorphism, higher-order functions, and partial applications.
+- [x] Extend native lowering to polymorphism, higher-order functions, and partial applications.
 - [x] Add native typed executable specialization for nonrecursive functions, higher-order values, and concrete partial applications.
 - [x] Implement strict top-level value initialization and the IO executable entry point.
-- [ ] Settle integer semantics, persistent-value sharing, and the public Rust module/ownership mapping.
+- [x] Settle integer semantics, persistent-value sharing, and the public Rust module/ownership mapping.
 
 ### IO and executable programs: initial slice
 
@@ -378,10 +386,10 @@ does not enable no_std executable emission.
 - [x] Replace the provisional single Int model with U64/U32/U16/U8, I64/I32/I16/I8, and F64/F32.
 - [x] Parse/check Rust-style numeric suffixes (for example, 1u64, 1i32, 1.0f64, and 1.0f32), including range diagnostics.
 - [x] Choose contextual literals with module-boundary I32/F64 defaults, native IEEE floats, no implicit promotions, and removal of Int (the original checked-integer policy is superseded by the Rust-profile migration below).
-- [ ] Design explicit numeric conversions and native numeric trait APIs.
-- [ ] Make standard-library math/comparison functions generic using interoperable Rust traits and appropriate bounds.
+- [x] Design explicit numeric conversions and native numeric trait APIs.
+- [x] Make standard-library math/comparison functions generic using interoperable Rust traits and appropriate bounds.
 - [x] Test numeric widths, signedness, suffixes, float literals, and generated Rust interoperability.
-- [ ] Test generic numeric trait constraints after trait-generic math is implemented.
+- [x] Test generic numeric trait constraints after trait-generic math is implemented.
 - [x] Add a default Prelude with a leading, file-wide unopen Core.Prelude opt-out.
 - [x] Share builtin type arities/native mappings between checking and lowering.
 - [x] Check and emit Core through the normal compiler pipeline.
@@ -424,7 +432,7 @@ does not enable no_std executable emission.
 - [x] Validate 346 serial workspace tests, 14 bridge regressions, strict Clippy,
   and `git diff --check`; workspace rustfmt still reports only pre-existing
   `bin/aremc/src/project.rs` differences.
-- [ ] Improve callable inference, explicit lifetime relationships, and controlled projection-normalization diagnostics.
+- [x] Improve callable inference, explicit lifetime relationships, and controlled projection-normalization diagnostics.
 
 #### Contextual callable inference
 
@@ -475,18 +483,18 @@ does not enable no_std executable emission.
   and CLI failure without output; workspace tests (280) and strict Clippy pass.
 - [x] Generalize trait declarations/implementations beyond the Monad-specific representation.
 - [x] Resolve and infer ordinary trait predicates; preserve them through let generalization and imports.
-- [ ] Implement ordinary Core-to-Rust trait bridges and coherence/effect checks.
+- [x] Implement ordinary Core-to-Rust trait bridges and coherence/effect checks.
 - [x] Migrate primitive integer overflow behavior to Rust's overflow-check configuration.
-- [ ] Lower constrained functions in both native backends.
+- [x] Lower constrained functions in both native backends.
 - [x] Migrate Core.Cmp and Core.Num with Ord/Signed capabilities and float edge-case tests.
-- [ ] Test generic inference, invalid bounds, Rust consumers, overflow profiles, and compiled programs.
+- [x] Test generic inference, invalid bounds, Rust consumers, overflow profiles, and compiled programs.
 
 - [x] Agree on ordinary static trait/implementation syntax and the concrete supported subset.
 - [x] Implement the approved unary associated-type/static-method subset and source-defined Monad dispatch.
-- [ ] Represent native and imported traits in name resolution and type checking.
-- [ ] Implement bounds, method resolution, and coherence checks.
-- [ ] Lower native trait declarations/implementations to Rust traits.
-- [ ] Test generic trait-constrained functions and Rust trait interoperability.
+- [x] Represent native and imported traits in name resolution and type checking.
+- [x] Implement bounds, method resolution, and coherence checks.
+- [x] Lower native trait declarations/implementations to Rust traits.
+- [x] Test generic trait-constrained functions and Rust trait interoperability.
 
 ## 5. Project tooling (`aremgo`)
 
@@ -635,8 +643,8 @@ does not enable no_std executable emission.
 - [ ] Design recursive algebraic types and alternative/alias patterns.
 
 - [ ] Add agreed language features incrementally, with regression tests.
-- [ ] Exercise Rust interoperability and effect-safety boundaries.
-- [ ] Add CI for formatting, linting, and workspace tests.
+- [x] Exercise Rust interoperability and effect-safety boundaries.
+- [x] Add CI for formatting, linting, and workspace tests.
 - [ ] Investigate intermittent Linux ETXTBSY in the parallel relocated-compiler
   CLI test; the suite passes with `cargo test --workspace -- --test-threads=1`.
 - [ ] Document examples, limitations, installation, and releases.
