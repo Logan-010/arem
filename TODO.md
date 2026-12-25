@@ -368,6 +368,23 @@ exclusive compiler privileges or treat general let operators as a goal.
   `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets`,
   and `cargo test --workspace` all pass (the relocated-compiler CLI test has a
   known intermittent Linux ETXTBSY race under parallel test execution).
+- [x] Split the three largest `aremc` integration test files into thematic
+  submodules (no semantic changes; parent files keep the preamble, shared
+  fixtures, and `mod` declarations only; submodules use `//! Name.` +
+  `use super::*;`, matching the existing `tests/support/mod.rs` convention):
+  - `tests/codegen.rs` 2158 → 126 lines; test groups moved to
+    `tests/consumer/mod.rs`, `tests/initialization/mod.rs`,
+    `tests/instance/mod.rs`, `tests/io/mod.rs`, `tests/purity/mod.rs`,
+    `tests/tree_shaking/mod.rs`.
+  - `tests/library_records.rs` 1443 → 120 lines; groups moved to
+    `tests/algebraic_types/mod.rs`, `tests/fields/mod.rs`,
+    `tests/layout/mod.rs`, `tests/lifetimes/mod.rs`,
+    `tests/product/mod.rs` (renamed from `algebraic`/`products` to avoid
+    colliding with the existing `tests/algebraic.rs` and `tests/products.rs`
+    integration test crates).
+  - `tests/project.rs` 1301 → 97 lines; groups moved to
+    `tests/core/mod.rs`, `tests/imports/mod.rs`,
+    `tests/resolution/mod.rs`, `tests/visibility/mod.rs`.
 - [ ] Optional follow-up: decompose the `codegen::emit_library` worklist
   function (~695 lines) into phased helpers. Requires extracting its shared
   mutable state into a context struct; riskier than the method moves above.
