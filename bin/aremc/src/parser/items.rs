@@ -1,0 +1,584 @@
+//! Declaration parsing: items, bindings, parameters, and type declarations.
+
+use super::*;
+
+impl Parser {
+    pub(super) fn module(mut self) -> Result<Module, ParseError> {
+        let mut items = Vec::new();
+        while self.peek().is_some() {
+            if self.eat(&TokenKind::DoubleSemicolon) {
+                continue;
+            }
+            let item_start = self.position().start;
+            let public = self.eat(&TokenKind::Pub);
+            let pure_foreign = matches!(self.peek(), Some(TokenKind::Identifier(name)) if name == "pure")
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| token.kind == TokenKind::Foreign);
+            let pure_trait = pure_foreign
+                && self
+                    .tokens
+                    .get(self.cursor + 2)
+                    .is_some_and(|token| token.kind == TokenKind::Trait);
+            if pure_foreign {
+                self.bump()?;
+            }
+            if pure_trait {
+                self.bump()?;
+            }
+            let foreign_impl = self.peek() == Some(&TokenKind::Foreign)
+                && self
+                    .tokens
+                    .get(self.cursor + 1)
+                    .is_some_and(|token| token.kind == TokenKind::Impl);
+            if foreign_impl {
+                if pure_foreign {
+                    return Err(
+                        self.error("declare purity on a foreign trait, not its implementation")
+                    );
+                }
+                if public {
+                    return Err(self.error("implementations do not take pub"));
+                }
+                self.bump()?;
+            }
+            if public
+                && !matches!(
+                    self.peek(),
+                    Some(
+                        TokenKind::Let
+                            | TokenKind::Type
+                            | TokenKind::Opaque
+                            | TokenKind::Foreign
+                            | TokenKind::Trait
+                    )
+                )
+            {
+                return Err(self.error(
+                    "pub applies only to module-level let, type, trait, or foreign declarations",
+                ));
+            }
+            if self.peek() == Some(&TokenKind::Let) {
+                let mut binding = self.binding()?;
+                binding.public = public;
+                binding.span.start = item_start;
+                items.push(Item::Let(binding));
+            } else if matches!(self.peek(), Some(TokenKind::Type | TokenKind::Opaque)) {
+                let mut declaration = self.type_declaration(false)?;
+                declaration.public = public;
+                declaration.span.start = item_start;
+                items.push(Item::Type(declaration));
+            } else if self.peek() == Some(&TokenKind::Foreign) {
+                self.bump()?;
+                let start = item_start;
+                if self.peek() == Some(&TokenKind::Type) {
+                    if pure_foreign {
+                        return Err(self.error("foreign types do not take a purity declaration"));
+                    }
+                    let mut declaration = self.type_declaration(true)?;
+                    declaration.public = public;
+                    declaration.span.start = start;
+                    items.push(Item::Type(declaration));
+                } else {
+                    if self.peek() == Some(&TokenKind::Trait) {
+                        return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));
+                    }
+                    let name = self.identifier()?;
+                    self.expect(&TokenKind::Colon, ": after foreign name")?;
+                    let signature = self.type_expression()?;
+                    self.expect(&TokenKind::Equal, "= before Rust path")?;
+                    self.expect(&TokenKind::Rust, "rust")?;
+                    let rust = self.string_literal()?;
+                    items.push(Item::Foreign(ForeignDeclaration {
+                        public,
+                        pure: pure_foreign,
+                        name,
+                        signature,
+                        rust,
+                        span: Span {
+                            start,
+                            end: self.previous_end(),
+                        },
+                    }));
+                }
+            } else if self.peek() == Some(&TokenKind::Trait) {
+                self.bump()?;
+                let start = item_start;
+                let name = self.identifier()?;
+                let parameters = self.type_parameters()?;
+                let rust = if pure_trait {
+                    self.expect(&TokenKind::Equal, "= before Rust trait path")?;
+                    self.expect(&TokenKind::Rust, "rust")?;
+                    Some(self.string_literal()?)
+                } else {
+                    None
+                };
+                self.expect(&TokenKind::LeftBrace, "{ after trait name")?;
+                let mut associated = Vec::new();
+                let mut methods = Vec::new();
+                let mut method_rust = Vec::new();
+                while !self.eat(&TokenKind::RightBrace) {
+                    if self.peek() == Some(&TokenKind::Type) {
+                        let start = self.bump()?.span.start;
+                        let name = self.identifier()?;
+                        let parameters = self.type_parameters()?;
+                        associated.push(AssociatedTypeDeclaration {
+                            name,
+                            parameters,
+                            span: Span {
+                                start,
+                                end: self.previous_end(),
+                            },
+                        });
+                    } else {
+                        self.expect(&TokenKind::Let, "associated type or let method signature")?;
+                        let name = self.identifier()?;
+                        self.expect(&TokenKind::Colon, ": after method name")?;
+                        methods.push((name.clone(), self.type_expression()?));
+                        if self.eat(&TokenKind::Equal) {
+                            if !pure_trait {
+                                return Err(
+                                    self.error("Rust method mappings require pure foreign trait")
+                                );
+                            }
+                            self.expect(&TokenKind::Rust, "rust before method rename")?;
+                            method_rust.push((name, self.string_literal()?));
+                        }
+                    }
+                    self.eat(&TokenKind::Semicolon);
+                }
+                items.push(Item::Trait(TraitDeclaration {
+                    public,
+                    name,
+                    parameters,
+                    rust,
+                    method_rust,
+                    associated,
+                    methods,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                }));
+            } else if self.peek() == Some(&TokenKind::Impl) {
+                self.bump()?;
+                let start = item_start;
+                let impl_parameters = self.type_parameters()?;
+                let trait_path = self.path()?;
+                let trait_arguments = self.type_arguments()?;
+                self.expect(&TokenKind::For, "for")?;
+                let target = self.type_expression()?;
+                self.expect(&TokenKind::LeftBrace, "{ after implementation target")?;
+                let mut associated = Vec::new();
+                let mut methods = Vec::new();
+                while !self.eat(&TokenKind::RightBrace) {
+                    if self.peek() == Some(&TokenKind::Type) {
+                        let start = self.bump()?.span.start;
+                        let name = self.identifier()?;
+                        let parameters = self.type_parameters()?;
+                        self.expect(&TokenKind::Equal, "= after associated type")?;
+                        let value = self.type_expression()?;
+                        associated.push(AssociatedTypeBinding {
+                            name,
+                            parameters,
+                            value,
+                            span: Span {
+                                start,
+                                end: self.previous_end(),
+                            },
+                        });
+                    } else {
+                        methods.push(self.binding()?);
+                    }
+                    self.eat(&TokenKind::Semicolon);
+                }
+                items.push(Item::Impl(Implementation {
+                    foreign: foreign_impl,
+                    parameters: impl_parameters,
+                    trait_path,
+                    trait_arguments,
+                    target,
+                    associated,
+                    methods,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                }));
+            } else if self.eat(&TokenKind::Unopen) {
+                let path = self.path()?;
+                let selectors = self.import_selectors()?;
+                items.push(Item::Unopen {
+                    path,
+                    selectors,
+                    span: Span {
+                        start: item_start,
+                        end: self.previous_end(),
+                    },
+                });
+            } else if self.peek() == Some(&TokenKind::Open) {
+                let start = self.bump()?.span.start;
+                let public = self.eat(&TokenKind::Public);
+                let rust = self.eat(&TokenKind::Rust);
+                let path = self.path()?;
+                let selectors = self.import_selectors()?;
+                items.push(Item::Open {
+                    public,
+                    rust,
+                    path,
+                    selectors,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+            } else {
+                return Err(self.error("expected a let binding or open declaration"));
+            }
+        }
+        Ok(Module { items })
+    }
+
+    pub(super) fn import_selectors(&mut self) -> Result<Option<Vec<ImportSelector>>, ParseError> {
+        if !self.eat(&TokenKind::LeftParen) {
+            return Ok(None);
+        }
+        let mut selectors = Vec::new();
+        loop {
+            let name = self.identifier()?;
+            let constructors = if self.eat(&TokenKind::LeftParen) {
+                let mut names = vec![self.identifier()?];
+                while self.eat(&TokenKind::Comma) {
+                    names.push(self.identifier()?);
+                }
+                self.expect(&TokenKind::RightParen, ") after constructors")?;
+                Some(names)
+            } else {
+                None
+            };
+            selectors.push(ImportSelector { name, constructors });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RightParen, ") after import selectors")?;
+        Ok(Some(selectors))
+    }
+
+    pub(super) fn string_literal(&mut self) -> Result<String, ParseError> {
+        let token = self.bump()?;
+        if let TokenKind::String(value) = token.kind {
+            Ok(value)
+        } else {
+            Err(ParseError {
+                span: token.span,
+                message: "expected a quoted Rust path".into(),
+            })
+        }
+    }
+
+    pub(super) fn type_parameters(&mut self) -> Result<Vec<String>, ParseError> {
+        let mut parameters = Vec::new();
+        if self.eat(&TokenKind::Operator("<".into())) {
+            loop {
+                let token = self.bump()?;
+                let TokenKind::TypeVariable(name) = token.kind else {
+                    return Err(self.error("expected a type variable"));
+                };
+                if parameters.contains(&name) {
+                    return Err(self.error("duplicate type parameter"));
+                }
+                parameters.push(name);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.close_type_arguments()?;
+        }
+        Ok(parameters)
+    }
+
+    pub(super) fn type_declaration(
+        &mut self,
+        foreign: bool,
+    ) -> Result<TypeDeclaration, ParseError> {
+        let start = self.position().start;
+        let opaque = self.eat(&TokenKind::Opaque) || foreign;
+        self.expect(&TokenKind::Type, "type")?;
+        let name = self.identifier()?;
+        let header = self.binding_type_parameters()?;
+        if header.iter().any(|parameter| !parameter.bounds.is_empty()) {
+            return Err(self.error("type declarations do not take trait bounds"));
+        }
+        let outlives = declared_outlives(&header)?;
+        if foreign && !outlives.is_empty() {
+            return Err(
+                self.error("outlives bounds on foreign aliases must be declared on the Rust type")
+            );
+        }
+        let (lifetimes, parameters): (Vec<_>, Vec<_>) =
+            header.into_iter().partition(|parameter| parameter.lifetime);
+        let lifetimes: Vec<_> = lifetimes
+            .into_iter()
+            .map(|parameter| parameter.name)
+            .collect();
+        let parameters = parameters
+            .into_iter()
+            .map(|parameter| parameter.name)
+            .collect();
+        self.expect(&TokenKind::Equal, "= after type name")?;
+        let fields = if !foreign && self.eat(&TokenKind::LeftBrace) {
+            let mut fields = Vec::new();
+            while self.peek() != Some(&TokenKind::RightBrace) {
+                let start = self.position().start;
+                let public = self.eat(&TokenKind::Pub);
+                let name = self.identifier()?;
+                self.expect(&TokenKind::Colon, ": after record field")?;
+                let ty = self.type_expression()?;
+                let callable_lifetime = if self.eat(&TokenKind::Operator("+".into())) {
+                    let token = self.bump()?;
+                    let TokenKind::TypeVariable(name) = token.kind else {
+                        return Err(ParseError {
+                            span: token.span,
+                            message: "expected a callable environment lifetime after +".into(),
+                        });
+                    };
+                    Some(name)
+                } else {
+                    None
+                };
+                fields.push(FieldDeclaration {
+                    public,
+                    name,
+                    ty,
+                    callable_lifetime,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+                if !self.field_separator() {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::RightBrace, "} after record fields")?;
+            self.eat(&TokenKind::Semicolon);
+            Some(fields)
+        } else {
+            None
+        };
+        let (constructors, rust) = if foreign {
+            self.expect(&TokenKind::Rust, "rust")?;
+            (Vec::new(), Some(self.string_literal()?))
+        } else if fields.is_some() {
+            (Vec::new(), None)
+        } else {
+            self.eat(&TokenKind::Pipe);
+            let mut constructors = Vec::new();
+            loop {
+                let start = self.position().start;
+                let name = self.identifier()?;
+                let payload = if self.eat(&TokenKind::Of) {
+                    Some(self.type_expression()?)
+                } else {
+                    None
+                };
+                constructors.push(ConstructorDeclaration {
+                    name,
+                    payload,
+                    span: Span {
+                        start,
+                        end: self.previous_end(),
+                    },
+                });
+                if !self.eat(&TokenKind::Pipe) {
+                    break;
+                }
+            }
+            (constructors, None)
+        };
+        Ok(TypeDeclaration {
+            public: false,
+            name,
+            lifetimes,
+            parameters,
+            outlives,
+            opaque,
+            constructors,
+            fields,
+            rust,
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+        })
+    }
+
+    pub(super) fn field_separator(&mut self) -> bool {
+        self.eat(&TokenKind::Semicolon) || self.eat(&TokenKind::Comma)
+    }
+
+    pub(super) fn binding_type_parameters(&mut self) -> Result<Vec<GenericParameter>, ParseError> {
+        let mut parameters: Vec<GenericParameter> = Vec::new();
+        if !self.eat(&TokenKind::Operator("<".into())) {
+            return Ok(parameters);
+        }
+        loop {
+            let start = self.position().start;
+            let lifetime = self.eat(&TokenKind::Identifier("lifetime".into()));
+            if lifetime && parameters.iter().any(|parameter| !parameter.lifetime) {
+                return Err(self.error("lifetime parameters must precede type parameters"));
+            }
+            let token = self.bump()?;
+            let TokenKind::TypeVariable(name) = token.kind else {
+                return Err(ParseError {
+                    span: token.span,
+                    message: "expected a type variable in binding generic parameters".into(),
+                });
+            };
+            if parameters.iter().any(|parameter| parameter.name == name) {
+                return Err(ParseError {
+                    span: token.span,
+                    message: format!("duplicate type parameter `'{name}`"),
+                });
+            }
+            let mut bounds: Vec<TraitBound> = Vec::new();
+            let mut outlives = Vec::new();
+            if self.eat(&TokenKind::Colon) {
+                loop {
+                    if lifetime || matches!(self.peek(), Some(TokenKind::TypeVariable(_))) {
+                        let token = self.bump()?;
+                        let TokenKind::TypeVariable(name) = token.kind else {
+                            return Err(ParseError {
+                                span: token.span,
+                                message: "expected a lifetime in outlives bound".into(),
+                            });
+                        };
+                        outlives.push((name, token.span));
+                    } else {
+                        let bound = self.trait_bound()?;
+                        if bounds.iter().any(|previous| {
+                            previous.path == bound.path
+                                && previous.arguments.is_empty()
+                                && previous.associated.is_empty()
+                                && bound.arguments.is_empty()
+                                && bound.associated.is_empty()
+                        }) {
+                            return Err(ParseError {
+                                span: bound.span,
+                                message: format!(
+                                    "duplicate trait bound `{}`",
+                                    bound.path.join(".")
+                                ),
+                            });
+                        }
+                        bounds.push(bound);
+                    }
+                    if !self.eat(&TokenKind::Operator("+".into())) {
+                        break;
+                    }
+                }
+            }
+            parameters.push(GenericParameter {
+                name,
+                lifetime,
+                bounds,
+                outlives,
+                span: Span {
+                    start,
+                    end: self.previous_end(),
+                },
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.close_type_arguments()?;
+        Ok(parameters)
+    }
+
+    pub(super) fn binding(&mut self) -> Result<Binding, ParseError> {
+        let start = self.position().start;
+        self.expect(&TokenKind::Let, "let")?;
+        let recursive = self.eat(&TokenKind::Rec);
+        let name = self.identifier()?;
+        let type_parameters = self.binding_type_parameters()?;
+        let outlives = declared_outlives(&type_parameters)?;
+        let mut parameters = Vec::new();
+        while matches!(
+            self.peek(),
+            Some(TokenKind::Identifier(_) | TokenKind::Underscore | TokenKind::LeftParen)
+        ) {
+            parameters.push(self.parameter()?);
+        }
+        let annotation = if self.eat(&TokenKind::Colon) {
+            Some(self.type_expression()?)
+        } else {
+            None
+        };
+        self.expect(&TokenKind::Equal, "= after binding name and parameters")?;
+        let value = Box::new(self.expression(0)?);
+        let end = value.span.end;
+        Ok(Binding {
+            public: false,
+            name,
+            recursive,
+            type_parameters,
+            outlives,
+            parameters,
+            annotation,
+            value,
+            span: Span { start, end },
+        })
+    }
+
+    pub(super) fn parameter(&mut self) -> Result<Parameter, ParseError> {
+        let start = self.position().start;
+        let parenthesized = self.eat(&TokenKind::LeftParen);
+        let name = if self.eat(&TokenKind::Underscore) {
+            "_".into()
+        } else {
+            self.identifier()?
+        };
+        let annotation = if parenthesized && self.eat(&TokenKind::Colon) {
+            Some(self.type_expression()?)
+        } else {
+            None
+        };
+        if parenthesized {
+            self.expect(&TokenKind::RightParen, ") after parameter")?;
+        }
+        Ok(Parameter {
+            name,
+            annotation,
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+        })
+    }
+}
+
+fn declared_outlives(parameters: &[GenericParameter]) -> Result<Vec<(usize, usize)>, ParseError> {
+    let mut bounds = Vec::new();
+    for (index, parameter) in parameters.iter().enumerate() {
+        for (name, span) in &parameter.outlives {
+            let target = parameters
+                .iter()
+                .position(|parameter| parameter.lifetime && parameter.name == *name)
+                .ok_or_else(|| ParseError {
+                    span: *span,
+                    message: format!("undeclared lifetime `'{name}` in outlives bound"),
+                })?;
+            if bounds.contains(&(index, target)) {
+                return Err(ParseError {
+                    span: *span,
+                    message: format!("duplicate outlives bound `'{name}`"),
+                });
+            }
+            bounds.push((index, target));
+        }
+    }
+    Ok(bounds)
+}

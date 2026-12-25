@@ -349,6 +349,29 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Migrate Core, examples, documentation, and tests to explicit public APIs.
 - [x] Test direct Monad targets, Prelude defaults/opt-outs, privacy, and compiled outputs.
 
+### Source modularization
+
+- [x] Split the four largest `aremc` source files into submodules following the
+  existing `use super::*` + sibling `impl` block convention (no semantic changes):
+  - `codegen.rs` 1920 → 1077 lines; methods moved to `codegen/types.rs`,
+    `codegen/functions.rs`, `codegen/expressions.rs`, `codegen/definitions.rs`.
+  - `parser.rs` 1913 → ~460 lines; methods moved to `parser/items.rs`,
+    `parser/types.rs`, `parser/expressions.rs`, `parser/patterns.rs`;
+    tests moved to `parser/tests.rs`.
+  - `infer.rs` 1794 → ~675 lines; methods moved to `infer/module.rs`,
+    `infer/bindings.rs`, `infer/expressions.rs`; tests moved to `infer/tests.rs`.
+  - `executable.rs` 1464 → ~260 lines; methods moved to `executable/types.rs`,
+    `executable/bindings.rs`, `executable/expressions.rs`; free helpers moved
+    to `executable/helpers.rs`.
+  - `lexer.rs` 741 → ~500 lines; tests moved to `lexer/tests.rs`.
+- [x] Keep the workspace buildable between files; `cargo fmt`,
+  `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets`,
+  and `cargo test --workspace` all pass (the relocated-compiler CLI test has a
+  known intermittent Linux ETXTBSY race under parallel test execution).
+- [ ] Optional follow-up: decompose the `codegen::emit_library` worklist
+  function (~695 lines) into phased helpers. Requires extracting its shared
+  mutable state into a context struct; riskier than the method moves above.
+
 ## 3. Standard library (`Core`)
 
 ### Callable signature cleanup and function combinators

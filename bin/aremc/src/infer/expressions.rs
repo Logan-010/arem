@@ -1,0 +1,343 @@
+//! Expression checking: applications, lambdas, matches, and operators.
+
+use super::*;
+
+impl Inferencer {
+    pub(super) fn expression(
+        &mut self,
+        environment: &Environment,
+        expression: &Expr,
+        annotations: &mut AnnotationVariables,
+    ) -> Result<Type, Diagnostic> {
+        self.expression_in_context(environment, expression, annotations, None)
+    }
+
+    pub(super) fn expression_expected(
+        &mut self,
+        environment: &Environment,
+        expression: &Expr,
+        annotations: &mut AnnotationVariables,
+        expected: &Type,
+    ) -> Result<Type, Diagnostic> {
+        // Context guides inference, but never coerces reusable/consuming callables
+        // or replaces the final equality check (including for leaf expressions).
+        let ty =
+            self.expression_in_context(environment, expression, annotations, Some(expected))?;
+        self.unify(&ty, expected, expression.span)?;
+        let ty = self.resolve(&ty);
+        self.expression_types.insert(expression.span, ty.clone());
+        Ok(ty)
+    }
+
+    pub(super) fn expression_in_context(
+        &mut self,
+        environment: &Environment,
+        expression: &Expr,
+        annotations: &mut AnnotationVariables,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let span = expression.span;
+        let ty = match &expression.kind {
+            ExprKind::Tuple(elements) => {
+                let arguments = elements.iter().map(|_| self.fresh()).collect::<Vec<_>>();
+                let tuple = Type::Named {
+                    name: "@tuple".into(),
+                    arguments: arguments.clone(),
+                };
+                if let Some(expected) = expected {
+                    self.unify(expected, &tuple, span)?;
+                }
+                for (element, ty) in elements.iter().zip(&arguments) {
+                    self.expression_expected(environment, element, annotations, ty)?;
+                }
+                Ok(self.resolve(&tuple))
+            }
+            ExprKind::Number(literal) => self.numeric_literal(literal, span),
+            ExprKind::String(_) if self.is_core_module() => {
+                Err(self.error(span, "owned String literals are unavailable in Core"))
+            }
+            ExprKind::String(_) => Ok(Type::named("String")),
+            ExprKind::Character(_) => Ok(Type::named("Char")),
+            ExprKind::Boolean(_) => Ok(Type::named("Bool")),
+            ExprKind::Unit => Ok(Type::named("Unit")),
+            ExprKind::Record { base, fields } => self.record_expression(
+                environment,
+                base.as_deref(),
+                fields,
+                annotations,
+                expected,
+                span,
+            ),
+            ExprKind::Field { value, name } => {
+                if let Some(path) = expression.value_path()
+                    && (environment.contains_key(&path.join("."))
+                        || path.split_last().is_some_and(|(_, prefix)| {
+                            self.trait_scope.contains_key(&prefix.join("."))
+                        }))
+                {
+                    return self.expression(
+                        environment,
+                        &Expr {
+                            kind: ExprKind::Name(path),
+                            span,
+                        },
+                        annotations,
+                    );
+                }
+                let ty = self.expression(environment, value, annotations)?;
+                self.record_field(&ty, name, span)
+            }
+            ExprKind::Name(path) => {
+                let name = path.join(".");
+                if let Some(scheme) = environment.get(&name) {
+                    Ok(self.instantiate_at(scheme, Some(span)))
+                } else {
+                    self.trait_method(path, span)
+                }
+            }
+            ExprKind::Apply { function, argument } => {
+                let function_type = self.expression(environment, function, annotations)?;
+                let argument_type = self.fresh();
+                let result = expected.cloned().unwrap_or_else(|| self.fresh());
+                let callable = if matches!(self.resolve(&function_type), Type::Named { name, .. } if name == "FnOnce")
+                {
+                    Type::once(argument_type.clone(), result.clone())
+                } else {
+                    Type::function(argument_type.clone(), result.clone())
+                };
+                self.unify(&function_type, &callable, span)?;
+                self.expression_expected(environment, argument, annotations, &argument_type)?;
+                Ok(self.resolve(&result))
+            }
+            ExprKind::Function {
+                parameters,
+                body,
+                once,
+            } => {
+                let mut local = environment.clone();
+                let parameters = self.parameters(&mut local, parameters, annotations)?;
+                let result = self.fresh();
+                let mut ty = result.clone();
+                for parameter in parameters.into_iter().rev() {
+                    ty = if *once {
+                        Type::Named {
+                            name: "FnOnce".into(),
+                            arguments: vec![parameter, ty],
+                        }
+                    } else {
+                        Type::function(parameter, ty)
+                    };
+                }
+                if let Some(expected) = expected {
+                    self.unify(&ty, expected, span)?;
+                }
+                self.expression_expected(&local, body, annotations, &result)?;
+                Ok(ty)
+            }
+            ExprKind::Let { binding, body } => {
+                let ty = self.binding(environment, binding)?;
+                let scheme = self.generalize_binding(environment, &ty, binding.span);
+                let mut local = environment.clone();
+                local.insert(binding.name.clone(), scheme);
+                self.expression_in_context(&local, body, annotations, expected)
+            }
+            ExprKind::LetBind {
+                parameter,
+                action,
+                body,
+            } => {
+                let action_ty = self.expression(environment, action, annotations)?;
+                let value = self.fresh();
+                let mut local = environment.clone();
+                let parameter_ty =
+                    self.parameters(&mut local, std::slice::from_ref(parameter), annotations)?;
+                self.unify(&value, &parameter_ty[0], parameter.span)?;
+                let action_ty = self.resolve(&action_ty);
+                if let Some((action_self, input)) = monad_action_parts(&action_ty) {
+                    let context = expected.map(|ty| self.resolve(ty));
+                    let context = context.as_ref().and_then(monad_action_parts);
+                    let target = if self.knows_monad_family(action_self)
+                        || annotations
+                            .values()
+                            .any(|ty| self.resolve(ty) == *action_self)
+                        || environment.values().any(|scheme| {
+                            monad_action_parts(&self.resolve(&scheme.ty))
+                                .is_some_and(|(target, _)| target == action_self)
+                        }) {
+                        action_self
+                    } else if let Some((target, _)) = context
+                        && self.knows_monad_family(target)
+                    {
+                        target
+                    } else {
+                        return Err(self.error(
+                            span,
+                            "ambiguous generic let*: annotate the input as Monad.Action with a known family or declare an explicit Monad bound",
+                        ));
+                    };
+                    if !self.knows_monad_family(target) {
+                        self.inferred_monad_targets.push(target.clone());
+                    }
+                    self.obligations.push(traits::Obligation {
+                        predicate: Predicate {
+                            trait_name: "Core.Monad.Monad".into(),
+                            self_type: target.clone(),
+                            arguments: Vec::new(),
+                            associated: BTreeMap::new(),
+                        },
+                        span,
+                    });
+                    let action_family = |payload: &Type| Type::Named {
+                        name: traits::projection_name("Core.Monad.Monad", "Action"),
+                        arguments: vec![target.clone(), payload.clone()],
+                    };
+                    self.unify(&value, input, parameter.span)?;
+                    self.unify(&action_ty, &action_family(input), action.span)?;
+                    let result_context = context.map(|(_, output)| action_family(output));
+                    let body_type = self.expression_in_context(
+                        &local,
+                        body,
+                        annotations,
+                        result_context.as_ref(),
+                    )?;
+                    let body_type = self.resolve(&body_type);
+                    let Some((_, output)) =
+                        monad_action_parts(result_context.as_ref().unwrap_or(&body_type))
+                    else {
+                        return Err(self.error(
+                            body.span,
+                            "generic let* continuation must return a Monad.Action",
+                        ));
+                    };
+                    let result = action_family(output);
+                    self.unify(&body_type, &result, body.span)?;
+                    self.bind_methods.insert(span, BindTarget::Generic);
+                    self.expression_types.insert(span, result.clone());
+                    return Ok(result);
+                }
+                let result = self.expression(&local, body, annotations)?;
+                let output = self.fresh();
+                let instance = self.select_monad(&action_ty, &result, span)?;
+                let action_type = Type::Named {
+                    name: instance.target.clone(),
+                    arguments: vec![value.clone()],
+                };
+                let result_type = Type::Named {
+                    name: instance.target.clone(),
+                    arguments: vec![output],
+                };
+                self.unify(&action_ty, &action_type, action.span)?;
+                self.unify(&result, &result_type, body.span)?;
+                let method = self.instantiate(&Scheme {
+                    variables: instance.variables,
+                    ty: instance.bind_type,
+                    constructor: None,
+                    predicates: Vec::new(),
+                });
+                let expected = Type::function(
+                    action_type,
+                    Type::once(Type::once(value, result_type.clone()), result_type),
+                );
+                self.unify(&method, &expected, span)?;
+                self.bind_methods
+                    .insert(span, BindTarget::Concrete(instance.bind));
+                Ok(self.resolve(&result))
+            }
+            ExprKind::Match { value, arms } => {
+                self.match_expression(environment, value, arms, annotations, span, expected)
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let condition_type = self.expression(environment, condition, annotations)?;
+                self.unify(&condition_type, &Type::named("Bool"), condition.span)?;
+                let result = expected.cloned().unwrap_or_else(|| self.fresh());
+                let then_type =
+                    self.expression_expected(environment, then_branch, annotations, &result)?;
+                self.expression_expected(environment, else_branch, annotations, &result)?;
+                Ok(self.resolve(&then_type))
+            }
+            ExprKind::Unary { operator, operand } => {
+                if operator == "&" {
+                    let inner = self.expression(environment, operand, annotations)?;
+                    return Ok({
+                        let ty = Type::Named {
+                            name: "@ref".into(),
+                            arguments: vec![inner],
+                        };
+                        self.expression_types.insert(span, ty.clone());
+                        ty
+                    });
+                }
+                if operator == "*" {
+                    let operand_type = self.expression(environment, operand, annotations)?;
+                    let inner = self.fresh();
+                    self.unify(
+                        &operand_type,
+                        &Type::Named {
+                            name: "@ref".into(),
+                            arguments: vec![inner.clone()],
+                        },
+                        span,
+                    )?;
+                    let ty = self.resolve(&inner);
+                    self.expression_types.insert(span, ty.clone());
+                    return Ok(ty);
+                }
+                if operator != "+" && operator != "-" {
+                    return Err(
+                        self.error(span, format!("unsupported unary operator `{operator}`"))
+                    );
+                }
+                let ty = self.expression(environment, operand, annotations)?;
+                if operator == "-" {
+                    let ty = self.operator_type(operator, ty, None, span)?;
+                    self.expression_types.insert(span, ty.clone());
+                    return Ok(ty);
+                }
+                self.restrict_numeric(&ty, crate::numeric::NUMBERS, operand.span)?;
+                Ok(self.resolve(&ty))
+            }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } => {
+                let boolean = match operator.as_str() {
+                    "+" | "-" | "*" | "/" | "=" | "<>" | "<" | ">" | "<=" | ">=" => false,
+                    "&&" | "||" => true,
+                    _ => {
+                        return Err(
+                            self.error(span, format!("unsupported binary operator `{operator}`"))
+                        );
+                    }
+                };
+                let left_type = self.expression(environment, left, annotations)?;
+                let right_type = self.expression(environment, right, annotations)?;
+                if boolean {
+                    self.unify(&left_type, &Type::named("Bool"), left.span)?;
+                    self.unify(&right_type, &Type::named("Bool"), right.span)?;
+                } else {
+                    let ty = self.operator_type(operator, left_type, Some(right_type), span)?;
+                    self.expression_types.insert(span, ty.clone());
+                    return Ok(ty);
+                }
+                Ok(Type::named("Bool"))
+            }
+            ExprKind::Annotated {
+                expression,
+                annotation,
+            } => {
+                let annotation_type = self.annotation(annotation, annotations)?;
+                if let Some(expected) = expected {
+                    self.unify(&annotation_type, expected, annotation.span)?;
+                }
+                self.expression_expected(environment, expression, annotations, &annotation_type)
+            }
+        }?;
+        self.expression_types.insert(span, ty.clone());
+        Ok(ty)
+    }
+}

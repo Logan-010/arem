@@ -1,0 +1,471 @@
+//! Expression lowering: closures, values, and expression trees.
+
+use super::*;
+
+impl Generator<'_> {
+    pub(super) fn fresh(&mut self) -> String {
+        let name = format!("__value_{}", self.next);
+        self.next += 1;
+        name
+    }
+    pub(super) fn value_place(&self, name: &str) -> String {
+        self.value_aliases
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.into())
+    }
+    pub(super) fn closure(
+        &mut self,
+        module: &PathBuf,
+        parameters: &[Parameter],
+        body: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+        ty: &Type,
+    ) -> Result<String, ProjectError> {
+        if parameters.is_empty() {
+            return self.expression(module, body, environment, substitutions);
+        }
+        let Some((argument, result, _)) = ty.callable_parts() else {
+            unreachable!()
+        };
+        let parameter = self.fresh();
+        // A template's definition-site dependencies are borrowed even when the
+        // caller is consuming. Moving a caller must not move an imported or
+        // enclosing helper's private captured values into that caller.
+        let saved_aliases = self.value_aliases.clone();
+        let used = referenced_names(body);
+        let templates = environment
+            .iter()
+            .filter(|(name, symbol)| {
+                (used.contains(*name) || name.starts_with("@trait_"))
+                    && matches!(symbol, Symbol::Template(_) | Symbol::TraitCaptures(_))
+            })
+            .map(|(name, symbol)| (name.clone(), symbol.clone()))
+            .collect();
+        let mut dependencies = BTreeMap::new();
+        collect_captures(self, &templates, &mut dependencies, &mut BTreeSet::new());
+        let mut captures = Vec::new();
+        for (name, ty) in dependencies {
+            let alias = self.fresh();
+            let copy = Self::native_copy(&ty);
+            captures.push((
+                alias.clone(),
+                format!(
+                    "let {alias} = {}({});",
+                    if copy { "" } else { "&" },
+                    self.value_place(&name)
+                ),
+            ));
+            self.value_aliases
+                .insert(name, if copy { alias } else { format!("(*{alias})") });
+        }
+        let mut local = environment.clone();
+        if parameters[0].name != "_" {
+            local.insert(
+                parameters[0].name.clone(),
+                Symbol::Value {
+                    name: parameter.clone(),
+                    ty: argument.clone(),
+                },
+            );
+        }
+        let code = self.closure(
+            module,
+            &parameters[1..],
+            body,
+            &local,
+            substitutions,
+            result,
+        )?;
+        let native = self.native(module, body.span, ty)?;
+        let argument = self.native(module, parameters[0].span, argument)?;
+        self.value_aliases = saved_aliases;
+        let names = code
+            .split(|character: char| !character.is_alphanumeric() && character != '_')
+            .collect::<BTreeSet<_>>();
+        let captures = captures
+            .into_iter()
+            .filter(|(alias, _)| names.contains(alias.as_str()))
+            .map(|(_, declaration)| declaration)
+            .collect::<String>();
+        Ok(format!(
+            "{{ {captures} let __closure: {native} = ::std::boxed::Box::new(move |{parameter}: {argument}| {{ {code} }}); __closure }}"
+        ))
+    }
+    pub(super) fn expression(
+        &mut self,
+        module: &PathBuf,
+        expression: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+    ) -> Result<String, ProjectError> {
+        let span = expression.span;
+        match &expression.kind {
+            ExprKind::Tuple(elements) => Ok(format!(
+                "({})",
+                elements
+                    .iter()
+                    .map(|element| self.expression(module, element, environment, substitutions))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", ")
+            )),
+            ExprKind::Number(value) => {
+                let Type::Named { name, .. } = self.ty(module, span, substitutions) else {
+                    unreachable!("concrete numeric literal")
+                };
+                value
+                    .rust_literal(crate::numeric::NumericType::from_name(&name).unwrap())
+                    .map_err(|message| self.error(module, span, message))
+            }
+            ExprKind::String(value) => Ok(format!("::std::string::String::from({value:?})")),
+            ExprKind::Character(value) => Ok(format!("{value:?}")),
+            ExprKind::Boolean(value) => Ok(value.to_string()),
+            ExprKind::Unit => Ok("()".into()),
+            ExprKind::Record { base, fields } => self.record_expression(
+                module,
+                expression,
+                base.as_deref(),
+                fields,
+                environment,
+                substitutions,
+            ),
+            ExprKind::Field { value, name } => {
+                if (self.checked.modules[module]
+                    .trait_methods
+                    .contains_key(&expression.span)
+                    || self.checked.modules[module]
+                        .generic_trait_methods
+                        .contains_key(&expression.span))
+                    && let Some(path) = expression.value_path()
+                {
+                    return self.expression(
+                        module,
+                        &Expr {
+                            kind: ExprKind::Name(path),
+                            span: expression.span,
+                        },
+                        environment,
+                        substitutions,
+                    );
+                }
+                if let Some(path) = expression.value_path()
+                    && let Some(symbol) = environment.get(&path.join("."))
+                {
+                    let ty = self.ty(module, expression.span, substitutions);
+                    return self.symbol(module, expression.span, symbol, &ty);
+                }
+                let mut ty = self.ty(module, value.span, substitutions);
+                let borrowed = matches!(&ty, Type::Named { name, .. } if name == "@ref");
+                while let Type::Named { name, arguments } = &ty {
+                    if name != "@ref" {
+                        break;
+                    }
+                    ty = arguments[0].clone();
+                }
+                let Type::Named { name: nominal, .. } = ty else {
+                    unreachable!("checked record field")
+                };
+                let field = self.checked.entry().types[&nominal]
+                    .fields
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .position(|field| field.name == *name)
+                    .unwrap();
+                let recursive = crate::infer::recursive_edge(
+                    &self.checked.entry().types[&nominal]
+                        .fields
+                        .as_ref()
+                        .unwrap()[field]
+                        .ty,
+                    &nominal,
+                );
+                let value = self.expression(module, value, environment, substitutions)?;
+                Ok(format!(
+                    "{}{}({value}).__field{field}",
+                    if borrowed { "&" } else { "" },
+                    if recursive { "*" } else { "" }
+                ))
+            }
+            ExprKind::Name(path) => {
+                let ty = self.ty(module, span, substitutions);
+                if let Some(method) = self.checked.modules[module]
+                    .generic_trait_methods
+                    .get(&span)
+                {
+                    let self_type = crate::infer::normalize_type(
+                        &substitute(&method.self_type, substitutions),
+                        &self.checked.entry().traits,
+                        &self.checked.entry().trait_instances,
+                    )
+                    .map_err(|message| self.error(module, span, message))?;
+                    let Type::Named {
+                        name: target,
+                        arguments,
+                    } = &self_type
+                    else {
+                        return Err(self.error(
+                            module,
+                            span,
+                            format!("trait specialization needs concrete Self, found {self_type}"),
+                        ));
+                    };
+                    let trait_arguments = method
+                        .arguments
+                        .iter()
+                        .map(|ty| {
+                            crate::infer::normalize_type(
+                                &substitute(ty, substitutions),
+                                &self.checked.entry().traits,
+                                &self.checked.entry().trait_instances,
+                            )
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|message| self.error(module, span, message))?;
+                    let instance = self
+                        .checked
+                        .entry()
+                        .trait_instances
+                        .get(&(method.trait_name.clone(), target.clone(), trait_arguments))
+                        .filter(|_| {
+                            crate::infer::supported_trait_target(&method.trait_name, arguments)
+                        })
+                        .ok_or_else(|| {
+                            self.error(
+                                module,
+                                span,
+                                format!(
+                                    "no executable implementation of {} for {self_type}",
+                                    method.trait_name
+                                ),
+                            )
+                        })?;
+                    if instance.foreign {
+                        return self.symbol(
+                            module,
+                            span,
+                            &Symbol::Bridge {
+                                trait_name: method.trait_name.clone(),
+                                target: target.clone(),
+                                arguments: method
+                                    .arguments
+                                    .iter()
+                                    .map(|ty| {
+                                        crate::infer::normalize_type(
+                                            &substitute(ty, substitutions),
+                                            &self.checked.entry().traits,
+                                            &self.checked.entry().trait_instances,
+                                        )
+                                    })
+                                    .collect::<Result<_, _>>()
+                                    .map_err(|message| self.error(module, span, message))?,
+                                method: method.method.clone(),
+                            },
+                            &ty,
+                        );
+                    }
+                    let reference = &instance.methods[&method.method];
+                    let symbol = self.methods.get(reference).cloned().ok_or_else(|| {
+                        self.error(
+                            module,
+                            span,
+                            "trait implementation is not initialized before this use",
+                        )
+                    })?;
+                    self.symbol(module, span, &symbol, &ty)
+                } else if let Some(method) = self.checked.modules[module].trait_methods.get(&span) {
+                    let symbol = self.methods[method].clone();
+                    self.symbol(module, span, &symbol, &ty)
+                } else {
+                    self.symbol(module, span, &environment[&path.join(".")], &ty)
+                }
+            }
+            ExprKind::Apply { function, argument } => {
+                if let Some(call) =
+                    self.bounded_application(module, expression, environment, substitutions)?
+                {
+                    return Ok(call);
+                }
+                // Declare an owned temporary before the callable, but evaluate
+                // it afterwards. Typed callable lifetimes may mention their
+                // argument, so the referent must outlive the callable's drop.
+                // Named/field places must remain borrows, never hidden moves.
+                let borrowed_temporary = match &argument.kind {
+                    ExprKind::Unary { operator, operand }
+                        if operator == "&"
+                            && matches!(
+                                operand.kind,
+                                ExprKind::Apply { .. }
+                                    | ExprKind::Record { .. }
+                                    | ExprKind::Tuple(_)
+                                    | ExprKind::If { .. }
+                                    | ExprKind::Let { .. }
+                                    | ExprKind::Match { .. }
+                            ) =>
+                    {
+                        Some(operand.as_ref())
+                    }
+                    _ => None,
+                };
+                let reusable = matches!(
+                    self.ty(module, function.span, substitutions),
+                    Type::Function(..)
+                );
+                let function = self.expression(module, function, environment, substitutions)?;
+                // Calling Fn borrows its place, including record fields and
+                // explicitly dereferenced shared callable references. FnOnce
+                // still consumes its value.
+                let function = if reusable {
+                    format!("&({function})")
+                } else {
+                    function
+                };
+                let temporary = self.fresh();
+                if let Some(operand) = borrowed_temporary {
+                    let owner = self.fresh();
+                    let value = self.expression(module, operand, environment, substitutions)?;
+                    return Ok(format!(
+                        "{{ let {owner}; let {temporary} = {function}; {owner} = {value}; {temporary}(&{owner}) }}"
+                    ));
+                }
+                let argument = self.expression(module, argument, environment, substitutions)?;
+                Ok(format!(
+                    "{{ let {temporary} = {function}; {temporary}({argument}) }}"
+                ))
+            }
+            ExprKind::Function {
+                parameters, body, ..
+            } => {
+                let ty = self.ty(module, span, substitutions);
+                self.closure(module, parameters, body, environment, substitutions, &ty)
+            }
+            ExprKind::Let { binding, body } => {
+                let mut statements = String::new();
+                let symbol =
+                    self.binding(module, binding, environment, substitutions, &mut statements)?;
+                let mut local = environment.clone();
+                local.insert(binding.name.clone(), symbol);
+                let body = self.expression(module, body, &local, substitutions)?;
+                Ok(format!("{{ {statements} {body} }}"))
+            }
+            ExprKind::LetBind {
+                parameter,
+                action,
+                body,
+                ..
+            } => {
+                let action_ty = self.ty(module, action.span, substitutions);
+                let Type::Named { name, arguments } = &action_ty else {
+                    return Err(self.error(
+                        module,
+                        span,
+                        "let* specialization requires a concrete action type",
+                    ));
+                };
+                let method =
+                    match &self.checked.modules[module].bind_methods[&span] {
+                        crate::infer::BindTarget::Concrete(method) => method,
+                        crate::infer::BindTarget::Generic => {
+                            let key = ("Core.Monad.Monad".into(), name.clone(), vec![]);
+                            let instance =
+                                self.checked.entry().trait_instances.get(&key).ok_or_else(
+                                    || {
+                                        self.error(
+                                            module,
+                                            span,
+                                            format!(
+                                                "no executable Monad implementation for {action_ty}"
+                                            ),
+                                        )
+                                    },
+                                )?;
+                            &instance.methods["bind"]
+                        }
+                    };
+                let continuation_ty = Type::once(
+                    arguments[0].clone(),
+                    self.ty(module, body.span, substitutions),
+                );
+                let bind_ty = Type::Function(
+                    Box::new(action_ty),
+                    Box::new(Type::once(
+                        continuation_ty.clone(),
+                        self.ty(module, body.span, substitutions),
+                    )),
+                );
+                let symbol = self.methods.get(method).cloned().ok_or_else(|| {
+                    self.error(
+                        module,
+                        span,
+                        "Monad implementation is not initialized before this use",
+                    )
+                })?;
+                let bind = self.symbol(module, span, &symbol, &bind_ty)?;
+                let action = self.expression(module, action, environment, substitutions)?;
+                let continuation = self.closure(
+                    module,
+                    std::slice::from_ref(parameter),
+                    body,
+                    environment,
+                    substitutions,
+                    &continuation_ty,
+                )?;
+                let function = self.fresh();
+                let partial = self.fresh();
+                Ok(format!(
+                    "{{ let {function} = {bind}; let {partial} = {function}({action}); {partial}({continuation}) }}"
+                ))
+            }
+            ExprKind::Match { value, arms } => {
+                self.match_expression(module, value, arms, environment, substitutions)
+            }
+            ExprKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let condition = self.expression(module, condition, environment, substitutions)?;
+                let yes = self.expression(module, then_branch, environment, substitutions)?;
+                let no = self.expression(module, else_branch, environment, substitutions)?;
+                let temporary = self.fresh();
+                Ok(format!(
+                    "{{ let {temporary} = {condition}; if {temporary} {{ {yes} }} else {{ {no} }} }}"
+                ))
+            }
+            ExprKind::Unary { operator, operand } => {
+                let operand = self.expression(module, operand, environment, substitutions)?;
+                if operator == "-" {
+                    Ok(crate::numeric::rust_negation(&operand))
+                } else if operator == "&" {
+                    Ok(format!("&({operand})"))
+                } else if operator == "*" {
+                    Ok(format!("*({operand})"))
+                } else {
+                    Ok(operand)
+                }
+            }
+            ExprKind::Binary {
+                operator,
+                left,
+                right,
+            } => {
+                let left = self.expression(module, left, environment, substitutions)?;
+                let right = self.expression(module, right, environment, substitutions)?;
+                if let Some(expression) = crate::numeric::rust_arithmetic(operator, &left, &right) {
+                    Ok(expression)
+                } else {
+                    let operator = match operator.as_str() {
+                        "=" => "==",
+                        "<>" => "!=",
+                        other => other,
+                    };
+                    Ok(format!("({left} {operator} {right})"))
+                }
+            }
+            ExprKind::Annotated { expression, .. } => {
+                self.expression(module, expression, environment, substitutions)
+            }
+        }
+    }
+}

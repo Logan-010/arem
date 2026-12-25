@@ -1,0 +1,241 @@
+use super::Type;
+
+fn types(source: &str) -> Vec<String> {
+    crate::check(source)
+        .unwrap()
+        .bindings
+        .into_iter()
+        .map(|binding| binding.ty.to_string())
+        .collect()
+}
+
+fn rejects(source: &str, message: &str) {
+    let error = crate::check(source).unwrap_err();
+    assert!(error.message.contains(message), "{source}\n{error}");
+    assert!(error.span.start <= error.span.end && error.span.end <= source.len());
+}
+
+#[test]
+fn literal_and_arithmetic_types() {
+    assert_eq!(
+        types("let a = 1 + 2 * 3\nlet b = true\nlet c = \"λ\"\nlet d = 'x'\nlet e = ()"),
+        ["I32", "Bool", "String", "Char", "Unit"]
+    );
+    assert_eq!(
+        types("let compare x y = x <= y\nlet negative x = -x\nlet both a b = a && b"),
+        [
+            "'a -> 'b -> Bool",
+            "'a -> Core.Ops.Neg.Output<'a>",
+            "Bool -> Bool -> Bool"
+        ]
+    );
+}
+
+#[test]
+fn polymorphic_identity_has_independent_instantiations() {
+    assert_eq!(
+        types("let id x = x\nlet a = id 1\nlet b = id true\nlet c = id \"text\""),
+        ["'a -> 'a", "I32", "Bool", "String"]
+    );
+}
+
+#[test]
+fn local_let_polymorphism_and_higher_order_functions() {
+    assert_eq!(
+        types("let x = let id x = x in let ignored = id true in id 1"),
+        ["I32"]
+    );
+    assert_eq!(
+        types("let compose f g x = f (g x)"),
+        ["('a -> 'b) -> ('c -> 'a) -> 'c -> 'b"]
+    );
+}
+
+#[test]
+fn parameters_and_captured_variables_are_not_generalized() {
+    rejects("let bad f = let a = f 1 in f true", "type mismatch");
+    rejects(
+        "let bad x = let f y = x in let a = f 1 + 1 in if f true then 1 else 2",
+        "type mismatch",
+    );
+    assert_eq!(types("let keep x = let f y = x in f"), ["'a -> 'b -> 'a"]);
+}
+
+#[test]
+fn occurs_check_rejects_self_application() {
+    rejects("let bad x = x x", "infinite type");
+    rejects("let rec bad x = bad (fun y -> x)", "infinite type");
+}
+
+#[test]
+fn recursion_is_monomorphic_within_its_definition() {
+    assert_eq!(
+        types("let rec factorial n = if n = 0 then 1 else n * factorial (n - 1)"),
+        ["I32 -> I32"]
+    );
+    assert_eq!(types("let rec loop = fun x -> loop x"), ["'a -> 'b"]);
+    rejects(
+        "let rec bad x = if true then bad 1 else bad true",
+        "type mismatch",
+    );
+    rejects("let rec x = x", "recursive bindings must define functions");
+}
+
+#[test]
+fn annotations_constrain_parameters_results_and_expressions() {
+    assert_eq!(
+        types("let id (x : 'a) : 'a = x\nlet add (x : I32) : I32 = x + 1\nlet a = (true : Bool)"),
+        ["'a -> 'a", "I32 -> I32", "Bool"]
+    );
+    rejects("let f (x : I32) : Bool = x", "type mismatch");
+    rejects("let x = (true : I32)", "type mismatch");
+    rejects(
+        "let f (x : 'a) (y : 'a) = if x then y + 1 else 0",
+        "type mismatch",
+    );
+}
+
+#[test]
+fn annotation_variables_are_local_to_each_binding() {
+    assert_eq!(
+        types("let a (x : 'a) = x + 1\nlet b (x : 'a) = if x then 1 else 0"),
+        ["I32 -> I32", "Bool -> I32"]
+    );
+}
+
+#[test]
+fn constructors_and_arity_are_checked() {
+    rejects("let f (x : Missing) = x", "unknown type");
+    rejects(
+        "type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO) = x",
+        "expects 1 type argument",
+    );
+    rejects("let f (x : I32<Bool>) = x", "expects 0 type argument");
+    assert_eq!(
+        types("type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO<IO<Unit>>) = x"),
+        ["Standalone.IO<Standalone.IO<Unit>> -> Standalone.IO<Standalone.IO<Unit>>"]
+    );
+    assert_eq!(
+        types("let f (x : IOVar<I32>) (y : MVar<Bool>) = y"),
+        ["IOVar<I32> -> MVar<Bool> -> MVar<Bool>"]
+    );
+}
+
+#[test]
+fn function_type_annotations() {
+    assert_eq!(
+        types("let apply (f : I32 -> Bool) x = f x"),
+        ["(I32 -> Bool) -> I32 -> Bool"]
+    );
+    rejects("let x : I32 -> Bool = fun x -> x + 1", "type mismatch");
+}
+
+#[test]
+fn lexical_scopes_shadow_without_leaking() {
+    assert_eq!(
+        types("let x = 1\nlet y = let x = true in x\nlet z = x + 1\nlet x = x + 2"),
+        ["I32", "Bool", "I32", "I32"]
+    );
+    rejects(
+        "let x = let hidden = 1 in hidden\nlet y = hidden",
+        "unbound value `hidden`",
+    );
+    rejects("let x = x", "unbound value `x`");
+    rejects("let x = later\nlet later = 1", "unbound value `later`");
+}
+
+#[test]
+fn duplicate_parameters_are_diagnosed_but_wildcards_can_repeat() {
+    rejects("let f x x = x", "duplicate parameter");
+    assert_eq!(types("let f _ _ = 1"), ["'a -> 'b -> I32"]);
+}
+
+#[test]
+fn branches_conditions_calls_and_operators_are_checked() {
+    rejects("let x = if 1 then 2 else 3", "type mismatch");
+    rejects("let x = if true then 1 else false", "type mismatch");
+    rejects("let x = 1 true", "type mismatch");
+    rejects("let x = true + 1", "type mismatch");
+    rejects("let x = 1 && true", "type mismatch");
+    rejects("let equal f = (fun x -> x) = f", "function targets");
+}
+
+#[test]
+fn main_is_an_io_unit_action_not_a_function_or_pure_result() {
+    rejects("let main = 1", "type mismatch");
+    rejects("let main x = x", "main must be an IO<Unit> action binding");
+    // Divergence can inhabit any result type; this checks only its type,
+    // not termination or the existence of a runtime.
+    assert_eq!(
+        types("let rec loop x = loop x\nlet main = loop ()"),
+        ["'a -> 'b", "IO<Unit>"]
+    );
+}
+
+#[test]
+fn io_handles_cannot_be_unwrapped_by_pure_identity() {
+    rejects(
+        "type IO<'a> = IO of (Unit -> 'a)\nlet run (action : IO<I32>) : I32 = action",
+        "type mismatch",
+    );
+    rejects("let read (cell : IOVar<I32>) : I32 = cell", "type mismatch");
+    rejects("let x = unsafe_perform_io action", "unbound value");
+}
+
+#[test]
+fn unsupported_imports_and_paths_are_explicit_errors() {
+    rejects("open Module", "module loading");
+    rejects("open rust Rayon.Prelude", "Rust imports");
+    rejects("let x = Module.value", "unbound value `Module.value`");
+    rejects("let f (x : Module.Value) = x", "unknown type");
+}
+
+#[test]
+fn errors_point_to_the_offending_expression() {
+    let source = "let x = 1 + true";
+    let error = crate::check(source).unwrap_err();
+    assert_eq!(&source[error.span.start..error.span.end], "1 + true");
+}
+
+#[test]
+fn example_and_empty_library_modules_check_without_main() {
+    assert_eq!(
+        types(include_str!("../../../../examples/Math.arem")),
+        ["'a -> 'b -> Core.Ops.Add.Output<'a, 'b>", "I32 -> I32"]
+    );
+    assert!(crate::check("").unwrap().bindings.is_empty());
+}
+
+#[test]
+fn displayed_type_variables_are_canonical_not_allocation_ids() {
+    let ty = Type::function(
+        Type::Variable(99),
+        Type::function(Type::Variable(3), Type::Variable(99)),
+    );
+    assert_eq!(ty.to_string(), "'a -> 'b -> 'a");
+}
+
+#[test]
+fn in_memory_check_uses_the_same_implicit_prelude_and_opt_out() {
+    assert_eq!(types("let answer = min (abs (-42)) 100"), ["I32"]);
+    rejects(
+        "unopen Core.Prelude\nlet answer = min 1 2",
+        "unbound value `min`",
+    );
+    assert_eq!(
+        types("unopen Core.Prelude\nopen Core.Cmp\nlet answer = min 1 2"),
+        ["I32"]
+    );
+}
+
+#[test]
+fn environment_substitutions_prevent_overgeneralization() {
+    rejects(
+        "let bad x = let y z = x z in let a = y 1 in y true",
+        "type mismatch",
+    );
+    rejects(
+        "let bad f = let x = f () in let a = x 1 in x true",
+        "type mismatch",
+    );
+}
