@@ -236,7 +236,7 @@ impl Parser {
             let mut arms = Vec::new();
             loop {
                 let start = self.position().start;
-                let pattern = self.pattern()?;
+                let pattern = self.pattern_top()?;
                 let guard = if self.eat(&TokenKind::When) {
                     Some(self.expression(0)?)
                 } else {

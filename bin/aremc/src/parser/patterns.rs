@@ -26,21 +26,77 @@ impl Parser {
         Ok(pattern)
     }
 
+    /// A pattern without alternatives: a payload pattern plus an optional `as` alias.
+    pub(super) fn pattern_single(&mut self) -> Result<Pattern, ParseError> {
+        let pattern = self.pattern()?;
+        if self.peek() != Some(&TokenKind::As) {
+            return Ok(pattern);
+        }
+        let name = match &pattern.kind {
+            PatternKind::Binding(parameter) if parameter.name != "_" => parameter.name.clone(),
+            _ => {
+                return Err(self.error("`as` requires a binding name on the left"));
+            }
+        };
+        let start = pattern.span.start;
+        self.bump()?;
+        let inner = self.pattern_single()?;
+        let end = inner.span.end;
+        Ok(Pattern {
+            kind: PatternKind::Alias {
+                name,
+                pattern: Box::new(inner),
+            },
+            span: Span { start, end },
+        })
+    }
+
+    /// A match-arm pattern: `as` aliases joined by `|` alternatives.
+    pub(super) fn pattern_top(&mut self) -> Result<Pattern, ParseError> {
+        let first = self.pattern_single()?;
+        if self.peek() != Some(&TokenKind::Pipe) || !self.next_starts_pattern_atom() {
+            return Ok(first);
+        }
+        let start = first.span.start;
+        let mut alternatives = vec![first];
+        while self.eat(&TokenKind::Pipe) {
+            alternatives.push(self.pattern_single()?);
+        }
+        Ok(Pattern {
+            kind: PatternKind::Alternatives(alternatives),
+            span: Span {
+                start,
+                end: self.previous_end(),
+            },
+        })
+    }
+
     pub(super) fn starts_pattern_atom(&self) -> bool {
+        self.peek()
+            .is_some_and(|kind| self.token_starts_pattern_atom(kind))
+    }
+
+    /// Lookahead past `|`: alternatives only begin when a pattern atom follows,
+    /// so a stray separator surfaces as the usual `->` diagnostic.
+    pub(super) fn next_starts_pattern_atom(&self) -> bool {
+        self.tokens
+            .get(self.cursor + 1)
+            .is_some_and(|token| self.token_starts_pattern_atom(&token.kind))
+    }
+
+    fn token_starts_pattern_atom(&self, kind: &TokenKind) -> bool {
         matches!(
-            self.peek(),
-            Some(
-                TokenKind::Identifier(_)
-                    | TokenKind::Underscore
-                    | TokenKind::Number(_)
-                    | TokenKind::String(_)
-                    | TokenKind::Character(_)
-                    | TokenKind::True
-                    | TokenKind::False
-                    | TokenKind::LeftParen
-                    | TokenKind::LeftBrace
-            )
-        ) || matches!(self.peek(), Some(TokenKind::Operator(op)) if op == "-")
+            kind,
+            TokenKind::Identifier(_)
+                | TokenKind::Underscore
+                | TokenKind::Number(_)
+                | TokenKind::String(_)
+                | TokenKind::Character(_)
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::LeftParen
+                | TokenKind::LeftBrace
+        ) || matches!(kind, TokenKind::Operator(op) if op == "-")
     }
 
     pub(super) fn pattern_atom(&mut self) -> Result<Pattern, ParseError> {

@@ -497,6 +497,128 @@ fn structural_coverage_rejects_subsumed_nested_and_literal_arms() {
 }
 
 #[test]
+fn alternatives_bind_the_same_names_and_execute() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Option
+let flags value = match value with | None | Some false -> "off" | Some true -> "on"
+let small n = match n with | 0 | 1 -> "small" | _ -> "big"
+let grade name = match name with | "a" | "b" -> "top" | _ -> "other"
+let main =
+  let* _ = print_line (flags None) in
+  let* _ = print_line (flags (Some false)) in
+  let* _ = print_line (flags (Some true)) in
+  let* _ = print_line (small 1) in
+  let* _ = print_line (small 2) in
+  print_line (grade "b")
+"#,
+    )
+    .stdout("off\noff\non\nsmall\nbig\ntop\n");
+}
+
+#[test]
+fn alternatives_respect_guards_and_share_types_across_alternatives() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Option
+let f value = match value with | None | Some false when true -> "guard" | Some true -> "true" | Some false -> "false" | None -> "none"
+let main =
+  let* _ = print_line (f None) in
+  let* _ = print_line (f (Some false)) in
+  print_line (f (Some true))
+"#,
+    )
+    .stdout("guard\nguard\ntrue\n");
+}
+
+#[test]
+fn alternatives_diagnose_same_names_unreachable_and_missing_arms() {
+    let error =
+        Fixture::new("open Core.Option\nlet f value = match value with | Some x | Some y -> 0")
+            .check()
+            .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("pattern alternatives must bind the same names"),
+        "{error}"
+    );
+    let error =
+        Fixture::new("open Core.Option\nlet f value = match value with | None | Some x -> 0")
+            .check()
+            .unwrap_err();
+    assert!(
+        error.to_string().contains("alternative 1 also binds `x`"),
+        "{error}"
+    );
+    let error = Fixture::new(
+        "open Core.Option\nlet f value = match value with | None | Some _ -> 0 | None -> 1 | Some true -> 2",
+    )
+    .check()
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("unreachable match arm"),
+        "{error}"
+    );
+    let error =
+        Fixture::new("open Core.Option\nlet f value = match value with | None | Some false -> 0")
+            .check()
+            .unwrap_err();
+    assert!(
+        error.to_string().contains("non-exhaustive match"),
+        "{error}"
+    );
+}
+
+#[test]
+fn aliases_bind_the_whole_value_and_the_inner_names() {
+    Fixture::new(
+        r#"
+open Alloc.List
+open Core.IO
+open Core.Option
+let describe choice = match choice with | whole as Some number -> if number = 3 then "three" else "not-three" | None -> "none"
+let head (list : List<I32>) = match list with | list as Cons (first, _) -> if first = 5 then "five" else "not-five" | Nil -> "empty"
+let main =
+  let* _ = print_line (describe (Some 3)) in
+  let* _ = print_line (describe (None : Option<I32>)) in
+  let* _ = print_line (head (Cons (5, Cons (6, Nil)))) in
+  print_line (head Nil)
+"#,
+    )
+    .stdout("three\nnone\nfive\nempty\n");
+}
+
+#[test]
+fn alias_names_that_resolve_to_constructors_are_rejected() {
+    let error = Fixture::new(
+        "type Flag = on | off\nlet f value = match value with | on as _ -> 1 | off -> 2",
+    )
+    .check()
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("`on` is a constructor and cannot be bound"),
+        "{error}"
+    );
+    // Uppercase names parse as constructors, so `as` on the left is a parse error.
+    let error = Fixture::new(
+        "open Core.Option\nlet f value = match value with | None as whole -> whole | Some x -> x",
+    )
+    .check()
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("`as` requires a binding name on the left"),
+        "{error}"
+    );
+}
+
+#[test]
 fn guards_do_not_establish_coverage_but_must_be_boolean() {
     for source in [
         "let f value = match value with | _ when true -> 0",

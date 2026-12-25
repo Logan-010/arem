@@ -18,34 +18,62 @@ impl Generator<'_> {
         let value = self.expression(value, environment)?;
         let subject = self.local();
         let mut branches = Vec::new();
-        for (index, arm) in arms.iter().enumerate() {
+        // Alternatives lower to one Rust branch each, so choice indices are
+        // numbered after decomposition.
+        let total: usize = arms
+            .iter()
+            .map(|arm| {
+                let pattern = &self.checked_patterns[&arm.pattern.span];
+                match pattern {
+                    CheckedPattern::Alternatives(alternatives) => alternatives.len(),
+                    _ => 1,
+                }
+            })
+            .sum();
+        for arm in arms {
             let pattern = self.checked_patterns[&arm.pattern.span].clone();
-            let mut local = environment.clone();
-            let mut conditions = Vec::new();
-            let mut boxes = Vec::new();
-            let pattern = self.native_pattern(
-                &pattern,
-                arm.pattern.span,
-                &mut local,
-                &mut conditions,
-                &mut boxes,
-                false,
-            )?;
-            let guard = self.box_guards(
-                &boxes,
-                &local,
-                &conditions,
-                arm.guard.as_ref(),
-                arm.pattern.span,
-            )?;
-            let guard = format!(" if {{ {guard} }}");
-            let body = self.box_body(&boxes, &local, &arm.body, borrowed, arm.pattern.span)?;
-            let body = if let Some((selection, _)) = selection {
-                selection.branch(format!("{{ {body} }}"), index, arms.len())
-            } else {
-                body
+            let alternatives = match pattern {
+                CheckedPattern::Alternatives(alternatives) => alternatives,
+                other => vec![other],
             };
-            branches.push(format!("{pattern}{guard} => {{ {body} }}"));
+            // Bindings the arm never uses stay underscore-prefixed in Rust,
+            // where an unused binding is a warning.
+            let mut used = BTreeSet::new();
+            crate::syntax::free_names(&arm.body, &|name| environment.contains_key(name), &mut used);
+            if let Some(guard) = &arm.guard {
+                crate::syntax::free_names(guard, &|name| environment.contains_key(name), &mut used);
+            }
+            for alternative in alternatives {
+                let mut local = environment.clone();
+                let mut conditions = Vec::new();
+                let mut boxes = Vec::new();
+                let pattern = self.native_pattern(
+                    &alternative,
+                    arm.pattern.span,
+                    &mut local,
+                    &mut conditions,
+                    &mut boxes,
+                    &used,
+                    false,
+                )?;
+                let guard = self.box_guards(
+                    &boxes,
+                    &local,
+                    &conditions,
+                    arm.guard.as_ref(),
+                    arm.pattern.span,
+                    &used,
+                )?;
+                let guard = format!(" if {{ {guard} }}");
+                let body =
+                    self.box_body(&boxes, &local, &arm.body, borrowed, arm.pattern.span, &used)?;
+                let body = if let Some((selection, _)) = selection {
+                    selection.branch(format!("{{ {body} }}"), branches.len(), total)
+                } else {
+                    body
+                };
+                branches.push(format!("{pattern}{guard} => {{ {body} }}"));
+            }
         }
         let matched = format!(
             "{{ let {subject} = {value}; #[allow(unreachable_patterns)] match {subject} {{ {}, _ => unreachable!(\"checked exhaustive Arem match\") }} }}",
@@ -58,6 +86,18 @@ impl Generator<'_> {
         }
     }
 
+    /// Rust warns on unused bindings, so a binding the arm never uses is
+    /// emitted with an underscore prefix.
+    fn rendered_binding(&mut self, name: &str, used: &BTreeSet<String>) -> String {
+        let runtime = self.local();
+        if used.contains(name) {
+            runtime
+        } else {
+            format!("_{runtime}")
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn native_pattern(
         &mut self,
         pattern: &CheckedPattern,
@@ -65,6 +105,7 @@ impl Generator<'_> {
         local: &mut Environment,
         conditions: &mut Vec<String>,
         boxes: &mut BoxPatterns,
+        used: &BTreeSet<String>,
         guard_mode: bool,
     ) -> Result<String, Diagnostic> {
         Ok(match pattern {
@@ -73,7 +114,7 @@ impl Generator<'_> {
                 elements
                     .iter()
                     .map(|element| self
-                        .native_pattern(element, span, local, conditions, boxes, guard_mode))
+                        .native_pattern(element, span, local, conditions, boxes, used, guard_mode))
                     .collect::<Result<Vec<_>, _>>()?
                     .join(", ")
             ),
@@ -81,18 +122,44 @@ impl Generator<'_> {
                 if name == "_" {
                     "_".into()
                 } else {
-                    let runtime = self.local();
+                    let rendered = self.rendered_binding(name, used);
                     let borrowed = matches!(ty, Type::Named { name, .. } if name == "@ref");
                     local.insert(
                         name.clone(),
                         Symbol::Local(if guard_mode && !borrowed {
-                            format!("(*{runtime})")
+                            format!("(*{rendered})")
                         } else {
-                            runtime.clone()
+                            rendered.clone()
                         }),
                     );
-                    runtime
+                    rendered
                 }
+            }
+            CheckedPattern::Alias {
+                name,
+                ty,
+                pattern: inner,
+            } => {
+                // An alias that is never read binds nothing, so omit the
+                // whole-value binding: Rust cannot give both an owned whole
+                // and owned projections of a non-Copy value.
+                if !used.contains(name) {
+                    return self
+                        .native_pattern(inner, span, local, conditions, boxes, used, guard_mode);
+                }
+                let rendered = self.rendered_binding(name, used);
+                let borrowed = matches!(ty, Type::Named { name, .. } if name == "@ref");
+                local.insert(
+                    name.clone(),
+                    Symbol::Local(if guard_mode && !borrowed {
+                        format!("(*{rendered})")
+                    } else {
+                        rendered.clone()
+                    }),
+                );
+                let inner =
+                    self.native_pattern(inner, span, local, conditions, boxes, used, guard_mode)?;
+                format!("{rendered} @ {inner}")
             }
             CheckedPattern::Record { nominal, fields } => {
                 self.used_records.insert(nominal.clone());
@@ -116,7 +183,9 @@ impl Generator<'_> {
                     let pattern = if recursive {
                         self.boxed_pattern(pattern, boxes)
                     } else {
-                        self.native_pattern(pattern, span, local, conditions, boxes, guard_mode)?
+                        self.native_pattern(
+                            pattern, span, local, conditions, boxes, used, guard_mode,
+                        )?
                     };
                     members.push(format!("{name}: {pattern}"));
                 }
@@ -145,7 +214,9 @@ impl Generator<'_> {
                     let payload = if recursive {
                         self.boxed_pattern(payload, boxes)
                     } else {
-                        self.native_pattern(payload, span, local, conditions, boxes, guard_mode)?
+                        self.native_pattern(
+                            payload, span, local, conditions, boxes, used, guard_mode,
+                        )?
                     };
                     format!("{path}::{name}({payload})")
                 } else {
@@ -185,6 +256,9 @@ impl Generator<'_> {
                 PatternLiteral::Unit => "()".into(),
                 PatternLiteral::Number(_) => unreachable!("checked numeric literal"),
             },
+            CheckedPattern::Alternatives(_) => {
+                unreachable!("alternatives are decomposed before lowering")
+            }
         })
     }
 
@@ -204,15 +278,23 @@ impl Generator<'_> {
         conditions: &[String],
         guard: Option<&Expr>,
         span: Span,
+        used: &BTreeSet<String>,
     ) -> Result<String, Diagnostic> {
         let tail = if let Some(((runtime, pattern), rest)) = boxes.split_first() {
             let mut local = environment.clone();
             let mut tests = Vec::new();
             let mut nested = Vec::new();
-            let pattern =
-                self.native_pattern(pattern, span, &mut local, &mut tests, &mut nested, true)?;
+            let pattern = self.native_pattern(
+                pattern,
+                span,
+                &mut local,
+                &mut tests,
+                &mut nested,
+                used,
+                true,
+            )?;
             nested.extend_from_slice(rest);
-            let body = self.box_guards(&nested, &local, &tests, guard, span)?;
+            let body = self.box_guards(&nested, &local, &tests, guard, span, used)?;
             format!("match {runtime}.as_ref() {{ {pattern} => {{ {body} }}, _ => false }}")
         } else if let Some(guard) = guard {
             self.expression(guard, environment)?
@@ -233,6 +315,7 @@ impl Generator<'_> {
         body: &Expr,
         borrowed: bool,
         span: Span,
+        used: &BTreeSet<String>,
     ) -> Result<String, Diagnostic> {
         let Some(((runtime, pattern), rest)) = boxes.split_first() else {
             return self.expression(body, environment);
@@ -246,10 +329,11 @@ impl Generator<'_> {
             &mut local,
             &mut conditions,
             &mut nested,
+            used,
             false,
         )?;
         nested.extend_from_slice(rest);
-        let body = self.box_body(&nested, &local, body, borrowed, span)?;
+        let body = self.box_body(&nested, &local, body, borrowed, span, used)?;
         let guard = if conditions.is_empty() {
             String::new()
         } else {

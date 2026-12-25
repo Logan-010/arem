@@ -25,12 +25,50 @@ pub enum CheckedPattern {
         literal: crate::numeric::NumericLiteral,
         ty: Type,
     },
+    Alias {
+        name: String,
+        ty: Type,
+        pattern: Box<CheckedPattern>,
+    },
+    Alternatives(Vec<CheckedPattern>),
 }
 
 pub(super) struct PendingMatch {
     ty: Type,
     arms: Vec<(Span, bool, CheckedPattern)>,
     span: Span,
+}
+
+/// Names bound by a checked pattern with their types, for comparing alternatives.
+fn collect_bindings(pattern: &CheckedPattern, bindings: &mut BTreeMap<String, Type>) {
+    match pattern {
+        CheckedPattern::Tuple(elements) => {
+            for element in elements {
+                collect_bindings(element, bindings);
+            }
+        }
+        CheckedPattern::Record { fields, .. } => {
+            for field in fields {
+                collect_bindings(field, bindings);
+            }
+        }
+        CheckedPattern::Binding { name, ty } => {
+            if name != "_" {
+                bindings.insert(name.clone(), ty.clone());
+            }
+        }
+        CheckedPattern::Constructor { payload, .. } => {
+            if let Some(payload) = payload {
+                collect_bindings(payload, bindings);
+            }
+        }
+        CheckedPattern::Alias { name, ty, pattern } => {
+            bindings.insert(name.clone(), ty.clone());
+            collect_bindings(pattern, bindings);
+        }
+        CheckedPattern::Literal(_) | CheckedPattern::Number { .. } => {}
+        CheckedPattern::Alternatives(_) => unreachable!("alternatives never nest"),
+    }
 }
 
 impl CheckedPattern {
@@ -67,6 +105,17 @@ impl CheckedPattern {
                 variant,
                 payload: payload.map(|pattern| Box::new(pattern.map_types(map))),
             },
+            Self::Alias { name, ty, pattern } => Self::Alias {
+                name,
+                ty: map(&ty),
+                pattern: Box::new(pattern.map_types(map)),
+            },
+            Self::Alternatives(alternatives) => Self::Alternatives(
+                alternatives
+                    .into_iter()
+                    .map(|alternative| alternative.map_types(map))
+                    .collect(),
+            ),
             pattern => pattern,
         }
     }
@@ -124,12 +173,20 @@ impl Inferencer {
             let mut matrix = Vec::new();
             for (span, guarded, pattern) in pending.arms {
                 let pattern = pattern.resolve(self);
-                let pattern = coverage::Pattern::from(&pattern);
-                if coverage::witness(self, &matrix, &pattern, &value_type).is_none() {
-                    return Err(self.error(span, "unreachable match arm: pattern already covered"));
-                }
-                if !guarded {
-                    matrix.push(pattern);
+                let alternatives = match pattern {
+                    CheckedPattern::Alternatives(alternatives) => alternatives,
+                    other => vec![other],
+                };
+                for alternative in alternatives {
+                    let alternative = coverage::Pattern::from(&alternative);
+                    if coverage::witness(self, &matrix, &alternative, &value_type).is_none() {
+                        return Err(
+                            self.error(span, "unreachable match arm: pattern already covered")
+                        );
+                    }
+                    if !guarded {
+                        matrix.push(alternative);
+                    }
                 }
             }
             if let Some(missing) =
@@ -320,6 +377,96 @@ impl Inferencer {
                 let ty = self.annotation(annotation, annotations)?;
                 self.unify(expected, &ty, annotation.span)?;
                 self.pattern(environment, local, inner, expected, annotations, names)
+            }
+            PatternKind::Alias {
+                name,
+                pattern: inner,
+            } => {
+                if environment
+                    .get(name)
+                    .is_some_and(|scheme| scheme.constructor.is_some())
+                {
+                    return Err(self.error(
+                        pattern.span,
+                        format!("`{name}` is a constructor and cannot be bound"),
+                    ));
+                }
+                if !names.insert(name.clone()) {
+                    return Err(
+                        self.error(pattern.span, format!("duplicate pattern binding `{name}`"))
+                    );
+                }
+                local.insert(name.clone(), Scheme::monomorphic(expected.clone()));
+                let checked =
+                    self.pattern(environment, local, inner, expected, annotations, names)?;
+                Ok(CheckedPattern::Alias {
+                    name: name.clone(),
+                    ty: expected.clone(),
+                    pattern: Box::new(checked),
+                })
+            }
+            PatternKind::Alternatives(alternatives) => {
+                let mut checked = Vec::with_capacity(alternatives.len());
+                let mut binding_types = Vec::with_capacity(alternatives.len());
+                for alternative in alternatives {
+                    let mut local_alt = environment.clone();
+                    let mut names = BTreeSet::new();
+                    let pattern = self.pattern(
+                        environment,
+                        &mut local_alt,
+                        alternative,
+                        expected,
+                        annotations,
+                        &mut names,
+                    )?;
+                    let mut bindings = BTreeMap::new();
+                    collect_bindings(&pattern, &mut bindings);
+                    binding_types.push(bindings);
+                    checked.push(pattern);
+                }
+                let first_names: BTreeSet<String> = binding_types[0].keys().cloned().collect();
+                for (index, bindings) in binding_types.iter().enumerate().skip(1) {
+                    let names: BTreeSet<String> = bindings.keys().cloned().collect();
+                    if names != first_names {
+                        let also = names
+                            .difference(&first_names)
+                            .map(|name| format!("`{name}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let omitted = first_names
+                            .difference(&names)
+                            .map(|name| format!("`{name}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let mut details = Vec::new();
+                        if !also.is_empty() {
+                            details.push(format!("alternative {index} also binds {also}"));
+                        }
+                        if !omitted.is_empty() {
+                            details.push(format!("alternative {index} omits {omitted}"));
+                        }
+                        return Err(self.error(
+                            alternatives[index].span,
+                            format!(
+                                "pattern alternatives must bind the same names: {}",
+                                details.join("; ")
+                            ),
+                        ));
+                    }
+                }
+                for name in &first_names {
+                    let ty = binding_types[0].get(name).expect("bound name has a type");
+                    for (index, bindings) in binding_types.iter().enumerate().skip(1) {
+                        let other = bindings
+                            .get(name)
+                            .expect("alternatives bind the same names");
+                        self.unify(ty, other, alternatives[index].span)?;
+                    }
+                }
+                for (name, ty) in &binding_types[0] {
+                    local.insert(name.clone(), Scheme::monomorphic(ty.clone()));
+                }
+                Ok(CheckedPattern::Alternatives(checked))
             }
         }
     }

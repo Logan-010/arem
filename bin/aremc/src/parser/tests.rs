@@ -262,6 +262,46 @@ fn matches_parse_nullary_payload_and_catch_all_patterns() {
 }
 
 #[test]
+fn alternatives_and_aliases_parse_as_arm_patterns() {
+    let first =
+        binding("let f value = match value with | Some original | None -> original | _ -> 0");
+    let ExprKind::Match { arms, .. } = &first.value.kind else {
+        panic!()
+    };
+    assert_eq!(arms.len(), 2);
+    let PatternKind::Alternatives(alternatives) = &arms[0].pattern.kind else {
+        panic!()
+    };
+    assert_eq!(alternatives.len(), 2);
+    assert!(
+        matches!(&alternatives[0].kind, PatternKind::Constructor { path, payload: Some(payload), .. } if path == &["Some"] && matches!(payload.kind, PatternKind::Binding(ref parameter) if parameter.name == "original"))
+    );
+    assert!(
+        matches!(&alternatives[1].kind, PatternKind::Constructor { path, payload } if path == &["None"] && payload.is_none())
+    );
+    let aliased =
+        binding("let f value = match value with | original as Some (inner) -> inner | _ -> 0");
+    let ExprKind::Match { arms, .. } = &aliased.value.kind else {
+        panic!()
+    };
+    let PatternKind::Alias { name, pattern } = &arms[0].pattern.kind else {
+        panic!()
+    };
+    assert_eq!(name, "original");
+    assert!(
+        matches!(&pattern.kind, PatternKind::Constructor { path, payload: Some(payload), .. } if path == &["Some"] && matches!(payload.kind, PatternKind::Binding(ref parameter) if parameter.name == "inner"))
+    );
+    for malformed in [
+        "let f value = match value with | (original | inner) -> original",
+        "let f value = match value with | Some original as None -> 0",
+        "let f value = match value with | _ as original -> 0",
+        "let f value = match value with | original | inner | -> 0",
+    ] {
+        assert!(parse(malformed).is_err(), "{malformed}");
+    }
+}
+
+#[test]
 fn nested_literal_patterns_and_guards_have_precise_spans() {
     let source = "let f value = match value with | Some (Ok (-42 : I32)) when true -> 1 | _ -> 0";
     let module = parse(source).unwrap();
@@ -299,7 +339,7 @@ fn nested_literal_patterns_and_guards_have_precise_spans() {
         "-true",
         "Some (x, x,)",
         "Some (Ok x) when",
-        "Some x | None",
+        "Some x |",
     ] {
         assert!(
             parse(&format!(

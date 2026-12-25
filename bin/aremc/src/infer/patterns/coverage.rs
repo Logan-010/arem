@@ -31,6 +31,10 @@ impl From<&CheckedPattern> for Pattern {
                 fields: fields.iter().map(Self::from).collect(),
             },
             CheckedPattern::Binding { .. } => Self::Any,
+            CheckedPattern::Alias { pattern, .. } => Self::from(&**pattern),
+            CheckedPattern::Alternatives(_) => {
+                unreachable!("alternatives are decomposed before coverage")
+            }
             CheckedPattern::Constructor {
                 nominal,
                 variant,

@@ -2,6 +2,7 @@
 
 use crate::lexer::Span;
 use crate::numeric::NumericLiteral;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Module {
@@ -116,6 +117,11 @@ pub enum PatternKind {
         pattern: Box<Pattern>,
         annotation: Type,
     },
+    Alias {
+        name: String,
+        pattern: Box<Pattern>,
+    },
+    Alternatives(Vec<Pattern>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -258,6 +264,145 @@ impl Expr {
             }
             _ => None,
         }
+    }
+}
+
+/// Collect the names this expression references that are not bound inside it.
+/// `in_scope` reports whether a dotted name refers to an in-scope value,
+/// which distinguishes value field access from record projection. Nested
+/// bindings (function parameters, `let`, match arms) remove the names they
+/// shadow from the result.
+pub(crate) fn free_names(
+    expression: &Expr,
+    in_scope: &dyn Fn(&str) -> bool,
+    names: &mut BTreeSet<String>,
+) {
+    fn pattern_names(pattern: &Pattern, names: &mut BTreeSet<String>) {
+        match &pattern.kind {
+            PatternKind::Tuple(elements) => {
+                for element in elements {
+                    pattern_names(element, names);
+                }
+            }
+            PatternKind::Binding(parameter) => {
+                names.insert(parameter.name.clone());
+            }
+            PatternKind::Alias { name, pattern } => {
+                names.insert(name.clone());
+                pattern_names(pattern, names);
+            }
+            PatternKind::Alternatives(alternatives) => {
+                for alternative in alternatives {
+                    pattern_names(alternative, names);
+                }
+            }
+            PatternKind::Record(fields) => {
+                for field in fields {
+                    pattern_names(&field.value, names);
+                }
+            }
+            PatternKind::Constructor {
+                payload: Some(pattern),
+                ..
+            }
+            | PatternKind::Annotated { pattern, .. } => pattern_names(pattern, names),
+            _ => (),
+        }
+    }
+    fn binding_names(
+        binding: &Binding,
+        in_scope: &dyn Fn(&str) -> bool,
+        names: &mut BTreeSet<String>,
+    ) {
+        free_names(&binding.value, in_scope, names);
+        for parameter in &binding.parameters {
+            names.remove(&parameter.name);
+        }
+        if binding.recursive {
+            names.remove(&binding.name);
+        }
+    }
+    match &expression.kind {
+        ExprKind::Tuple(elements) => {
+            for element in elements {
+                free_names(element, in_scope, names);
+            }
+        }
+        ExprKind::Name(path) => {
+            names.insert(path.join("."));
+        }
+        ExprKind::Field { value, .. } => {
+            if let Some(path) = expression.value_path()
+                && in_scope(&path.join("."))
+            {
+                names.insert(path.join("."));
+            } else {
+                free_names(value, in_scope, names);
+            }
+        }
+        ExprKind::Function {
+            parameters, body, ..
+        } => {
+            free_names(body, in_scope, names);
+            for parameter in parameters {
+                names.remove(&parameter.name);
+            }
+        }
+        ExprKind::Let { binding, body } => {
+            free_names(body, in_scope, names);
+            names.remove(&binding.name);
+            binding_names(binding, in_scope, names);
+        }
+        ExprKind::LetBind {
+            parameter,
+            action,
+            body,
+        } => {
+            free_names(body, in_scope, names);
+            names.remove(&parameter.name);
+            free_names(action, in_scope, names);
+        }
+        ExprKind::Apply { function, argument } => {
+            free_names(function, in_scope, names);
+            free_names(argument, in_scope, names);
+        }
+        ExprKind::Record { base, fields } => {
+            if let Some(base) = base {
+                free_names(base, in_scope, names);
+            }
+            for field in fields {
+                free_names(&field.value, in_scope, names);
+            }
+        }
+        ExprKind::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            for expression in [condition, then_branch, else_branch] {
+                free_names(expression, in_scope, names);
+            }
+        }
+        ExprKind::Match { value, arms } => {
+            free_names(value, in_scope, names);
+            for arm in arms {
+                let mut arm_names = BTreeSet::new();
+                free_names(&arm.body, in_scope, &mut arm_names);
+                if let Some(guard) = &arm.guard {
+                    free_names(guard, in_scope, &mut arm_names);
+                }
+                let mut bound = BTreeSet::new();
+                pattern_names(&arm.pattern, &mut bound);
+                names.extend(arm_names.difference(&bound).cloned());
+            }
+        }
+        ExprKind::Unary { operand, .. } => free_names(operand, in_scope, names),
+        ExprKind::Annotated { expression, .. } => free_names(expression, in_scope, names),
+        ExprKind::Binary { left, right, .. } => {
+            free_names(left, in_scope, names);
+            free_names(right, in_scope, names);
+        }
+        _ => (),
     }
 }
 

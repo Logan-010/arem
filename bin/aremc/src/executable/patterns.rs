@@ -22,28 +22,51 @@ impl Generator<'_> {
         let mut branches = String::new();
         for arm in arms {
             let checked = self.checked.modules[module].checked_patterns[&arm.pattern.span].clone();
-            let mut local = environment.clone();
-            let mut conditions = Vec::new();
-            let mut boxes = Vec::new();
-            let pattern = self.native_pattern(
-                &checked,
-                &mut local,
-                substitutions,
-                &mut conditions,
-                &mut boxes,
-                false,
-            );
-            let guard = self.box_guards(
-                module,
-                &boxes,
-                &local,
-                &conditions,
-                arm.guard.as_ref(),
-                substitutions,
-            )?;
-            let guard = format!(" if {{ {guard} }}");
-            let body = self.box_body(module, &boxes, &local, &arm.body, borrowed, substitutions)?;
-            branches.push_str(&format!("{pattern}{guard} => {{ {body} }},"));
+            let alternatives = match checked {
+                CheckedPattern::Alternatives(alternatives) => alternatives,
+                other => vec![other],
+            };
+            // Bindings the arm never uses stay underscore-prefixed in Rust,
+            // where an unused binding is a warning.
+            let mut used = BTreeSet::new();
+            crate::syntax::free_names(&arm.body, &|name| environment.contains_key(name), &mut used);
+            if let Some(guard) = &arm.guard {
+                crate::syntax::free_names(guard, &|name| environment.contains_key(name), &mut used);
+            }
+            for alternative in alternatives {
+                let mut local = environment.clone();
+                let mut conditions = Vec::new();
+                let mut boxes = Vec::new();
+                let pattern = self.native_pattern(
+                    &alternative,
+                    &mut local,
+                    substitutions,
+                    &mut conditions,
+                    &mut boxes,
+                    &used,
+                    false,
+                );
+                let guard = self.box_guards(
+                    module,
+                    &boxes,
+                    &local,
+                    &conditions,
+                    arm.guard.as_ref(),
+                    substitutions,
+                    &used,
+                )?;
+                let guard = format!(" if {{ {guard} }}");
+                let body = self.box_body(
+                    module,
+                    &boxes,
+                    &local,
+                    &arm.body,
+                    borrowed,
+                    substitutions,
+                    &used,
+                )?;
+                branches.push_str(&format!("{pattern}{guard} => {{ {body} }},"));
+            }
         }
         // String tests become Rust guards, whose exhaustiveness Rust cannot
         // prove. Arem has already checked coverage, so the fallback is unreachable.
@@ -52,6 +75,18 @@ impl Generator<'_> {
         ))
     }
 
+    /// Rust warns on unused bindings, so a binding the arm never uses is
+    /// emitted with an underscore prefix.
+    fn rendered_binding(&mut self, name: &str, used: &BTreeSet<String>) -> String {
+        let runtime = self.fresh();
+        if used.contains(name) {
+            runtime
+        } else {
+            format!("_{runtime}")
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn native_pattern(
         &mut self,
         pattern: &CheckedPattern,
@@ -59,6 +94,7 @@ impl Generator<'_> {
         substitutions: &Substitutions,
         conditions: &mut Vec<String>,
         boxes: &mut BoxPatterns,
+        used: &BTreeSet<String>,
         guard_mode: bool,
     ) -> String {
         match pattern {
@@ -72,6 +108,7 @@ impl Generator<'_> {
                         substitutions,
                         conditions,
                         boxes,
+                        used,
                         guard_mode
                     ))
                     .collect::<Vec<_>>()
@@ -99,6 +136,7 @@ impl Generator<'_> {
                                 substitutions,
                                 conditions,
                                 boxes,
+                                used,
                                 guard_mode,
                             )
                         };
@@ -115,21 +153,65 @@ impl Generator<'_> {
                 if name == "_" {
                     return "_".into();
                 }
-                let runtime = self.fresh();
+                let rendered = self.rendered_binding(name, used);
                 local.insert(
                     name.clone(),
                     Symbol::Value {
                         name: if guard_mode
                             && !matches!(ty, Type::Named { name, .. } if name == "@ref")
                         {
-                            format!("(*{runtime})")
+                            format!("(*{rendered})")
                         } else {
-                            runtime.clone()
+                            rendered.clone()
                         },
                         ty: substitute(ty, substitutions),
                     },
                 );
-                runtime
+                rendered
+            }
+            CheckedPattern::Alias {
+                name,
+                ty,
+                pattern: inner,
+            } => {
+                // An alias that is never read binds nothing, so omit the
+                // whole-value binding: Rust cannot give both an owned whole
+                // and owned projections of a non-Copy value.
+                if !used.contains(name) {
+                    return self.native_pattern(
+                        inner,
+                        local,
+                        substitutions,
+                        conditions,
+                        boxes,
+                        used,
+                        guard_mode,
+                    );
+                }
+                let rendered = self.rendered_binding(name, used);
+                local.insert(
+                    name.clone(),
+                    Symbol::Value {
+                        name: if guard_mode
+                            && !matches!(ty, Type::Named { name, .. } if name == "@ref")
+                        {
+                            format!("(*{rendered})")
+                        } else {
+                            rendered.clone()
+                        },
+                        ty: substitute(ty, substitutions),
+                    },
+                );
+                let inner = self.native_pattern(
+                    inner,
+                    local,
+                    substitutions,
+                    conditions,
+                    boxes,
+                    used,
+                    guard_mode,
+                );
+                format!("{rendered} @ {inner}")
             }
             CheckedPattern::Constructor {
                 nominal,
@@ -151,6 +233,7 @@ impl Generator<'_> {
                             substitutions,
                             conditions,
                             boxes,
+                            used,
                             guard_mode,
                         )
                     };
@@ -195,6 +278,9 @@ impl Generator<'_> {
                     value
                 }
             }
+            CheckedPattern::Alternatives(_) => {
+                unreachable!("alternatives are decomposed before lowering")
+            }
         }
     }
 
@@ -220,6 +306,7 @@ impl Generator<'_> {
         conditions: &[String],
         guard: Option<&Expr>,
         substitutions: &Substitutions,
+        used: &BTreeSet<String>,
     ) -> Result<String, ProjectError> {
         let tail = if let Some(((runtime, pattern), rest)) = boxes.split_first() {
             let mut local = environment.clone();
@@ -231,10 +318,12 @@ impl Generator<'_> {
                 substitutions,
                 &mut tests,
                 &mut nested,
+                used,
                 true,
             );
             nested.extend_from_slice(rest);
-            let body = self.box_guards(module, &nested, &local, &tests, guard, substitutions)?;
+            let body =
+                self.box_guards(module, &nested, &local, &tests, guard, substitutions, used)?;
             format!("match {runtime}.as_ref() {{ {pattern} => {{ {body} }}, _ => false }}")
         } else if let Some(guard) = guard {
             self.expression(module, guard, environment, substitutions)?
@@ -257,6 +346,7 @@ impl Generator<'_> {
         body: &Expr,
         borrowed: bool,
         substitutions: &Substitutions,
+        used: &BTreeSet<String>,
     ) -> Result<String, ProjectError> {
         let Some(((runtime, pattern), rest)) = boxes.split_first() else {
             return self.expression(module, body, environment, substitutions);
@@ -270,10 +360,11 @@ impl Generator<'_> {
             substitutions,
             &mut conditions,
             &mut nested,
+            used,
             false,
         );
         nested.extend_from_slice(rest);
-        let body = self.box_body(module, &nested, &local, body, borrowed, substitutions)?;
+        let body = self.box_body(module, &nested, &local, body, borrowed, substitutions, used)?;
         let guard = if conditions.is_empty() {
             String::new()
         } else {
