@@ -22,7 +22,6 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Compiler, generated Rust, and consumer contracts
         # Tests invoke rustc and run separate executable/Rust-consumer fixtures.
-        # Serial execution avoids the tracked relocated-binary ETXTBSY issue.
-        run: cargo test --locked --workspace -- --test-threads=1
+        run: cargo test --locked --workspace
       - name: Patch whitespace
         run: git diff --check

@@ -517,10 +517,15 @@ fn unknown_core_import_has_a_source_located_diagnostic() {
 }
 
 #[test]
-fn copied_compiler_binary_keeps_its_standard_library() {
+fn relocated_compiler_binary_keeps_its_standard_library() {
     let mut fixture = Fixture::new("open Core.Cmp\nlet smaller x y = min x y");
-    let compiler = fixture.root.join("copied-aremc");
-    fs::copy(env!("CARGO_BIN_EXE_aremc"), &compiler).unwrap();
+    let compiler = fixture.root.join("relocated-aremc");
+    // Relocate with a hard link rather than a copy: a copy would hold a
+    // writable descriptor in this test process while another test thread's
+    // child inherits it, and Linux refuses to exec a file that is open for
+    // writing elsewhere (ETXTBSY, "Text file busy"). A hard link only adds a
+    // second name, so no writable descriptor is ever created.
+    fs::hard_link(env!("CARGO_BIN_EXE_aremc"), &compiler).unwrap();
     fixture.extra_files.push(compiler.clone());
     let output = Command::new(&compiler)
         .current_dir(&fixture.root)

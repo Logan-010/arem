@@ -366,8 +366,7 @@ exclusive compiler privileges or treat general let operators as a goal.
   - `lexer.rs` 741 → ~500 lines; tests moved to `lexer/tests.rs`.
 - [x] Keep the workspace buildable between files; `cargo fmt`,
   `cargo check --workspace --all-targets`, `cargo clippy --workspace --all-targets`,
-  and `cargo test --workspace` all pass (the relocated-compiler CLI test has a
-  known intermittent Linux ETXTBSY race under parallel test execution).
+  and `cargo test --workspace` all pass.
 - [x] Split the three largest `aremc` integration test files into thematic
   submodules (no semantic changes; parent files keep the preamble, shared
   fixtures, and `mod` declarations only; submodules use `//! Name.` +
@@ -702,6 +701,13 @@ does not enable no_std executable emission.
 - [ ] Add agreed language features incrementally, with regression tests.
 - [x] Exercise Rust interoperability and effect-safety boundaries.
 - [x] Add CI for formatting, linting, and workspace tests.
-- [ ] Investigate intermittent Linux ETXTBSY in the parallel relocated-compiler
-  CLI test; the suite passes with `cargo test --workspace -- --test-threads=1`.
+- [x] Fix intermittent Linux ETXTBSY in the parallel relocated-compiler CLI
+  test. The test copied the binary with `fs::copy`, which held a writable
+  descriptor in the test process; a child spawned concurrently by another
+  test thread inherited it, and Linux refuses to exec a file that is open
+  for writing elsewhere (ETXTBSY). The test now relocates the binary with a
+  hard link, which adds a second name without ever opening the file for
+  writing, so the race is impossible by construction. The suite now passes
+  with the default parallel `cargo test --workspace` (CI no longer needs
+  `--test-threads=1`).
 - [ ] Document examples, limitations, installation, and releases.
