@@ -160,14 +160,23 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                     }
                     Item::Open {
                         path: import_path,
+                        public,
                         rust: false,
                         span,
                         ..
                     } => {
                         let dependency = &source.dependencies[import_path];
+                        let selected = &checked.modules[path].import_values[span];
                         for (name, symbol) in &exports_by_file[dependency] {
-                            if checked.modules[path].import_values[span].contains(name) {
+                            if selected.contains(name) {
                                 environment.insert(name.clone(), symbol.clone());
+                                // Re-exports join this module's export surface so
+                                // downstream modules resolve them. The entry's
+                                // surface is the public Rust API, whose roots stay
+                                // its own declarations, so the entry is excluded.
+                                if *public && path != &checked.project.entry {
+                                    exports.insert(name.clone(), symbol.clone());
+                                }
                             }
                             environment.insert(
                                 format!("{}.{name}", import_path.join(".")),

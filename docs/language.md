@@ -294,7 +294,7 @@ bridges are implemented; see [operator contracts](operators.md).
 
 The explicit source paths above are authoritative: do not silently lowercase
 them or substitute Rust's `mod.rs` lookup rules. Naming conversion for emitted
-Rust, general re-export syntax, and cyclic-module support still need design work.
+Rust and cyclic-module support still need design work.
 
 The initial file loader uses the following bootstrap policies:
 
@@ -352,7 +352,31 @@ The initial file loader uses the following bootstrap policies:
   Executable main does not need to be public.
 
 Type/trait exports follow the same own-declaration/non-re-export policy, with
-opaque constructor privacy. Additional visibility/re-export forms remain open.
+opaque constructor privacy. The `public open` extension below adds selected
+dependency names to a module's own surface; other visibility forms remain open.
+
+### Re-exports: public open extension
+
+Re-exports extend the existing `open` mechanism with a `public` marker,
+reusing its module paths and named/constructor selectors:
+
+```ocaml
+open public Core.Num (add, sub)   (* selective re-export *)
+open public Core.Bool             (* whole-module re-export *)
+```
+
+The selected names — values, types, and constructors, the same selector set as
+selective imports — become part of this module's public surface for downstream
+importers, so imports resolve transitively through any chain of facades. Inside
+the defining file they behave as ordinary opens and follow the existing
+shadowing rules: a later public binding replaces the re-export, and a later
+private binding revokes it. `unopen` only hides names locally and leaves the
+re-export surface untouched. Traits never join a re-export surface: an explicit
+selector naming a trait is a diagnostic, and a whole-module re-export simply
+leaves traits behind. All import cycles remain forbidden under the current
+resolver diagnostics. Re-exports are Arem-level only: the public Rust-library
+export roots remain each module's own declarations, so an entry module's
+`open public` never widens the emitted Rust API.
 The compiler's in-memory `check(source)` helper uses the same implicit Prelude
 and bundled Core imports, but never resolves project imports on the filesystem;
 use `project::check_file` for filesystem module graphs.
@@ -454,24 +478,9 @@ Arem-specific Rust enum, not an automatic mapping to Rust's standard Option/Resu
 ## Approved designs (implementation pending)
 
 These decisions are approved by the user but not yet implemented. They follow
-existing syntax conventions and change no settled semantics.
-
-### Re-exports: public open extension
-
-Re-exports extend the existing `open` mechanism with a `public` marker,
-reusing its module paths and named/constructor selectors:
-
-```ocaml
-open public Core.Num (add, sub)   (* selective re-export *)
-open public Core.Bool             (* whole-module re-export *)
-```
-
-The selected names — values, types, and constructors, the same selector set as
-selective imports — become part of this module's public surface for downstream
-importers. Inside the defining file they behave as ordinary opens and follow the
-existing shadowing rules. All import cycles remain forbidden under the current
-resolver diagnostics. Re-exports are Arem-level only: the public Rust-library
-export roots remain each module's own declarations.
+existing syntax conventions and change no settled semantics. (Re-exports, once
+listed here, are implemented; see the
+[public open extension](#re-exports-public-open-extension) section.)
 
 ### Rust macro invocation
 

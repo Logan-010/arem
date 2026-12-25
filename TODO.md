@@ -273,8 +273,11 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Finalize visibility/re-export syntax and module-to-Rust name mapping.
   Re-exports use a `public open` extension (values/types/constructors, cycles
   still forbidden, Arem-level only); design recorded in `docs/language.md`.
-- [ ] Implement `public open` re-exports with selective selectors, cycle
+- [x] Implement `public open` re-exports with selective selectors, cycle
   diagnostics, privacy checks, and compiled-output regressions.
+  Checker regressions (`tests/project.rs`), executable end-to-end
+  (`tests/executable.rs`), and Rust-API boundary (`tests/codegen.rs`);
+  semantics documented in `docs/language.md`.
 - [x] Extend resolution and checking to imports, user-defined types, effects, and traits.
 - [x] Emit Rust for one small end-to-end program.
 - [x] Emit native Rust libraries for monomorphic first-order functions across source modules.

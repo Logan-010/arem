@@ -89,13 +89,18 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
                 }
                 Item::Open {
                     path: import_path,
+                    public,
                     rust: false,
                     span,
                     ..
                 } => {
+                    let selected = &checked.modules[path].import_values[span];
                     for (name, symbol) in &generator.exports[&source.dependencies[import_path]] {
-                        if checked.modules[path].import_values[span].contains(name) {
+                        if selected.contains(name) {
                             environment.insert(name.clone(), symbol.clone());
+                            if *public {
+                                own.insert(name.clone(), symbol.clone());
+                            }
                         }
                         environment
                             .insert(format!("{}.{name}", import_path.join(".")), symbol.clone());

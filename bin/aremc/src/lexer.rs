@@ -43,6 +43,7 @@ pub enum TokenKind {
     Let,
     LetBind,
     Pub,
+    Public,
     Unopen,
     Opaque,
     Foreign,
@@ -301,6 +302,7 @@ impl Lexer<'_> {
             }
             "let" => TokenKind::Let,
             "pub" => TokenKind::Pub,
+            "public" => TokenKind::Public,
             "unopen" => TokenKind::Unopen,
             "opaque" => TokenKind::Opaque,
             "foreign" => TokenKind::Foreign,

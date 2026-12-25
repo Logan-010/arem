@@ -19,6 +19,45 @@ fn selective_imports_and_unopen_compile_with_definition_site_scopes() {
 }
 
 #[test]
+fn public_open_reexports_resolve_and_run_through_intermediate_modules() {
+    let mut fixture = Fixture::new(
+        "open Std.IO (print_line)\nopen Facade\nlet shown = describe text\nlet main = let* _ = print_line shown in print_line (render (Tag \"tagged\"))",
+    );
+    fixture.write(
+        "Facade.arem",
+        "open public Library (text, describe, render, Tag, Tag (Tag))",
+    );
+    fixture.write(
+        "Library.arem",
+        "pub type Tag = Tag of String\npub let text = \"shared\"\npub let describe value = value\npub let render tag = match tag with | Tag name -> name",
+    );
+    fixture.stdout("shared\ntagged\n");
+    // The facade only re-exports what it selects; unselected names stay
+    // unreachable through it.
+    let mut fixture = Fixture::new(
+        "open Std.IO (print_line)\nopen Facade\nlet leaked = secret\nlet main = print_line leaked",
+    );
+    fixture.write("Facade.arem", "open public Library (text)");
+    fixture.write(
+        "Library.arem",
+        "pub let text = \"open\"\npub let secret = \"hidden\"",
+    );
+    let error = fixture.emit().unwrap_err();
+    assert!(error.contains("`secret`"), "{error}");
+}
+
+#[test]
+fn public_open_reexport_chains_execute_end_to_end() {
+    let mut fixture =
+        Fixture::new("open Std.IO (print_line)\nopen Third\nlet main = print_line value");
+    fixture.write("Third.arem", "open public Second");
+    fixture.write("Second.arem", "open public First");
+    fixture.write("First.arem", "open public Library");
+    fixture.write("Library.arem", "pub let value = \"three hops\"");
+    fixture.stdout("three hops\n");
+}
+
+#[test]
 fn recursive_arithmetic_and_curried_partial_applications_execute() {
     Fixture::new(r#"
 open Core.IO

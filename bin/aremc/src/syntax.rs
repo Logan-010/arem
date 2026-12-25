@@ -11,6 +11,8 @@ pub struct Module {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     Open {
+        /// When true the selected names also join this module's public surface.
+        public: bool,
         rust: bool,
         path: Vec<String>,
         selectors: Option<Vec<ImportSelector>>,

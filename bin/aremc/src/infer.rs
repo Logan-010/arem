@@ -683,7 +683,7 @@ impl Inferencer {
         for (index, item) in module.items.iter().enumerate() {
             match item {
                 Item::Open { .. } | Item::Unopen { .. } => {
-                    let (path, selectors, span, hide) = match item {
+                    let (public, path, selectors, span, hide) = match item {
                         Item::Open {
                             rust: true, span, ..
                         } => {
@@ -693,16 +693,17 @@ impl Inferencer {
                             ));
                         }
                         Item::Open {
+                            public,
                             path,
                             selectors,
                             span,
                             ..
-                        } => (path, selectors, span, false),
+                        } => (*public, path, selectors, span, false),
                         Item::Unopen {
                             path,
                             selectors,
                             span,
-                        } => (path, selectors, span, true),
+                        } => (false, path, selectors, span, true),
                         _ => unreachable!(),
                     };
                     if hide && index == 0 && path == &["Core", "Prelude"] && selectors.is_none() {
@@ -732,6 +733,27 @@ impl Inferencer {
                         &trait_imports[path],
                         *span,
                     )?;
+                    if public {
+                        // Traits never join a re-export surface. An explicit
+                        // selector naming a trait is an error; a whole-module
+                        // re-export simply leaves traits behind.
+                        if selectors.is_some()
+                            && let Some(trait_name) = selected.traits.iter().next()
+                        {
+                            return Err(self.error(
+                                *span,
+                                format!(
+                                    "re-exports cannot carry trait `{trait_name}`; traits are not re-exported"
+                                ),
+                            ));
+                        }
+                        for name in &selected.types {
+                            type_exports.insert(name.clone(), type_imports[path][name].clone());
+                        }
+                        for name in &selected.values {
+                            exports.insert(name.clone(), imported[name].clone());
+                        }
+                    }
                     let prefix = path.join(".");
                     for (name, target) in &type_imports[path] {
                         if !hide {

@@ -61,6 +61,59 @@ fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
 }
 
 #[test]
+fn entry_reexports_do_not_join_the_rust_library_api() {
+    let mut fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open public Library (value)\npub let identity (n : I32) : I32 = n",
+        ),
+        ("Library.arem", "pub let value = 41"),
+    ]);
+    fixture.write("generated.rs", &fixture.emit().unwrap());
+    fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=arem_sample"],
+        "libarem_sample.rlib",
+    );
+    // The entry's own public bindings still form the Rust API.
+    fixture.write(
+        "consumer.rs",
+        "fn main() { assert_eq!(arem_sample::identity(40), 40); }",
+    );
+    fixture.rustc(
+        "consumer.rs",
+        &["--extern", "arem_sample=libarem_sample.rlib"],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+    // The re-exported name is reachable from Arem, but never becomes a Rust
+    // export: Arem-level re-exports do not widen the entry's native surface.
+    fixture.write("leaked.rs", "fn main() { let _ = arem_sample::value; }");
+    let result = Command::new("rustc")
+        .current_dir(&fixture.root)
+        .args([
+            "--edition=2024",
+            "-Dwarnings",
+            "leaked.rs",
+            "--extern",
+            "arem_sample=libarem_sample.rlib",
+            "-o",
+            "leaked",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !result.status.success(),
+        "entry re-exports must not surface in the Rust API:\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn portable_result_is_the_native_rust_type() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",

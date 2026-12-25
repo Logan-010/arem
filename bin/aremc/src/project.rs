@@ -239,6 +239,7 @@ impl Loader {
             syntax.items.insert(
                 0,
                 Item::Open {
+                    public: false,
                     rust: false,
                     path: vec!["Core".into(), "Prelude".into()],
                     selectors: None,

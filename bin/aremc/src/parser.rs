@@ -339,10 +339,12 @@ impl Parser {
                 });
             } else if self.peek() == Some(&TokenKind::Open) {
                 let start = self.bump()?.span.start;
+                let public = self.eat(&TokenKind::Public);
                 let rust = self.eat(&TokenKind::Rust);
                 let path = self.path()?;
                 let selectors = self.import_selectors()?;
                 items.push(Item::Open {
+                    public,
                     rust,
                     path,
                     selectors,
@@ -1461,7 +1463,7 @@ mod tests {
 
     #[test]
     fn module_visibility_is_explicit_and_spans_include_pub() {
-        let source = "pub let rec public x = x\nlet private x = x\npub opaque type Box<'a> = Box of 'a\npub foreign type Error = rust \"std::io::Error\"\npub foreign output : String -> IO<Result<Unit, Error>> = rust \"__arem::write_line\"\npub trait Monad { type Action<'a>; let pure : 'a -> Action<'a> }";
+        let source = "pub let rec shown x = x\nlet private x = x\npub opaque type Box<'a> = Box of 'a\npub foreign type Error = rust \"std::io::Error\"\npub foreign output : String -> IO<Result<Unit, Error>> = rust \"__arem::write_line\"\npub trait Monad { type Action<'a>; let pure : 'a -> Action<'a> }";
         let module = parse(source).unwrap();
         let Item::Let(public) = &module.items[0] else {
             panic!()
@@ -1479,10 +1481,57 @@ mod tests {
         assert!(matches!(&module.items[4], Item::Foreign(value) if value.public));
         assert!(matches!(&module.items[5], Item::Trait(value) if value.public));
         for source in [
-            "pub open Core.Num",
             "pub impl Monad for IO {}",
             "let x = pub let y = 1 in y",
             "pub type Box = pub Box",
+        ] {
+            assert!(parse(source).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn public_open_is_a_reexport_marker() {
+        let module = parse("open public Core.Num (add)\nopen public Core.Bool").unwrap();
+        let Item::Open {
+            public: first_public,
+            rust: first_rust,
+            selectors: first_selectors,
+            ..
+        } = &module.items[0]
+        else {
+            panic!()
+        };
+        assert!(*first_public && !first_rust);
+        assert_eq!(
+            first_selectors.clone(),
+            Some(vec![ImportSelector {
+                name: "add".to_owned(),
+                constructors: None,
+            }])
+        );
+        let Item::Open {
+            public: second_public,
+            selectors: second_selectors,
+            ..
+        } = &module.items[1]
+        else {
+            panic!()
+        };
+        assert!(*second_public && second_selectors.is_none());
+        let plain = parse("open Core.Num").unwrap();
+        let Item::Open { public, .. } = &plain.items[0] else {
+            panic!()
+        };
+        assert!(!public);
+        let rust = parse("open public rust Core.Num").unwrap();
+        let Item::Open { public, rust, .. } = &rust.items[0] else {
+            panic!()
+        };
+        assert!(*public && *rust);
+        for source in [
+            "pub open Core.Num",
+            "pub pub open Core.Num",
+            "open public unopen Core.Num",
         ] {
             assert!(parse(source).is_err(), "{source}");
         }
