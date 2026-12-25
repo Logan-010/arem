@@ -40,29 +40,31 @@
         };
       in
       {
+        # Naersk passes the default option list into these functions so
+        # the package filter is appended without losing the defaults.
         packages.aremc = naersk-lib.buildPackage {
           src = ./.;
-          cargoBuildOptions = [ "-p" "aremc" ];
-        };
-        
-        packages.aremgo = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = [ "-p" "aremgo" ];
-        };
-        
-        packages.aremlsp = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = [ "-p" "aremlsp" ];
+          cargoBuildOptions = opts: [ "-p" "aremc" ] ++ opts;
         };
 
-        packages.aremfmt= naersk-lib.buildPackage {
+        packages.aremgo = naersk-lib.buildPackage {
           src = ./.;
-          cargoBuildOptions = [ "-p" "aremfmt" ];
+          cargoBuildOptions = opts: [ "-p" "aremgo" ] ++ opts;
+        };
+
+        packages.aremlsp = naersk-lib.buildPackage {
+          src = ./.;
+          cargoBuildOptions = opts: [ "-p" "aremlsp" ] ++ opts;
+        };
+
+        packages.aremfmt = naersk-lib.buildPackage {
+          src = ./.;
+          cargoBuildOptions = opts: [ "-p" "aremfmt" ] ++ opts;
         };
 
         packages.aremdoc = naersk-lib.buildPackage {
           src = ./.;
-          cargoBuildOptions = [ "-p" "aremdoc" ];
+          cargoBuildOptions = opts: [ "-p" "aremdoc" ] ++ opts;
         };
 
         devShells.default = pkgs.mkShell {
