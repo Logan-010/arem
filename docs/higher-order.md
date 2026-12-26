@@ -53,6 +53,9 @@ but all uses share the same type variables. The compiler does not generalize
 the binding or replay its initializer to obtain a value of another type.
 An unresolved strict top-level binding is an error by the end of checking
 its module. Explicit generic headers cannot make such a binding polymorphic.
+A runtime-selected callable is likewise monomorphized at the binding site:
+`let selected = if condition then identity else bump` has one concrete
+callable type shared by all of its uses.
 
 For example, `let empty = None` can be constrained to `Option<I32>` by a
 later use, but the same `empty` cannot also be used as `Option<String>`.
@@ -121,9 +124,14 @@ Staging supports statically known source functions/lambdas, aliases, constructor
 and trait-method aliases, applications of known source factories, and leading
 local lets with concretely representable runtime initializers.
 
-Runtime selection of a still-polymorphic function (for example, `let selected =
-if condition then identity else identity`) needs a concrete annotation for native
-emission. Recursive execution **during** a still-polymorphic initializer is also
+Runtime selection of a polymorphic function (for example, `let selected =
+if condition then identity else bump`) is monomorphized at the binding site:
+the selected binding gets one concrete callable type shared by all of its
+uses, so using it at two different types is a type error. A selection left
+unconstrained by any use — a dead top-level or local binding — fails type
+checking with a concrete-type diagnostic rather than emitting an
+unrepresentable value. Recursive execution **during** a still-polymorphic
+initializer is also
 diagnosed rather than evaluated by the compiler; ordinary recursive calls after
 native specialization remain supported. Staging/specialization depth is bounded
 at 128 with diagnostics before output creation.

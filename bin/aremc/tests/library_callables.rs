@@ -896,6 +896,46 @@ fn main() {
 }
 
 #[test]
+fn runtime_selected_polymorphic_callables_have_one_concrete_storage_type() {
+    let fixture = Fixture::new(
+        r#"
+let identity value = value
+let bump value = value + 1
+
+pub let selected (flag : Bool) : I32 =
+  let chosen = if flag then identity else bump in chosen 41i32
+
+pub let once_selected (flag : Bool) : I32 =
+  let chosen = if flag then (fun once value -> value) else (fun once value -> value + 1) in
+  chosen 41i32
+"#,
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            "fn main() { \
+             assert_eq!(callables::selected(true), 41); \
+             assert_eq!(callables::selected(false), 42); \
+             assert_eq!(callables::once_selected(true), 41); \
+             assert_eq!(callables::once_selected(false), 42); }",
+            no_std,
+        );
+    }
+    let rust = fixture.emit(true).unwrap();
+    assert!(!rust.contains("extern crate alloc"));
+    // A dead local selection stays unconstrained and is a type error now.
+    let fixture = Fixture::new(
+        "pub let run (flag : Bool) : I32 = let chosen = if flag then (fun value -> value) else (fun value -> value) in 42",
+    );
+    assert!(
+        fixture
+            .emit(true)
+            .unwrap_err()
+            .to_string()
+            .contains("runtime-selected local callables must have one concrete type")
+    );
+}
+
+#[test]
 fn branches_can_call_distinct_callback_types_without_merging_callable_values() {
     let fixture = Fixture::new(
         "pub let choose flag first second value = if flag then first value else second value",

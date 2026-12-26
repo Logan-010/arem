@@ -139,12 +139,79 @@ fn imported_polymorphic_aliases_preserve_private_definition_site_captures() {
 }
 
 #[test]
-fn runtime_selected_polymorphic_functions_get_a_controlled_diagnostic() {
+fn unconstrained_runtime_selected_bindings_need_a_concrete_type() {
     let fixture = Fixture::new(
         "open Core.IO\nlet identity value = value\nlet selected = if true then identity else identity\nlet main = pure ()",
     );
     let error = fixture.emit().unwrap_err();
-    assert!(error.contains("statically known function"), "{error}");
+    assert!(
+        error.contains("strict top-level values must have one concrete type"),
+        "{error}"
+    );
+}
+
+#[test]
+fn runtime_selected_polymorphic_functions_share_one_concrete_type() {
+    for (source, expected) in [
+        (
+            "open Core.IO\nlet identity value = value\nlet bump value = value + 1\nlet selected = if true then identity else bump\nlet main = if selected 42i32 = 42i32 then print_line \"if-selected\" else pure ()",
+            "if-selected\n",
+        ),
+        (
+            "open Core.IO\nlet identity value = value\nlet bump value = value + 1\nlet selected = match false with | true -> identity | false -> bump\nlet main = if selected 42i32 = 43i32 then print_line \"match-selected\" else pure ()",
+            "match-selected\n",
+        ),
+        (
+            "open Core.IO\nlet identity value = value\nlet bump value = value + 1\nlet selected = if true then (fun once value -> value) else (fun once value -> value + 1)\nlet main = if selected 41i32 = 41i32 then print_line \"fnonce-selected\" else pure ()",
+            "fnonce-selected\n",
+        ),
+        (
+            "open Core.IO\nlet identity value = value\nlet bump value = value + 1\nlet apply f x = f x\nlet selected = if true then identity else bump\nlet main = if apply selected 5i32 = 5i32 then print_line \"arg-passing\" else pure ()",
+            "arg-passing\n",
+        ),
+        (
+            "open Core.IO\ntype Holder = Hold of I32 -> I32\nlet identity value = value\nlet bump value = value + 1\nlet holder = Hold (if true then identity else bump)\nlet main = match holder with | Hold run -> if run 5i32 = 5i32 then print_line \"adt-storage\" else pure ()",
+            "adt-storage\n",
+        ),
+    ] {
+        Fixture::new(source).stdout(expected);
+    }
+}
+
+#[test]
+fn runtime_selected_bindings_reject_different_type_uses() {
+    for (source, expected) in [
+        (
+            "open Core.IO\nlet identity value = value\nlet selected = if true then identity else identity\nlet sum1 = selected 1i32\nlet sum2 = selected 2i64\nlet main = pure ()",
+            "cannot unify I64 with I32",
+        ),
+        (
+            "open Core.IO\nlet identity value = value\nlet bump value = value + 1\nlet selected = if true then identity else bump\nlet wrong : String -> String = selected\nlet main = pure ()",
+            "type mismatch",
+        ),
+    ] {
+        let fixture = Fixture::new(source);
+        let error = fixture.emit().unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn local_runtime_selected_bindings_keep_per_use_specialization_rules() {
+    // A locally selected callable has one type too.
+    let mut fixture = Fixture::new(
+        "open Core.IO\nlet identity value = value\nlet bump value = value + 1\nlet main = let selected = if true then identity else bump in if selected 42i32 = 42i32 then print_line \"local-selected\" else pure ()",
+    );
+    fixture.stdout("local-selected\n");
+    // A dead local selection is unconstrained, so it must fail type checking.
+    let fixture = Fixture::new(
+        "open Core.IO\nlet identity value = value\nlet main = let selected = if true then identity else identity in print_line \"unused-selection\"",
+    );
+    let error = fixture.emit().unwrap_err();
+    assert!(
+        error.contains("runtime-selected local callables must have one concrete type"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -230,7 +297,7 @@ fn higher_order_parameters_stay_monomorphic_per_invocation() {
 }
 
 #[test]
-fn unsupported_polymorphic_initializers_fail_before_cli_output() {
+fn unconstrained_runtime_selected_bindings_fail_before_cli_output() {
     let fixture = Fixture::new(
         "open Core.IO\nlet identity value = value\nlet selected = if true then identity else identity\nlet main = pure ()",
     );
@@ -242,7 +309,10 @@ fn unsupported_polymorphic_initializers_fail_before_cli_output() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&output.stderr).contains("statically known function"));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("strict top-level values must have one concrete type")
+    );
     assert!(output.stdout.is_empty());
     assert!(!fixture.root.join("output.rs").exists());
 }

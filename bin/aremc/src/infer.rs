@@ -612,11 +612,18 @@ impl Inferencer {
         }
     }
 
-    fn generalize_binding(&self, environment: &Environment, ty: &Type, span: Span) -> Scheme {
+    fn generalize_binding(
+        &self,
+        environment: &Environment,
+        ty: &Type,
+        span: Span,
+        runtime_selected: bool,
+    ) -> Scheme {
         let mut scheme = self.generalize(environment, ty);
-        // A strict value has one storage type. Leave unresolved variables
+        // A strict value has one storage type. A runtime-selected callable
+        // value is likewise one boxed value. Leave unresolved variables
         // shared across its uses instead of instantiating them at each use.
-        if scheme.ty.callable_parts().is_none() {
+        if scheme.ty.callable_parts().is_none() || runtime_selected {
             scheme.variables.clear();
         }
         scheme.predicates = self
@@ -625,6 +632,28 @@ impl Inferencer {
             .cloned()
             .unwrap_or_default();
         scheme
+    }
+
+    /// Whether a parameterless value binding computes its callable value at
+    /// runtime through `if`/`match` selection. Such a binding holds one boxed
+    /// value with a single concrete callable type, so its uses share the
+    /// binding's type variables. Statically known recipes (names, lambdas,
+    /// partial applications, leading local lets) keep per-use specialization.
+    fn runtime_selected_value_binding(&self, binding: &Binding, ty: &Type) -> bool {
+        binding.parameters.is_empty()
+            && ty.callable_parts().is_some()
+            && Self::runtime_selected_initializer(&binding.value)
+    }
+
+    fn runtime_selected_initializer(expression: &Expr) -> bool {
+        match &expression.kind {
+            ExprKind::If { .. } | ExprKind::Match { .. } => true,
+            ExprKind::Annotated { expression, .. } => {
+                Self::runtime_selected_initializer(expression)
+            }
+            ExprKind::Let { body, .. } => Self::runtime_selected_initializer(body),
+            _ => false,
+        }
     }
 
     fn instantiate(&mut self, scheme: &Scheme) -> Type {

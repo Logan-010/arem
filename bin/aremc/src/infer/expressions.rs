@@ -143,10 +143,26 @@ impl Inferencer {
             }
             ExprKind::Let { binding, body } => {
                 let ty = self.binding(environment, binding)?;
-                let scheme = self.generalize_binding(environment, &ty, binding.span);
+                let runtime_selected = self.runtime_selected_value_binding(binding, &ty);
+                let scheme =
+                    self.generalize_binding(environment, &ty, binding.span, runtime_selected);
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), scheme);
-                self.expression_in_context(&local, body, annotations, expected)
+                let result = self.expression_in_context(&local, body, annotations, expected)?;
+                // A runtime-selected callable is one boxed value with one
+                // storage type. If its type variables survived its uses, the
+                // selection is unconstrained and cannot be emitted.
+                if runtime_selected {
+                    let mut variables = BTreeSet::new();
+                    self.resolve(&ty).free_variables(&mut variables);
+                    if !variables.is_empty() {
+                        return Err(self.error(
+                            binding.span,
+                            "runtime-selected local callables must have one concrete type; annotate the binding with a concrete callable type",
+                        ));
+                    }
+                }
+                Ok(result)
             }
             ExprKind::LetPattern {
                 pattern,

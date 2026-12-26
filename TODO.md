@@ -638,9 +638,13 @@ does not enable no_std executable emission.
 - [x] Test multiple arguments, partial applications, imports, generic instantiation, captures, deferred IO, and callable ownership failures.
 - [x] Add examples/HigherOrder.arem and docs/higher-order.md; document concrete-annotation fallbacks for unsupported polymorphic initializers.
 - [x] Validate 442 serial workspace tests (31 new higher-order regressions), strict Clippy, workspace rustfmt, and `git diff --check`.
-- [ ] Extend staging to runtime-selected polymorphic callables. Design settled
-  (boxed `dyn Fn`/`FnOnce + 'env`, binding-site monomorphization, Fn/FnOnce
-  split, full parity); see `docs/language.md`.
+- [x] Extend staging to runtime-selected polymorphic callables: binding-site
+  monomorphization gives a selected binding one concrete callable type shared
+  by all uses, with Fn/FnOnce split, if/match selection, argument passing,
+  record/ADT field storage, and local selection parity. Dead unconstrained
+  selections fail type checking with a concrete-type diagnostic instead of a
+  codegen staging error. Documented in docs/higher-order.md and docs/language.md;
+  regressions in higher_order.rs and library_callables.rs.
 
 ### OCaml-style records
 

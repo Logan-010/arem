@@ -172,8 +172,11 @@ selection is never repeated. Each returned `Fn` borrows its choice, and each
   [explicit environment lifetime](library-data.md#callable-record-fields).
 - Curried named function values and first-class trait methods/constructors still
   need adapters. Fully apply them or forward a method through a unary function.
-- Local polymorphic callable aliases need concrete annotations; library emission
-  does not replay their initializer or invent higher-rank parameters.
+- Local polymorphic callable aliases need concrete annotations; a
+  runtime-selected local callable is instead monomorphized at the binding
+  site, and a selection left unconstrained by any use fails type checking.
+  Library emission does not replay its initializer or invent higher-rank
+  parameters.
 - Recursive local functions, cyclic partial expansion, and partials whose
   remaining parameters require a first-class callable layout are not enabled.
   Fully applied exports retain their positional Rust ABI.

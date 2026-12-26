@@ -523,24 +523,12 @@ plain `let x = e` keeps the generalized local binding path.
 
 These decisions are approved by the user but not yet implemented. They follow
 existing syntax conventions and change no settled semantics. (Re-exports, the
-macro bridge, and alias/alternative patterns, once listed here, are
-implemented; see the [public open extension](#re-exports-public-open-extension),
-[Rust macro invocation](#rust-macro-invocation), and [alias and alternative
-patterns](#alias-and-alternative-patterns) sections.)
-
-### Runtime-selected polymorphic callables
-
-- Representation: boxed Rust trait objects — `Box<dyn Fn(...) -> ... + 'env>`
-  or `Box<dyn FnOnce(...) -> ... + 'env>`. The executable backend already boxes
-  general callable values; the library backend extends the same representation
-  with alloc.
-- Monomorphization is at the binding site: a polymorphic function bound to a
-  value gets one concrete instantiation from the type inferred at the binding
-  (value-restriction-style). Uses are not individually specialized.
-- Ownership keeps the Fn/FnOnce split: `Fn` selections are reusable, `FnOnce`
-  selections are consumed on call, and the selection itself is strict.
-- Scope: full parity with statically known callables — selection through
-  `if`/`match`, passing as arguments, and storage in record and list fields.
+macro bridge, alias/alternative patterns, and runtime-selected polymorphic
+callables, once listed here, are implemented; see the [public open
+extension](#re-exports-public-open-extension), [Rust macro
+invocation](#rust-macro-invocation), [alias and alternative
+patterns](#alias-and-alternative-patterns), and [initial native typed
+executable backend](#initial-native-typed-executable-backend) sections.)
 
 ## Implementation milestones
 
@@ -744,11 +732,14 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 Eligible polymorphic callable bindings use typed staging: arguments and strict
 initializer prefixes run once, while the remaining statically known function is
 specialized at use sites. Consuming bindings retain native move ownership across
-different type instantiations. See [currying and higher-order bindings](higher-order.md).
+different type instantiations. Runtime-selected callables (for example,
+`let selected = if condition then identity else bump`) are monomorphized at
+the binding site and get one concrete callable type shared by all uses; a
+selection left unconstrained by any use fails type checking with a
+concrete-type diagnostic. See [currying and higher-order bindings](higher-order.md).
 
 [Strict non-callable values](higher-order.md#value-restriction) have one
-storage type. Runtime-selected still-polymorphic functions,
-unresolved concrete closure types,
+storage type. Unresolved concrete closure types,
 mutable references, borrowed Rust bridge results,
 mutable cells, concurrency, and blanket Rust imports are explicitly unsupported.
 Annotating a partial application's function type can make it concrete. Unsupported

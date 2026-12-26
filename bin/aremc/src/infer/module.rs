@@ -171,8 +171,13 @@ impl Inferencer {
                             binding.span,
                         )?;
                     }
-                    let scheme = self.generalize_binding(&environment, &ty, binding.span);
-                    if scheme.ty.callable_parts().is_none() {
+                    let runtime_selected = self.runtime_selected_value_binding(binding, &ty);
+                    let scheme =
+                        self.generalize_binding(&environment, &ty, binding.span, runtime_selected);
+                    // A runtime-selected callable value has one storage type
+                    // too, so it must resolve to a concrete type by the end
+                    // of the module.
+                    if scheme.ty.callable_parts().is_none() || runtime_selected {
                         strict_values.push((binding.span, scheme.ty.clone()));
                     }
                     bindings.push(CheckedBinding {
