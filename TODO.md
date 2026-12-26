@@ -42,6 +42,10 @@ user before treating a proposed syntax or semantic rule as settled.
 
 ### Active objective: compiler completion before other tooling
 
+**Status: shipped as v0.1.0.** The compiler is released at the annotated tag
+`v0.1.0` with a [changelog](CHANGELOG.md). README documents installation,
+releases, and the v0.1 limitations.
+
 IO and library tiers revision: remove `throws`/`catch` and the executable
 exception runtime. Fallible foreign actions return native
 `IO<Result<T, E>>`. Core comparison evidence and Prelude are allocation-free;
@@ -722,4 +726,6 @@ does not enable no_std executable emission.
   writing, so the race is impossible by construction. The suite now passes
   with the default parallel `cargo test --workspace` (CI no longer needs
   `--test-threads=1`).
-- [ ] Document examples, limitations, installation, and releases.
+- [x] Document examples, limitations, installation, and releases. README has
+  Installation, Releases, and Limitations (v0.1) sections; CHANGELOG.md carries
+  the v0.1.0 entry; representative programs live in `examples/`.

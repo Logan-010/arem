@@ -14,6 +14,9 @@
     - [Algebraic types and matching](#algebraic-types-and-matching)
     - [Rust library emission](#rust-library-emission)
     - [Development](#development)
+  - [Installation](#installation)
+  - [Releases](#releases)
+  - [Limitations (v0.1)](#limitations-v01)
 <!--toc:end-->
 
 ## AI Disclosure
@@ -409,3 +412,71 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 The existing Cargo configuration uses nightly-only compiler flags, so a nightly
 Rust toolchain is required (provided by the Nix development shell).
+
+## Installation
+
+Arem ships as the `aremc` compiler. Build it from this workspace with a nightly
+Rust toolchain (the Nix flake provides one):
+
+```sh
+# Development build inside the Nix shell
+nix develop
+cargo build --release -p aremc        # -> target/release/aremc
+
+# Or a single packaged binary
+nix build .#aremc
+```
+
+To install it on your `PATH`, build the binary crate and copy the artifact:
+
+```sh
+cargo install --path bin/aremc --locked   # requires the nightly toolchain
+```
+
+Arem programs target **stable** Rust 2024, so the generated code only needs a
+stable `rustc`. A typical check/emit/run flow with an installed `aremc`:
+
+```sh
+aremc --check examples/Hello.arem
+aremc --emit-rust-bin examples/Hello.arem -o hello.rs
+rustc --edition=2024 hello.rs -o hello
+./hello
+```
+
+## Releases
+
+Arem follows [semantic versioning](https://semver.org). Releases are published
+as annotated git tags (`vX.Y.Z`) alongside a [changelog](CHANGELOG.md) and a
+GitHub release. The current release is **v0.1.0**, the first public compiler
+release.
+
+- The guaranteed scope of each compiler release is its acceptance matrix
+  ([v0.1 matrix](docs/v0.1-acceptance.md)); a green workspace run alone does not
+  close the release gate.
+- Pin a release tag for stable behavior. `main` tracks the in-development
+  compiler and can be ahead of the latest release.
+- Releases are distributed as annotated git tags. Build from source (above), or
+  `cargo install --path bin/aremc --locked` against a tagged release.
+
+## Limitations (v0.1)
+
+v0.1 is a first compiler release. Its bounded scope is defined by the
+[v0.1 acceptance matrix](docs/v0.1-acceptance.md). Notable capabilities that are
+**not** yet supported:
+
+- **Tree shaking** covers first-order functions only; generic specializations,
+  types, traits, and executable initialization are not yet pruned.
+- **Foreign declarations** do not yet support borrowing, methods, or generic
+  layouts, and automatic dependency tooling is not implemented.
+- **Callables**: runtime-selected polymorphic callables, callable results with
+  more than two stages, and IO nested inside data containers are not yet
+  supported.
+- **Recursion**: mutual and type-changing recursion, and stack-safe execution,
+  are not implemented; recursion uses the Rust stack.
+- **Patterns**: alternative/alias patterns are not yet available in
+  destructuring value-let bindings such as `let x as (a, b) = e`.
+- **Standard library**: trait-based `Clone`/`Copy`/`Eq`/`Ord`, generic
+  iterators, strings/collections, and formatting are not yet present.
+- **Concurrency**: `IOVar`/`MVar` and general concurrency are not implemented.
+
+These are tracked in the [roadmap](docs/roadmap.md) and [TODO.md](TODO.md).

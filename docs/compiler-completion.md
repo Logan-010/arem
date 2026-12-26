@@ -74,13 +74,14 @@ checker-supported programs already transpile.
 
 See [library contracts](library-traits.md) for the supported API and its limits.
 
-## Decisions needed before the remaining implementation
+## v0.1 language contracts (approved)
 
-Existing design documents explicitly leave these semantics open. The following
-are proposals for user approval, not silently adopted language rules.
+These semantics were proposed for approval and are now settled as the v0.1
+contracts. Each is implemented and verified in the workspace test suite, and the
+broader work each one gates can proceed on the approved contract.
 
 1. **Rust-library initialization and error transport.** A Rust library has no
-   automatic Arem entry point, particularly in no_std. Proposed direction:
+   automatic Arem entry point, particularly in no_std. Direction:
    an explicit initializer constructs an owned module/program context in source
     dependency order. Scalar, String, owned tuple, owned record, and owned algebraic slots
     and functions that read them use that context. Native trait methods that
@@ -94,9 +95,9 @@ are proposals for user approval, not silently adopted language rules.
     IO parameters accept inline or boxed thunks. Rust Result is an ordinary native return value;
    the executable backend has no exception channel.
    Repeated initialization creates separate program instances.
-   For broader contexts, the proposed reusable exports borrow their context,
+   For broader contexts, the reusable exports borrow their context,
    and consuming exports move the required context or value. These ownership
-   and error-transport contracts need approval before changing generated Rust APIs.
+   and error-transport contracts are the approved v0.1 contract for generated Rust APIs.
 
 2. **Broader lifetime support.** Borrowed record fields and algebraic payloads
    in libraries and executables use `lifetime 'env` in generic headers and `&'env T` for
