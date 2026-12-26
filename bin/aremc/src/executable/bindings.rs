@@ -227,6 +227,11 @@ impl Generator<'_> {
                 }
             }
             Symbol::Foreign(definition) => self.foreign_closure(definition, ty, &[]),
+            Symbol::Macro { .. } => Err(self.error(
+                module,
+                span,
+                "foreign macros are invoked with an explicit type annotation, not used as values",
+            )),
             Symbol::Template(definition) => {
                 if !definition.binding.outlives.is_empty() {
                     return Err(self.bounded_application_error(module, span));

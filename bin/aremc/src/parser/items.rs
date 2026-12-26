@@ -80,6 +80,66 @@ impl Parser {
                     declaration.public = public;
                     declaration.span.start = start;
                     items.push(Item::Type(declaration));
+                } else if self.peek().is_some_and(
+                    |token| matches!(token, TokenKind::Identifier(name) if name == "macro"),
+                ) {
+                    if pure_foreign {
+                        return Err(self.error(
+                            "foreign macros declare their trust level; a purity declaration is not allowed",
+                        ));
+                    }
+                    if public {
+                        return Err(
+                            self.error("foreign macros cannot be public; they are module-local")
+                        );
+                    }
+                    self.bump()?;
+                    let start = item_start;
+                    let name = self.identifier()?;
+                    self.expect(&TokenKind::Equal, "= before Rust macro path")?;
+                    self.expect(&TokenKind::Rust, "rust")?;
+                    let rust = self.string_literal()?;
+                    if !matches!(
+                        self.peek(),
+                        Some(TokenKind::Identifier(word)) if word == "trust"
+                    ) {
+                        return Err(self.error(
+                            "foreign macros must declare their trust level with trust pure, trust safe, or trust unsafe",
+                        ));
+                    }
+                    self.bump()?;
+                    let trust = if self.eat(&TokenKind::Unsafe) {
+                        MacroTrust::Unsafe
+                    } else if let Some(TokenKind::Identifier(word)) = self.peek() {
+                        match word.as_str() {
+                            "pure" => {
+                                self.bump()?;
+                                MacroTrust::Pure
+                            }
+                            "safe" => {
+                                self.bump()?;
+                                MacroTrust::Safe
+                            }
+                            _ => {
+                                return Err(self.error(
+                                    "expected trust level pure, safe, or unsafe after the trust keyword",
+                                ))
+                            }
+                        }
+                    } else {
+                        return Err(self.error(
+                            "expected trust level pure, safe, or unsafe after the trust keyword",
+                        ));
+                    };
+                    items.push(Item::ForeignMacro(ForeignMacroDeclaration {
+                        name,
+                        rust,
+                        trust,
+                        span: Span {
+                            start,
+                            end: self.previous_end(),
+                        },
+                    }));
                 } else {
                     if self.peek() == Some(&TokenKind::Trait) {
                         return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));

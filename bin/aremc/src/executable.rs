@@ -13,7 +13,7 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::{CheckedPattern, MethodRef, Type};
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError};
-use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, Parameter};
+use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, MacroTrust, Parameter};
 
 mod bindings;
 mod bridges;
@@ -46,6 +46,10 @@ enum Symbol {
         target: String,
         arguments: Vec<Type>,
         method: String,
+    },
+    Macro {
+        rust: String,
+        trust: MacroTrust,
     },
 }
 
@@ -155,6 +159,15 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
                     } else {
                         own.remove(&declaration.name);
                     }
+                }
+                Item::ForeignMacro(declaration) => {
+                    // Macros are module-local and never join the export
+                    // surface; the checker enforces both.
+                    let symbol = Symbol::Macro {
+                        rust: declaration.rust.clone(),
+                        trust: declaration.trust,
+                    };
+                    environment.insert(declaration.name.clone(), symbol);
                 }
                 Item::Trait(_) => {}
                 Item::Impl(implementation) => {

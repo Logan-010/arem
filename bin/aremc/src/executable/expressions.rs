@@ -464,7 +464,61 @@ impl Generator<'_> {
                 }
             }
             ExprKind::Annotated { expression, .. } => {
+                if let Some((rust, trust, arguments)) =
+                    self.macro_invocation(environment, expression)
+                {
+                    // Arguments are strict: bind each exactly once in source
+                    // order, then expand. The compiler never sees the
+                    // expansion; the declared trust level is the boundary.
+                    let mut names = Vec::new();
+                    let mut statements = String::new();
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let value =
+                            self.expression(module, argument, environment, substitutions)?;
+                        let name = format!("__macro_{index}");
+                        statements.push_str(&format!("let {name} = {value};"));
+                        names.push(name);
+                    }
+                    let expansion = format!("{rust}!({})", names.join(", "));
+                    let expansion = if trust == MacroTrust::Unsafe {
+                        // The compiler emits this unsafe block as the trust
+                        // boundary; the user declared it, so allow the lint
+                        // when the macro happens not to use unsafe itself.
+                        format!("#[allow(unused_unsafe)] unsafe {{ {expansion} }}")
+                    } else {
+                        expansion
+                    };
+                    return Ok(format!("{{ {statements}{expansion} }}"));
+                }
                 self.expression(module, expression, environment, substitutions)
+            }
+        }
+    }
+
+    /// If the expression is an application chain headed by a declared foreign
+    /// macro, return its trust and the arguments in source order. Zero-argument
+    /// invocations appear as a bare macro name.
+    fn macro_invocation<'a>(
+        &self,
+        environment: &Environment,
+        expression: &'a Expr,
+    ) -> Option<(String, MacroTrust, Vec<&'a Expr>)> {
+        let mut head: &'a Expr = expression;
+        let mut arguments = Vec::new();
+        loop {
+            match &head.kind {
+                ExprKind::Apply { function, argument } => {
+                    arguments.push(argument.as_ref());
+                    head = function.as_ref();
+                }
+                ExprKind::Name(path) => {
+                    let symbol = environment.get(&path.join("."))?;
+                    let Symbol::Macro { rust, trust, .. } = symbol else {
+                        return None;
+                    };
+                    return Some((rust.clone(), *trust, arguments.into_iter().rev().collect()));
+                }
+                _ => return None,
             }
         }
     }

@@ -5,9 +5,10 @@ use std::fmt;
 use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
     AssociatedTypeBinding, AssociatedTypeDeclaration, Binding, ConstructorDeclaration, Expr,
-    ExprKind, FieldDeclaration, ForeignDeclaration, GenericParameter, Implementation,
-    ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind, PatternLiteral,
-    RecordField, TraitBound, TraitDeclaration, Type, TypeDeclaration, TypeKind,
+    ExprKind, FieldDeclaration, ForeignDeclaration, ForeignMacroDeclaration, GenericParameter,
+    Implementation, ImportSelector, Item, MacroTrust, MatchArm, Module, Parameter, Pattern,
+    PatternKind, PatternLiteral, RecordField, TraitBound, TraitDeclaration, Type, TypeDeclaration,
+    TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

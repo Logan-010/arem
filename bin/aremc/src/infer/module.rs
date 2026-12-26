@@ -14,6 +14,7 @@ impl Inferencer {
         let mut environment = Environment::new();
         self.type_scope.clear();
         self.trait_scope.clear();
+        self.macros.clear();
         let mut exports = Environment::new();
         let mut type_exports = BTreeMap::new();
         let mut trait_exports = BTreeMap::new();
@@ -223,6 +224,29 @@ impl Inferencer {
                         exports.insert(declaration.name.clone(), scheme);
                     } else {
                         exports.remove(&declaration.name);
+                    }
+                }
+                Item::ForeignMacro(declaration) => {
+                    super::declarations::validate_rust_path(&declaration.rust)
+                        .map_err(|message| self.error(declaration.span, message))?;
+                    if environment.contains_key(&declaration.name) {
+                        return Err(self.error(
+                            declaration.span,
+                            format!(
+                                "foreign macro `{}` shadows a name already in scope",
+                                declaration.name
+                            ),
+                        ));
+                    }
+                    if self
+                        .macros
+                        .insert(declaration.name.clone(), declaration.trust)
+                        .is_some()
+                    {
+                        return Err(self.error(
+                            declaration.span,
+                            format!("duplicate foreign macro `{}`", declaration.name),
+                        ));
                     }
                 }
                 Item::Trait(declaration) => {

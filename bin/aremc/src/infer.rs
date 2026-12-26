@@ -423,6 +423,9 @@ struct Inferencer {
     pending_matches: Vec<patterns::PendingMatch>,
     module_path: PathBuf,
     module_name: String,
+    /// Foreign macros of the module being checked: name to declared trust.
+    /// Macros never join the value environment; the annotation is the contract.
+    macros: BTreeMap<String, syntax::MacroTrust>,
     types: BTreeMap<String, DefinedType>,
     type_scope: BTreeMap<String, String>,
     trait_scope: BTreeMap<String, String>,

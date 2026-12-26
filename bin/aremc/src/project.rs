@@ -260,6 +260,7 @@ impl Loader {
                     Item::Type(declaration) => declaration.rust.as_deref(),
                     Item::Trait(declaration) => declaration.rust.as_deref(),
                     Item::Foreign(declaration) => Some(declaration.rust.as_str()),
+                    Item::ForeignMacro(declaration) => Some(declaration.rust.as_str()),
                     _ => None,
                 };
                 if rust.is_some_and(|path| {

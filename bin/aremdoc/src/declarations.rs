@@ -2,7 +2,7 @@
 //! implementation bodies. Opaque representations are filtered before rendering.
 
 use aremc::lexer::{LexedSource, Span, TokenKind};
-use aremc::syntax::{Item, Type, TypeKind};
+use aremc::syntax::{Item, MacroTrust, Type, TypeKind};
 
 pub(super) struct Declaration {
     pub kind: &'static str,
@@ -301,6 +301,22 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
                 } else {
                     ""
                 },
+            )
+        }
+        Item::ForeignMacro(declaration) => {
+            let trust = match declaration.trust {
+                MacroTrust::Pure => "pure",
+                MacroTrust::Safe => "safe",
+                MacroTrust::Unsafe => "unsafe",
+            };
+            (
+                "macro",
+                declaration.name.clone(),
+                format!(
+                    "foreign macro {} = rust {:?} trust {}",
+                    declaration.name, declaration.rust, trust
+                ),
+                "Module-local Rust macro bridge; every invocation requires an explicit type annotation and passes strictly bound arguments by value.",
             )
         }
         Item::Impl(implementation) => {

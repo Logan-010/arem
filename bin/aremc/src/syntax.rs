@@ -27,6 +27,7 @@ pub enum Item {
     Let(Binding),
     Type(TypeDeclaration),
     Foreign(ForeignDeclaration),
+    ForeignMacro(ForeignMacroDeclaration),
     Trait(TraitDeclaration),
     Impl(Implementation),
 }
@@ -38,6 +39,7 @@ impl Item {
             Self::Let(value) => value.span,
             Self::Type(value) => value.span,
             Self::Foreign(value) => value.span,
+            Self::ForeignMacro(value) => value.span,
             Self::Trait(value) => value.span,
             Self::Impl(value) => value.span,
         }
@@ -140,6 +142,26 @@ pub struct ForeignDeclaration {
     pub name: String,
     pub signature: Type,
     pub rust: String,
+    pub span: Span,
+}
+
+/// Trust level of a foreign Rust macro: the compiler never sees inside the
+/// expansion, so the declared level is the effect/trust boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MacroTrust {
+    /// The expansion has no effects; it may not produce a Core.IO.IO action.
+    Pure,
+    /// The expansion may observe shared state but respects Arem's guarantees.
+    Safe,
+    /// The expansion may do anything; it is recorded as explicitly unsafe.
+    Unsafe,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForeignMacroDeclaration {
+    pub name: String,
+    pub rust: String,
+    pub trust: MacroTrust,
     pub span: Span,
 }
 

@@ -229,6 +229,46 @@ fn in_memory_check_uses_the_same_implicit_prelude_and_opt_out() {
 }
 
 #[test]
+fn foreign_macros_are_annotated_strict_bridges() {
+    assert_eq!(
+        types(
+            "foreign macro join = rust \"core::concat\" trust pure\nlet x = (join \"a\" \"b\" : String)"
+        ),
+        ["String"]
+    );
+    assert_eq!(
+        types(
+            "open Core.IO\nforeign macro act = rust \"core::concat\" trust safe\nlet a = (act \"x\" : IO<Unit>)"
+        ),
+        ["IO<Unit>"]
+    );
+    rejects(
+        "foreign macro join = rust \"core::concat\" trust pure\nlet x = join \"a\" \"b\"",
+        "foreign macro invocations require an explicit type annotation",
+    );
+    rejects(
+        "foreign macro join = rust \"core::concat\" trust pure\nlet f = join",
+        "foreign macro invocations require an explicit type annotation",
+    );
+    rejects(
+        "foreign macro join = rust \"core::concat\" trust pure\nlet x : String = join \"a\" \"b\"",
+        "foreign macro invocations require an explicit type annotation",
+    );
+    rejects(
+        "foreign macro join = rust \"core::concat\" trust pure\nforeign macro join = rust \"core::concat\" trust safe",
+        "duplicate foreign macro `join`",
+    );
+    rejects(
+        "let join = 1\nforeign macro join = rust \"core::concat\" trust pure",
+        "shadows a name already in scope",
+    );
+    rejects(
+        "open Core.IO\nforeign macro act = rust \"core::concat\" trust pure\nlet a = (act \"x\" : IO<Unit>)",
+        "pure foreign macros must not produce a Core.IO.IO action",
+    );
+}
+
+#[test]
 fn environment_substitutions_prevent_overgeneralization() {
     rejects(
         "let bad x = let y z = x z in let a = y 1 in y true",

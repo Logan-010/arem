@@ -93,6 +93,10 @@ impl Generator<'_> {
                 Some(Symbol::Constructor { nominal, variant }) => {
                     self.constructor(expression, nominal, *variant, None, environment)
                 }
+                Some(Symbol::Macro { .. }) => Err(error(
+                    span,
+                    "foreign macros are invoked with an explicit type annotation, not used as values",
+                )),
                 None => Err(error(
                     span,
                     format!(
@@ -314,6 +318,29 @@ impl Generator<'_> {
             ));
         };
         let function = match environment.get(&path.join(".")) {
+            Some(Symbol::Macro { rust, trust, .. }) => {
+                // Arguments are strict: bind each exactly once in source
+                // order, then expand. The compiler never sees the expansion;
+                // the declared trust level is the boundary.
+                let mut names = Vec::new();
+                let mut statements = String::new();
+                for (index, argument) in arguments.iter().rev().enumerate() {
+                    let value = self.expression(argument, environment)?;
+                    let name = format!("__macro_{index}");
+                    statements.push_str(&format!("let {name} = {value};"));
+                    names.push(name);
+                }
+                let expansion = format!("{rust}!({})", names.join(", "));
+                let expansion = if *trust == MacroTrust::Unsafe {
+                    // The compiler emits this unsafe block as the trust
+                    // boundary; the user declared it, so allow the lint
+                    // when the macro happens not to use unsafe itself.
+                    format!("#[allow(unused_unsafe)] unsafe {{ {expansion} }}")
+                } else {
+                    expansion
+                };
+                return Ok(format!("{{ {statements}{expansion} }}"));
+            }
             Some(Symbol::DeferredForeign { rust, declaration }) => {
                 return self.deferred_foreign(
                     rust,

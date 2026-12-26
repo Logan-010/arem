@@ -89,6 +89,12 @@ impl Inferencer {
             }
             ExprKind::Name(path) => {
                 let name = path.join(".");
+                if self.macros.contains_key(&name) {
+                    return Err(self.error(
+                        span,
+                        "foreign macro invocations require an explicit type annotation; annotate the macro application",
+                    ));
+                }
                 if let Some(scheme) = environment.get(&name) {
                     Ok(self.instantiate_at(scheme, Some(span)))
                 } else {
@@ -334,10 +340,60 @@ impl Inferencer {
                 if let Some(expected) = expected {
                     self.unify(&annotation_type, expected, annotation.span)?;
                 }
-                self.expression_expected(environment, expression, annotations, &annotation_type)
+                if let Some((trust, arguments)) = self.macro_invocation(expression)? {
+                    // The annotation is the contract: arguments are evaluated
+                    // strictly, exactly once, and passed to the expansion.
+                    for argument in arguments {
+                        self.expression(environment, argument, annotations)?;
+                    }
+                    if trust == syntax::MacroTrust::Pure
+                        && matches!(
+                            self.resolve(&annotation_type),
+                            Type::Named {
+                                name,
+                                arguments
+                            } if name == "Core.IO.IO" && arguments.len() == 1
+                        )
+                    {
+                        return Err(self.error(
+                            annotation.span,
+                            "pure foreign macros must not produce a Core.IO.IO action; declare the macro safe or unsafe if its expansion may perform IO",
+                        ));
+                    }
+                    Ok(annotation_type)
+                } else {
+                    self.expression_expected(environment, expression, annotations, &annotation_type)
+                }
             }
         }?;
         self.expression_types.insert(span, ty.clone());
         Ok(ty)
+    }
+
+    /// If the expression is an application chain headed by a declared foreign
+    /// macro, return its trust level and the arguments in source order.
+    /// Zero-argument invocations appear as a bare macro name.
+    fn macro_invocation<'a>(
+        &mut self,
+        expression: &'a Expr,
+    ) -> Result<Option<(syntax::MacroTrust, Vec<&'a Expr>)>, Diagnostic> {
+        let mut head: &'a Expr = expression;
+        let mut arguments = Vec::new();
+        loop {
+            match &head.kind {
+                ExprKind::Apply { function, argument } => {
+                    arguments.push(argument.as_ref());
+                    head = function.as_ref();
+                }
+                ExprKind::Name(path) => {
+                    let name = path.join(".");
+                    return match self.macros.get(&name) {
+                        Some(trust) => Ok(Some((*trust, arguments.into_iter().rev().collect()))),
+                        None => Ok(None),
+                    };
+                }
+                _ => return Ok(None),
+            }
+        }
     }
 }

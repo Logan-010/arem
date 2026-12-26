@@ -100,6 +100,37 @@ fn module_visibility_is_explicit_and_spans_include_pub() {
 }
 
 #[test]
+fn foreign_macros_record_declared_trust() {
+    for (trust, expected) in [
+        ("pure", MacroTrust::Pure),
+        ("safe", MacroTrust::Safe),
+        ("unsafe", MacroTrust::Unsafe),
+    ] {
+        let source = format!("foreign macro join = rust \"core::concat\" trust {trust}");
+        let module = parse(&source).unwrap();
+        let Item::ForeignMacro(declaration) = &module.items[0] else {
+            panic!("{source}")
+        };
+        assert_eq!(declaration.name, "join");
+        assert_eq!(declaration.rust, "core::concat");
+        assert_eq!(declaration.trust, expected);
+        assert!(
+            source[declaration.span.start..declaration.span.end]
+                .ends_with(&format!("trust {trust}"))
+        );
+    }
+    for source in [
+        "foreign macro join = rust \"core::concat\"",
+        "foreign macro join = rust \"core::concat\" trust",
+        "foreign macro join = rust \"core::concat\" trust internal",
+        "pub foreign macro join = rust \"core::concat\" trust pure",
+        "pure foreign macro join = rust \"core::concat\" trust pure",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn public_open_is_a_reexport_marker() {
     let module = parse("open public Core.Num (add)\nopen public Core.Bool").unwrap();
     let Item::Open {

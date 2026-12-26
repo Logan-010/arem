@@ -168,6 +168,32 @@ open rust Rayon.Prelude
   ownership, trait resolution, and manifest dependencies still need design work.
 - No automatic conversion of a Rust call into a trusted pure Arem call.
 
+### Rust macro invocation
+
+`foreign macro` declarations name a Rust macro with an explicit trust level:
+
+```ocaml
+foreign macro assert_eq = rust "core::assert_eq" trust pure
+```
+
+- The trust level is required: `pure`, `safe`, or `unsafe`. The compiler
+  cannot see inside the expansion, so the declared level is the effect/trust
+  boundary; `trust unsafe` invocations expand inside an `unsafe` block.
+- The Rust path must be a `::`-separated identifier path. By design it names
+  an std/core macro; the compiler validates the path shape, not its
+  resolution.
+- Macros are module-local: they cannot be `pub`, cannot be re-exported, and
+  cannot be passed around as values — only annotated invocations are allowed.
+- Every invocation must carry an explicit type annotation on the application,
+  `(assert_eq "a" "a" : Unit)`; zero-argument invocations annotate the bare
+  name. The annotation is the type contract, because the checker never sees
+  the expansion. A `pure` macro annotated as producing a `Core.IO.IO` action
+  is rejected.
+- Arguments are strict expressions, evaluated exactly once, and passed to the
+  macro as generated bindings (runtime values, not source tokens). A macro
+  that repeats its arguments therefore cannot re-evaluate them, preserving
+  Arem's single-evaluation contract.
+
 ### Standard library
 
 - `Core` is Arem's standard library, with PascalCase module names, Rust-inspired
@@ -478,23 +504,10 @@ Arem-specific Rust enum, not an automatic mapping to Rust's standard Option/Resu
 ## Approved designs (implementation pending)
 
 These decisions are approved by the user but not yet implemented. They follow
-existing syntax conventions and change no settled semantics. (Re-exports, once
-listed here, are implemented; see the
-[public open extension](#re-exports-public-open-extension) section.)
-
-### Rust macro invocation
-
-Foreign declarations gain a macro form restricted to std/core paths:
-
-- A `foreign macro` declaration names a Rust macro and declares its trust level:
-  `pure`, `safe`, or `unsafe` (unsafe is explicit and recorded).
-- The compiler cannot verify the expansion; the declared trust level is the
-  effect/trust boundary.
-- Every invocation must carry an explicit type annotation; the annotation is the
-  type contract, because the checker never sees inside the expansion.
-- Arguments are strict expressions, evaluated exactly once, and passed to the
-  macro as generated bindings. A macro that repeats its arguments therefore
-  cannot re-evaluate them, preserving Arem's single-evaluation contract.
+existing syntax conventions and change no settled semantics. (Re-exports and
+the macro bridge, once listed here, are implemented; see the
+[public open extension](#re-exports-public-open-extension) and
+[Rust macro invocation](#rust-macro-invocation) sections.)
 
 ### Runtime-selected polymorphic callables
 

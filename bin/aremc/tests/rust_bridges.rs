@@ -54,6 +54,45 @@ fn callable_context_errors_do_not_create_cli_output() {
 }
 
 #[test]
+fn pure_foreign_macros_expand_with_strict_arguments() {
+    Fixture::new("open Core.IO\nforeign macro assert_eq = rust \"core::assert_eq\" trust pure\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"pure macro\"").stdout("pure macro\n");
+}
+
+#[test]
+fn macro_arguments_bind_in_source_order() {
+    let fixture = Fixture::new(
+        "open Core.IO\nforeign macro assert_eq = rust \"core::assert_eq\" trust pure\n\
+         let main = let unused = (assert_eq \"first\" \"second\" : Unit) in pure ()",
+    );
+    let rust = fixture.emit();
+    assert!(
+        rust.contains("let __macro_0 = ::std::string::String::from(\"first\");"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("let __macro_1 = ::std::string::String::from(\"second\");"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("core::assert_eq!(__macro_0, __macro_1)"),
+        "{rust}"
+    );
+}
+
+#[test]
+fn unsafe_foreign_macros_expand_inside_unsafe_blocks() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nforeign macro assert_eq = rust \"core::assert_eq\" trust unsafe\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"unsafe macro\"",
+    );
+    let rust = fixture.emit();
+    assert!(
+        rust.contains("#[allow(unused_unsafe)] unsafe { core::assert_eq!(__macro_0, __macro_1) }"),
+        "{rust}"
+    );
+    fixture.stdout("unsafe macro\n");
+}
+
+#[test]
 fn callable_example_compiles_and_runs() {
     Fixture::new(include_str!("../../../examples/Callables.arem")).stdout("callable context\n");
 }

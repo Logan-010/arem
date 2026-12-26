@@ -11,7 +11,7 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::Type;
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError, SourceModule};
-use crate::syntax::{Binding, Expr, ExprKind, Item};
+use crate::syntax::{Binding, Expr, ExprKind, Item, MacroTrust};
 
 mod callables;
 mod definitions;
@@ -59,6 +59,10 @@ enum Symbol {
     Constructor {
         nominal: String,
         variant: usize,
+    },
+    Macro {
+        rust: String,
+        trust: MacroTrust,
     },
 }
 
@@ -113,6 +117,7 @@ pub fn emit_rust_no_std(checked: &CheckedProject) -> Result<String, ProjectError
                 Item::Type(declaration) => declaration.rust.as_deref(),
                 Item::Trait(declaration) => declaration.rust.as_deref(),
                 Item::Foreign(declaration) => Some(declaration.rust.as_str()),
+                Item::ForeignMacro(declaration) => Some(declaration.rust.as_str()),
                 _ => None,
             };
             if rust.is_some_and(|path| path.starts_with("std::")) {
@@ -296,6 +301,15 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         } else {
                             exports.remove(&declaration.name);
                         }
+                    }
+                    Item::ForeignMacro(declaration) => {
+                        // Macros are module-local and never join the export
+                        // surface; the checker enforces both.
+                        let symbol = Symbol::Macro {
+                            rust: declaration.rust.clone(),
+                            trust: declaration.trust,
+                        };
+                        environment.insert(declaration.name.clone(), symbol);
                     }
                     Item::Let(binding) => {
                         if source.path == std::path::Path::new("Core/IO.arem")

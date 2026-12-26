@@ -286,13 +286,20 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Compile and run generated Rust libraries and separate Rust consumers in integration tests.
 - [x] Preserve lexical shadowing and diagnose unsupported lowering before creating output files.
 - [x] Add first-order function reachability rooted at public entry exports, pruning dead helpers/modules.
-- [ ] Extend tree shaking to generic specializations, types/traits, executable initialization, and macro references.
+- [ ] Extend tree shaking to generic specializations, types/traits, and executable initialization.
+  (No macro support needed: `foreign macro` declarations are module-local,
+  never exported, and expand in place at their annotated invocations.)
 - [x] Implement match expressions over algebraic variants with exhaustiveness checks.
 - [x] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
   Approved: std/core `foreign macro` declarations with declared trust levels,
   annotated invocations, and exactly-once argument passing; see `docs/language.md`.
-- [ ] Implement `foreign macro` invocations with declared trust levels,
+- [x] Implement `foreign macro` invocations with declared trust levels,
   exactly-once argument bindings, annotated results, and separate Rust consumers.
+  Module-local declarations (`pure`/`safe`/`unsafe` trust), annotated
+  invocations with strict once-bound arguments, `unsafe` trust wrapped in an
+  `unsafe` block, `pure` + `IO` annotations rejected; executable and library
+  (std/no_std) emission covered by `tests/rust_bridges.rs` and
+  `tests/foreign_macros.rs`.
 - [x] Extend native lowering to polymorphism, higher-order functions, and partial applications.
 - [x] Add native typed executable specialization for nonrecursive functions, higher-order values, and concrete partial applications.
 - [x] Implement strict top-level value initialization and the IO executable entry point.

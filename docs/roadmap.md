@@ -77,7 +77,9 @@ generic specializations, macro-generated items, and runtime support.
 **Implemented foundation:** native first-order function reachability, dead
 implementation-module omission, stable output, and recursive/shared-callee
 deduplication. Conditional edges remain conservative. A unified specialization
-graph, type/trait pruning, and macro references remain future work.
+graph and type/trait pruning remain future work. (`foreign macro` needs no
+reachability work: declarations are module-local and expand in place at their
+annotated invocations.)
 
 The separate typed executable backend specializes function definitions at use
 sites and preserves strict dependency/source-order initialization before running
@@ -117,7 +119,12 @@ implemented; see [library data](library-data.md).
 ## Calling Rust macros
 
 Provide an explicit Rust macro bridge, not arbitrary source-string concatenation.
-Invocation/import syntax and the first supported macro subset require design work.
+
+**Implemented:** std/core `foreign macro` declarations with declared trust
+levels (`pure`/`safe`/`unsafe`), annotated invocations, strict exactly-once
+argument bindings, and module-local scope; see
+[language.md](language.md#rust-macro-invocation). The items below extend the
+bridge beyond that first subset.
 
 - Resolve macro paths and Cargo dependencies, including `macro_rules!` and
   procedural macro crates as supported subsets are introduced.
@@ -134,5 +141,3 @@ Invocation/import syntax and the first supported macro subset require design wor
   in reachability rather than incorrectly pruning their dependencies.
 - Add compilation, hygiene, diagnostics, and effect-boundary tests before claiming
   compatibility with a particular Rust macro family.
-
-No Rust macro invocation syntax or expansion is implemented yet.
