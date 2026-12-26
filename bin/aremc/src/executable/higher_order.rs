@@ -8,7 +8,7 @@ use std::path::Path;
 #[derive(Clone)]
 pub(super) struct StagedFunction {
     module: PathBuf,
-    parameters: Vec<Parameter>,
+    parameters: Vec<Pattern>,
     body: Expr,
     pub(super) environment: Environment,
     substitutions: Substitutions,
@@ -328,8 +328,22 @@ impl Generator<'_> {
                 self.stage_expression(&source, &body, &environment, &substitutions, statements)?;
             return self.stage_apply(module, span, callable, argument, actual, statements);
         }
-        if parameters[0].name != "_" {
-            environment.insert(parameters[0].name.clone(), argument);
+        // Staging binds the argument to the parameter's name; only a bare
+        // binding has one. Pattern parameters lower through the closure
+        // backend, which needs a concrete use.
+        let checked = self
+            .checked
+            .modules
+            .get(&source)
+            .and_then(|checked| checked.checked_patterns.get(&parameters[0].span));
+        if !matches!(checked, Some(CheckedPattern::Binding { .. })) {
+            return Err(self.error(module, span, "polymorphic partial application of executable functions with non-bare parameter patterns requires a concrete callable type"));
+        }
+        let Some(CheckedPattern::Binding { name, .. }) = checked else {
+            unreachable!("bare parameter check")
+        };
+        if name != "_" {
+            environment.insert(name.clone(), argument);
         }
         let (_, result, _) = actual.callable_parts().expect("checked application");
         if parameters.len() > 1 {
@@ -354,7 +368,7 @@ impl Generator<'_> {
     fn stage_closure(
         &mut self,
         module: &Path,
-        parameters: &[Parameter],
+        parameters: &[Pattern],
         body: &Expr,
         environment: &Environment,
         substitutions: &Substitutions,
@@ -365,7 +379,11 @@ impl Generator<'_> {
         let once = ty.callable_parts().is_some_and(|(_, _, once)| once);
         let mut used = free_names(body, environment);
         for parameter in parameters {
-            used.remove(&parameter.name);
+            let mut bound = BTreeSet::new();
+            crate::syntax::pattern_binding_names(parameter, &mut bound);
+            for name in bound {
+                used.remove(&name);
+            }
         }
         let mut environment: Environment = environment
             .iter()

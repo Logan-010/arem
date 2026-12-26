@@ -19,8 +19,9 @@ the entire tuple; `&A * B` is a tuple whose first element is a reference.
 
 Tuples have at least two elements. `()` remains Unit and `(value)` remains ordinary
 grouping. Singleton tuples and trailing commas are not accepted. Tuple expressions
-and patterns currently require parentheses. Destructure with `match`; general
-destructuring let-bindings/function parameters and type aliases are separate work.
+and patterns currently require parentheses. Destructure with `match`, function
+parameters, or `let*` bindings; destructuring local value bindings such as
+`let (a, b) = value in body` and type aliases are separate work.
 
 ## Inference, ownership, and patterns
 

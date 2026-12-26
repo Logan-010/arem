@@ -98,7 +98,7 @@ impl Generator<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn native_pattern(
+    pub(super) fn native_pattern(
         &mut self,
         pattern: &CheckedPattern,
         span: Span,
@@ -271,7 +271,7 @@ impl Generator<'_> {
         runtime
     }
 
-    fn box_guards(
+    pub(super) fn box_guards(
         &mut self,
         boxes: &[(String, CheckedPattern)],
         environment: &Environment,

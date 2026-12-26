@@ -34,7 +34,12 @@ impl Inferencer {
         let setup = self.begin_generic_binding(binding)?;
         let mut annotations = self.explicit_type_scope.clone();
         let pending_start = self.pending_trait_methods.len();
-        let parameters = self.parameters(&mut local, &binding.parameters, &mut annotations)?;
+        let parameters = self.parameter_types(
+            environment,
+            &mut local,
+            &binding.parameters,
+            &mut annotations,
+        )?;
         // Seed parameter and result types before the body commits an unknown
         // callable to Fn. In particular, trait signatures may require FnOnce.
         let result = self.fresh();

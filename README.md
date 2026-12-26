@@ -390,10 +390,11 @@ Product types use OCaml's `A * B * C` syntax, with tuple values/patterns such as
 `(a, b, c)`. `Alloc.List` uses `Nil | Cons of 'a * List<'a>` rather than a Node
 record. See [product types](docs/products.md) and [Products.arem](examples/Products.arem).
 
-Long-term goals include broader tree shaking, alternative/alias patterns, and a
-Rust macro bridge. These are tracked in [the roadmap](docs/roadmap.md). Exhaustive
-nested/literal matching and guards are implemented by the executable backend;
-alternative/alias patterns and Rust macro syntax remain future work.
+Long-term goals include broader tree shaking and a Rust macro bridge. These are
+tracked in [the roadmap](docs/roadmap.md). Exhaustive nested/literal matching and
+guards are implemented by the executable backend; alternative/alias patterns are
+implemented in match arms, function parameters, and `let*` bindings, while
+value-let patterns such as `let x as (a, b) = e` remain future work.
 
 ### Development
 

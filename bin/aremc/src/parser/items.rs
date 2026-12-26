@@ -593,31 +593,118 @@ impl Parser {
         })
     }
 
-    pub(super) fn parameter(&mut self) -> Result<Parameter, ParseError> {
+    pub(super) fn parameter(&mut self) -> Result<Pattern, ParseError> {
         let start = self.position().start;
-        let parenthesized = self.eat(&TokenKind::LeftParen);
-        let name = if self.eat(&TokenKind::Underscore) {
-            "_".into()
-        } else {
-            self.identifier()?
-        };
-        let annotation = if parenthesized && self.eat(&TokenKind::Colon) {
-            Some(self.type_expression()?)
-        } else {
-            None
-        };
-        if parenthesized {
-            self.expect(&TokenKind::RightParen, ") after parameter")?;
+        // Unparenthesized parameters are plain bindings.
+        match self.peek() {
+            Some(TokenKind::Underscore) => {
+                let token = self.bump()?;
+                let binding = Parameter {
+                    name: "_".into(),
+                    annotation: None,
+                    span: token.span,
+                };
+                return Ok(Pattern {
+                    kind: PatternKind::Binding(binding),
+                    span: token.span,
+                });
+            }
+            Some(TokenKind::Identifier(name)) if is_binding_name(name) => {
+                let name = name.clone();
+                self.bump()?;
+                let span = Span {
+                    start,
+                    end: self.previous_end(),
+                };
+                return Ok(Pattern {
+                    kind: PatternKind::Binding(Parameter {
+                        name,
+                        annotation: None,
+                        span,
+                    }),
+                    span,
+                });
+            }
+            _ => {}
         }
-        Ok(Parameter {
-            name,
-            annotation,
-            span: Span {
+        if !self.eat(&TokenKind::LeftParen) {
+            return Err(self.error("expected a parameter pattern"));
+        }
+        // `(x)` and `(x : T)` keep the classic annotated-binding shape; any
+        // other parenthesized parameter is a pattern.
+        let bare = self
+            .tokens
+            .get(self.cursor)
+            .zip(self.tokens.get(self.cursor + 1))
+            .is_some_and(|(first, second)| {
+                matches!(first.kind, TokenKind::Underscore)
+                    || matches!(&first.kind, TokenKind::Identifier(name) if is_binding_name(name))
+            } && matches!(second.kind, TokenKind::Colon | TokenKind::RightParen))
+        ;
+        if bare {
+            let name = if self.eat(&TokenKind::Underscore) {
+                "_".into()
+            } else {
+                self.identifier()?
+            };
+            let annotation = if self.eat(&TokenKind::Colon) {
+                Some(self.type_expression()?)
+            } else {
+                None
+            };
+            self.expect(&TokenKind::RightParen, ") after parameter")?;
+            let span = Span {
                 start,
                 end: self.previous_end(),
-            },
-        })
+            };
+            return Ok(Pattern {
+                kind: PatternKind::Binding(Parameter {
+                    name,
+                    annotation,
+                    span,
+                }),
+                span,
+            });
+        }
+        let mut pattern = self.pattern_top()?;
+        if self.eat(&TokenKind::Comma) {
+            let mut elements = vec![pattern, self.pattern_top()?];
+            while self.eat(&TokenKind::Comma) {
+                elements.push(self.pattern_top()?);
+            }
+            pattern = Pattern {
+                kind: PatternKind::Tuple(elements),
+                span: Span {
+                    start,
+                    end: self.previous_end(),
+                },
+            };
+        }
+        if self.eat(&TokenKind::Colon) {
+            let annotation = self.type_expression()?;
+            let span = Span {
+                start,
+                end: annotation.span.end,
+            };
+            pattern = Pattern {
+                kind: PatternKind::Annotated {
+                    pattern: Box::new(pattern),
+                    annotation,
+                },
+                span,
+            };
+        }
+        self.expect(&TokenKind::RightParen, ") after parameter")?;
+        pattern.span = Span {
+            start,
+            end: self.previous_end(),
+        };
+        Ok(pattern)
     }
+}
+
+fn is_binding_name(name: &str) -> bool {
+    name.starts_with(char::is_lowercase) || name.starts_with('_')
 }
 
 fn declared_outlives(parameters: &[GenericParameter]) -> Result<Vec<(usize, usize)>, ParseError> {

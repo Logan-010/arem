@@ -17,7 +17,7 @@ impl Generator<'_> {
     pub(super) fn closure(
         &mut self,
         module: &PathBuf,
-        parameters: &[Parameter],
+        parameters: &[Pattern],
         body: &Expr,
         environment: &Environment,
         substitutions: &Substitutions,
@@ -60,24 +60,44 @@ impl Generator<'_> {
             self.value_aliases
                 .insert(name, if copy { alias } else { format!("(*{alias})") });
         }
-        let mut local = environment.clone();
-        if parameters[0].name != "_" {
-            local.insert(
-                parameters[0].name.clone(),
-                Symbol::Value {
-                    name: parameter.clone(),
-                    ty: argument.clone(),
+        let code = match self.checked.modules[module].checked_patterns[&parameters[0].span].clone()
+        {
+            // A bare binding keeps the direct fast path, byte-identical to a
+            // classic annotated parameter.
+            CheckedPattern::Binding { name, .. } => {
+                let mut local = environment.clone();
+                if name != "_" {
+                    local.insert(
+                        name,
+                        Symbol::Value {
+                            name: parameter.clone(),
+                            ty: argument.clone(),
+                        },
+                    );
+                }
+                self.closure(
+                    module,
+                    &parameters[1..],
+                    body,
+                    &local,
+                    substitutions,
+                    result,
+                )
+            }
+            // A richer pattern re-matches the argument so the body sees only
+            // the names the pattern binds.
+            checked => self.parameter_match(
+                module,
+                checked,
+                &parameter,
+                environment,
+                body,
+                substitutions,
+                |generator, local| {
+                    generator.closure(module, &parameters[1..], body, local, substitutions, result)
                 },
-            );
-        }
-        let code = self.closure(
-            module,
-            &parameters[1..],
-            body,
-            &local,
-            substitutions,
-            result,
-        )?;
+            ),
+        }?;
         let native = self.native(module, body.span, ty)?;
         let argument = self.native(module, parameters[0].span, argument)?;
         self.value_aliases = saved_aliases;
@@ -93,6 +113,78 @@ impl Generator<'_> {
             "{{ {captures} let __closure: {native} = ::std::boxed::Box::new(move |{parameter}: {argument}| {{ {code} }}); __closure }}"
         ))
     }
+
+    /// Lower a non-bare parameter by re-matching its runtime value. Each
+    /// alternative binds the same name set (the checker enforces this), so the
+    /// continuation is rendered once per alternative against the names that
+    /// alternative binds. `body` is the source expression for the free-name
+    /// analysis that decides which Rust bindings may be underscore-prefixed.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn parameter_match<F>(
+        &mut self,
+        module: &PathBuf,
+        checked: CheckedPattern,
+        runtime: &str,
+        environment: &Environment,
+        body: &Expr,
+        substitutions: &Substitutions,
+        mut render: F,
+    ) -> Result<String, ProjectError>
+    where
+        F: FnMut(&mut Self, &Environment) -> Result<String, ProjectError>,
+    {
+        let alternatives = match checked {
+            CheckedPattern::Alternatives(alternatives) => alternatives,
+            other => vec![other],
+        };
+        // Names the body never reads stay underscore-prefixed in Rust, where
+        // an unused binding is a warning.
+        let mut used = BTreeSet::new();
+        crate::syntax::free_names(body, &|name| environment.contains_key(name), &mut used);
+        let mut branches = String::new();
+        for alternative in alternatives {
+            let mut local = environment.clone();
+            let mut conditions = Vec::new();
+            let mut boxes = Vec::new();
+            let pattern = self.native_pattern(
+                &alternative,
+                &mut local,
+                substitutions,
+                &mut conditions,
+                &mut boxes,
+                &used,
+                false,
+            );
+            let body_code = self.boxed_rest(
+                module,
+                &boxes,
+                &local,
+                substitutions,
+                &used,
+                false,
+                |generator, local| render(generator, local),
+            )?;
+            let guard = if boxes.is_empty() && conditions.is_empty() {
+                String::new()
+            } else {
+                let guard = self.box_guards(
+                    module,
+                    &boxes,
+                    &local,
+                    &conditions,
+                    None,
+                    substitutions,
+                    &used,
+                )?;
+                format!(" if {guard}")
+            };
+            branches.push_str(&format!("{pattern}{guard} => {{ {body_code} }},"));
+        }
+        Ok(format!(
+            "#[allow(unreachable_patterns)] match {runtime} {{ {branches} _ => unreachable!(\"checked exhaustive Arem parameter pattern\") }}"
+        ))
+    }
+
     pub(super) fn expression(
         &mut self,
         module: &PathBuf,

@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// One parameter site of a named binding, in source order (top-level
+/// parameters first, then curried stages). Top-level sites bind the flat Rust
+/// parameter directly; stages additionally wrap the continuation in a
+/// `reusable`/`consuming` closure. Non-bare sites re-match the runtime value.
+struct ParamSite {
+    name: String,
+    native: String,
+    checked: Option<crate::infer::CheckedPattern>,
+    bare_name: Option<String>,
+    borrowed: bool,
+    is_stage: bool,
+    once: bool,
+    span: Span,
+}
+
 impl Generator<'_> {
     pub(super) fn function(
         &mut self,
@@ -52,7 +67,7 @@ impl Generator<'_> {
         let mut result_type = ty;
         let mut parameters = Vec::new();
         let mut arguments = Vec::new();
-        let mut local = environment.clone();
+        let mut sites = Vec::new();
         for parameter in &binding.parameters {
             let Type::Function(argument, result) = result_type else {
                 return Err(error(
@@ -60,17 +75,24 @@ impl Generator<'_> {
                     "expected an inferred function signature",
                 ));
             };
-            let rust_type = self.parameter_type(argument, parameter.span)?;
+            let native = self.parameter_type(argument, parameter.span)?;
             let name = self.local();
-            parameters.push(format!("{name}: {rust_type}"));
+            parameters.push(format!("{name}: {native}"));
             arguments.push(name.clone());
-            if parameter.name != "_" {
-                local.insert(parameter.name.clone(), Symbol::Local(name));
-            }
+            let checked = self.checked_patterns.get(&parameter.span).cloned();
+            sites.push(ParamSite {
+                name,
+                native,
+                bare_name: bare_binding_name(&checked),
+                checked,
+                borrowed: is_borrow(argument),
+                is_stage: false,
+                once: false,
+                span: parameter.span,
+            });
             result_type = result;
         }
         let mut body = binding.value.as_ref();
-        let mut stages = Vec::new();
         while let ExprKind::Function {
             parameters: stage_parameters,
             body: following,
@@ -86,10 +108,17 @@ impl Generator<'_> {
                 let name = self.local();
                 parameters.push(format!("{name}: {native}"));
                 arguments.push(name.clone());
-                if parameter.name != "_" {
-                    local.insert(parameter.name.clone(), Symbol::Local(name.clone()));
-                }
-                stages.push((name, native, *once));
+                let checked = self.checked_patterns.get(&parameter.span).cloned();
+                sites.push(ParamSite {
+                    name,
+                    native,
+                    bare_name: bare_binding_name(&checked),
+                    checked,
+                    borrowed: is_borrow(argument),
+                    is_stage: true,
+                    once: *once,
+                    span: parameter.span,
+                });
                 result_type = result;
             }
             body = following;
@@ -115,11 +144,17 @@ impl Generator<'_> {
         } else {
             format!(" where {}", bounds.join(", "))
         };
-        let code = self.expression(body, &local)?;
-        let mut body = self.closure_stages(code, &stages, false);
-        for (name, _, _) in &stages {
-            body = format!("({body})({name})");
+        if sites.iter().any(|site| site.is_stage) {
+            self.uses_callable_contracts = true;
         }
+        let body = {
+            let body_code = self.render_param_sites(0, &sites, body, environment)?;
+            let mut content = body_code;
+            for site in sites.iter().filter(|site| site.is_stage) {
+                content = format!("({content})({})", site.name);
+            }
+            content
+        };
         let slots: Vec<_> = self
             .captures
             .get(function)
@@ -193,6 +228,66 @@ impl Generator<'_> {
         }
         Ok(code)
     }
+
+    /// Render `sites[index..]` wrapping `body`. A bare site binds its name
+    /// directly in the scope (byte-identical to a classic parameter); a
+    /// non-bare site re-matches the fresh Rust parameter so each branch renders
+    /// the remainder against the names that branch binds. Stage sites
+    /// additionally wrap the continuation in a `reusable`/`consuming` closure.
+    fn render_param_sites(
+        &mut self,
+        index: usize,
+        sites: &[ParamSite],
+        body: &Expr,
+        scope: &Environment,
+    ) -> Result<String, Diagnostic> {
+        if index == sites.len() {
+            return self.expression(body, scope);
+        }
+        let site = &sites[index];
+        let inner = if let Some(bare) = &site.bare_name {
+            let mut local = scope.clone();
+            if bare != "_" {
+                local.insert(bare.clone(), Symbol::Local(site.name.clone()));
+            }
+            self.render_param_sites(index + 1, sites, body, &local)
+        } else {
+            let checked = site
+                .checked
+                .as_ref()
+                .expect("non-bare parameter has a checked pattern");
+            self.parameter_match(
+                checked,
+                &site.name,
+                scope,
+                body,
+                site.borrowed,
+                site.span,
+                |generator, local| generator.render_param_sites(index + 1, sites, body, local),
+            )
+        }?;
+        if site.is_stage {
+            if site.once {
+                let token = self.local();
+                Ok(format!(
+                    "{{ let {token} = super::__arem_callable_contracts::Once; \
+                     super::__arem_callable_contracts::consuming(move |{name}: {native}| \
+                     {{ let _consumed = {token}; {inner} }}) }}",
+                    name = site.name,
+                    native = site.native,
+                ))
+            } else {
+                Ok(format!(
+                    "super::__arem_callable_contracts::reusable(move |{name}: {native}| {{ {inner} }})",
+                    name = site.name,
+                    native = site.native,
+                ))
+            }
+        } else {
+            Ok(inner)
+        }
+    }
+
     pub(super) fn captured_arguments(&self, function: Function) -> Vec<String> {
         if self.needs_instance(function) {
             return vec!["__arem_instance".into()];
@@ -245,4 +340,17 @@ impl Generator<'_> {
         }
         Ok(format!("{path}::{}", generic_arguments(&arguments)))
     }
+}
+
+/// The bare binding name a checked pattern provides, if it is a plain
+/// binding (including `_`); richer patterns re-match instead.
+fn bare_binding_name(checked: &Option<crate::infer::CheckedPattern>) -> Option<String> {
+    match checked {
+        Some(crate::infer::CheckedPattern::Binding { name, .. }) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn is_borrow(ty: &Type) -> bool {
+    matches!(ty, Type::Named { name, .. } if name == "@ref")
 }

@@ -958,3 +958,11 @@ fn named_generic_calls_can_immediately_invoke_their_callback_results() {
     );
     fixture.run("fn main() { assert_eq!(callables::run(|first| move |second| first + second, 20, 22), 42); assert_eq!(callables::direct(|value| value + 1, 41), 42); let saved = String::from(\"owned\"); assert_eq!(callables::once(move |()| { drop(saved); 42 }), 42); }", true);
 }
+
+#[test]
+fn parameter_patterns_destructure_alternatives_and_aliases_in_libraries() {
+    let fixture = Fixture::new(
+        "pub type Choice = First of I32 | Second of I32\npub let label (First x | Second x) = if x = 1 then 1 else 0\npub let pick (whole as (a, b)) = if a > b then a else b",
+    );
+    fixture.run("fn main() { assert_eq!(callables::label(callables::Choice::First(1)), 1); assert_eq!(callables::label(callables::Choice::Second(7)), 0); assert_eq!(callables::pick((3, 5)), 5); assert_eq!(callables::pick((9, 2)), 9); }", true);
+}

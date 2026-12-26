@@ -488,8 +488,9 @@ Coverage is structural: all possible nested shapes must be covered, potentially
 by several arms (for example, `Some true` and `Some false`). Guarded arms never
 establish coverage, even with `when true`. Missing shapes and unreachable arms
 subsumed by preceding unguarded patterns are errors. Guards are not constant-folded
-for these diagnostics. Alternative (`p | q`) patterns and aliases are approved
-but not yet implemented; see [Approved designs](#approved-designs-implementation-pending).
+for these diagnostics. Alternative (`p | q`) patterns and aliases are implemented
+in match arms, function parameters, `fun` expressions, and `let*` bindings; see
+[Alias and alternative patterns](#alias-and-alternative-patterns).
 Nested **match expressions** work; parenthesize an inner match
 to distinguish its arms from the outer match's arms. See `examples/Patterns.arem`.
 
@@ -501,13 +502,29 @@ emission (`--emit-rust-bin`). Unconstrained polymorphic
 value initializers still need concrete annotations. Native representation is an
 Arem-specific Rust enum, not an automatic mapping to Rust's standard Option/Result.
 
+## Alias and alternative patterns
+
+Alternative patterns `p | q` bind the same set of names in every alternative,
+with matching types (OCaml-style). Existing structural coverage and guard rules
+compose unchanged.
+
+Alias patterns bind a name to the whole pattern while keeping inner bindings
+live: `x as Some (y)` binds both `x` (the whole value) and `y`.
+
+Both forms appear in match arms, function parameters (including `fun`
+expressions), and `let*` bindings. Each parameter or `let*` pattern must cover
+its full type on its own, and binding the same name twice — within one pattern
+or across parameters — is an error. Destructuring local value bindings such as
+`let x as (a, b) = e in body` are not yet implemented.
+
 ## Approved designs (implementation pending)
 
 These decisions are approved by the user but not yet implemented. They follow
-existing syntax conventions and change no settled semantics. (Re-exports and
-the macro bridge, once listed here, are implemented; see the
-[public open extension](#re-exports-public-open-extension) and
-[Rust macro invocation](#rust-macro-invocation) sections.)
+existing syntax conventions and change no settled semantics. (Re-exports, the
+macro bridge, and alias/alternative patterns, once listed here, are
+implemented; see the [public open extension](#re-exports-public-open-extension),
+[Rust macro invocation](#rust-macro-invocation), and [alias and alternative
+patterns](#alias-and-alternative-patterns) sections.)
 
 ### Runtime-selected polymorphic callables
 
@@ -522,16 +539,6 @@ the macro bridge, once listed here, are implemented; see the
   selections are consumed on call, and the selection itself is strict.
 - Scope: full parity with statically known callables — selection through
   `if`/`match`, passing as arguments, and storage in record and list fields.
-
-### Alias and alternative patterns
-
-- Alternative patterns `p | q` are allowed within one arm and bind the same set
-  of names in every alternative, with matching types (OCaml-style). Existing
-  structural coverage and guard rules compose unchanged.
-- Alias patterns bind a name to the whole pattern while keeping inner bindings
-  live: `x as Some (y)` binds both `x` (the whole value) and `y`.
-- Both forms appear everywhere patterns do: match arms, function parameters, and
-  `let` patterns, including irrefutable aliases such as `let x as (a, b) = e`.
 
 ## Implementation milestones
 

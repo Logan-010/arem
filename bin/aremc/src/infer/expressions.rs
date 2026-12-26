@@ -121,7 +121,8 @@ impl Inferencer {
                 once,
             } => {
                 let mut local = environment.clone();
-                let parameters = self.parameters(&mut local, parameters, annotations)?;
+                let parameters =
+                    self.parameter_types(environment, &mut local, parameters, annotations)?;
                 let result = self.fresh();
                 let mut ty = result.clone();
                 for parameter in parameters.into_iter().rev() {
@@ -155,8 +156,12 @@ impl Inferencer {
                 let action_ty = self.expression(environment, action, annotations)?;
                 let value = self.fresh();
                 let mut local = environment.clone();
-                let parameter_ty =
-                    self.parameters(&mut local, std::slice::from_ref(parameter), annotations)?;
+                let parameter_ty = self.parameter_types(
+                    environment,
+                    &mut local,
+                    std::slice::from_ref(parameter),
+                    annotations,
+                )?;
                 self.unify(&value, &parameter_ty[0], parameter.span)?;
                 let action_ty = self.resolve(&action_ty);
                 if let Some((action_self, input)) = monad_action_parts(&action_ty) {

@@ -702,8 +702,13 @@ does not enable no_std executable emission.
 - [x] Design recursive algebraic types and alternative/alias patterns. Recursive
   algebraic types ship (Core.List); alternatives and `as` aliases are approved in
   `docs/language.md`.
-- [ ] Implement alternative (`p | q`) and alias (`x as p`) patterns everywhere
-  patterns do, with same-bindings rules, coverage, guards, and regressions.
+- [x] Implement alternative (`p | q`) and alias (`x as p`) patterns in match
+  arms, function parameters, `fun` expressions, and `let*` bindings, with
+  same-bindings rules, per-pattern exhaustiveness, cross-parameter duplicate
+  rejection, guards, and compiled-execution regressions (executable and
+  library backends).
+- [ ] Extend alternative/alias patterns to destructuring local value bindings
+  such as `let x as (a, b) = e in body`, with regressions.
 
 - [ ] Add agreed language features incrementally, with regression tests.
 - [x] Exercise Rust interoperability and effect-safety boundaries.

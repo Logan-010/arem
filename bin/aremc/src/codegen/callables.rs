@@ -2,6 +2,18 @@
 //! callables. Each parameter has its own concrete Rust callable identity.
 use super::*;
 
+/// One closure stage: the fresh Rust parameter name, its native type, the
+/// `once`/consuming flag, and (for non-bare parameters) the checker's
+/// resolved pattern plus the bare binding name it provides.
+struct Stage {
+    name: String,
+    native: String,
+    once: bool,
+    checked: Option<crate::infer::CheckedPattern>,
+    bare_name: Option<String>,
+    borrowed: bool,
+}
+
 impl Generator<'_> {
     pub(super) fn function_result_type(
         &mut self,
@@ -153,16 +165,46 @@ impl Generator<'_> {
         // input directly, retaining the concrete type of a supplied callback.
         let mut local = definition.environment.clone();
         let parameters = &definition.binding.parameters;
-        if parameters[0].name != "_" {
-            local.insert(parameters[0].name.clone(), Symbol::Local(captured.clone()));
-        }
-        let (_, remaining, _) = actual.callable_parts().expect("named function type");
-        let code = body.closure(
-            &parameters[1..],
-            &definition.binding.value,
-            remaining,
-            &local,
-        );
+        let first_parameter = &parameters[0];
+        let (argument, remaining, _) = actual.callable_parts().expect("named function type");
+        let first_checked = body.checked_patterns.get(&first_parameter.span).cloned();
+        let code = match first_checked {
+            // A bare first parameter binds directly, retaining the concrete
+            // type of the supplied callback.
+            Some(crate::infer::CheckedPattern::Binding { name, .. }) => {
+                if name != "_" {
+                    local.insert(name.clone(), Symbol::Local(captured.clone()));
+                }
+                body.closure(
+                    &parameters[1..],
+                    &definition.binding.value,
+                    remaining,
+                    &local,
+                )
+            }
+            // A non-bare first parameter re-matches the captured value so the
+            // remaining stages see the names that branch binds.
+            Some(checked) => {
+                let borrowed = matches!(argument, Type::Named { name, .. } if name == "@ref");
+                body.parameter_match(
+                    &checked,
+                    &captured,
+                    &local,
+                    &definition.binding.value,
+                    borrowed,
+                    first_parameter.span,
+                    |generator, local| {
+                        generator.closure(
+                            &parameters[1..],
+                            &definition.binding.value,
+                            remaining,
+                            local,
+                        )
+                    },
+                )
+            }
+            None => unreachable!("checked first parameter"),
+        };
         self.unsupported = body.unsupported;
         let code = code.map_err(|diagnostic| {
             self.partial_error = Some(
@@ -255,17 +297,18 @@ impl Generator<'_> {
 
     pub(super) fn closure(
         &mut self,
-        parameters: &[crate::syntax::Parameter],
+        parameters: &[crate::syntax::Pattern],
         body: &Expr,
         ty: &Type,
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
+        use crate::infer::CheckedPattern;
         self.check_local_callable(ty, body.span)?;
         let fresh_borrow = parameters.len() == 1
             && exported_single_callable(ty).is_some_and(
                 |(argument, _, _)| matches!(argument, Type::Named { name, arguments } if name == "@ref" && arguments.len() == 1),
             );
-        let mut local = environment.clone();
+        let borrowed_suffix = if fresh_borrow { "_ref" } else { "" };
         let mut stages = Vec::new();
         let mut ty = ty;
         for parameter in parameters {
@@ -276,14 +319,186 @@ impl Generator<'_> {
                 self.native_type(argument, parameter.span)?
             };
             let name = self.local();
-            if parameter.name != "_" {
-                local.insert(parameter.name.clone(), Symbol::Local(name.clone()));
-            }
-            stages.push((name, native, once));
+            let checked = self.checked_patterns.get(&parameter.span).cloned();
+            let bare_name = match &checked {
+                // Every binding (including `_`) is a bare Rust parameter; only a
+                // non-`_` name is added to the Arem scope.
+                Some(CheckedPattern::Binding { name, .. }) => Some(name.clone()),
+                _ => None,
+            };
+            let borrowed = matches!(argument, Type::Named { name, .. } if name == "@ref");
+            stages.push(Stage {
+                name,
+                native,
+                once,
+                checked,
+                bare_name,
+                borrowed,
+            });
             ty = result;
         }
-        let body = self.expression(body, &local)?;
-        Ok(self.closure_stages(body, &stages, fresh_borrow))
+        self.uses_callable_contracts |= !stages.is_empty();
+        self.render_closure_stages(0, &stages, body, environment, borrowed_suffix)
+    }
+
+    /// Render `stages[index..]` wrapping `body`. Bare stages bind their name in
+    /// the scope directly (byte-identical to a classic parameter); non-bare
+    /// stages re-match the fresh runtime parameter so each branch renders the
+    /// remaining stages against the names that branch binds.
+    fn render_closure_stages(
+        &mut self,
+        index: usize,
+        stages: &[Stage],
+        body: &Expr,
+        scope: &Environment,
+        borrowed_suffix: &str,
+    ) -> Result<String, Diagnostic> {
+        if index == stages.len() {
+            return self.expression(body, scope);
+        }
+        let stage = &stages[index];
+        let inner = if let Some(bare) = &stage.bare_name {
+            let mut local = scope.clone();
+            if bare != "_" {
+                local.insert(bare.clone(), Symbol::Local(stage.name.clone()));
+            }
+            self.render_closure_stages(index + 1, stages, body, &local, borrowed_suffix)
+        } else {
+            let checked = stage
+                .checked
+                .as_ref()
+                .expect("non-bare parameter has a checked pattern");
+            self.parameter_match(
+                checked,
+                &stage.name,
+                scope,
+                body,
+                stage.borrowed,
+                body.span,
+                |generator, local| {
+                    generator.render_closure_stages(index + 1, stages, body, local, borrowed_suffix)
+                },
+            )
+        }?;
+        if stage.once {
+            let token = self.local();
+            Ok(format!(
+                "{{ let {token} = super::__arem_callable_contracts::Once; \
+                 super::__arem_callable_contracts::consuming{borrowed_suffix}(move |{name}: {native}| \
+                 {{ let _consumed = {token}; {inner} }}) }}",
+                name = stage.name,
+                native = stage.native,
+            ))
+        } else {
+            Ok(format!(
+                "super::__arem_callable_contracts::reusable{borrowed_suffix}(move |{name}: {native}| {{ {inner} }})",
+                name = stage.name,
+                native = stage.native,
+            ))
+        }
+    }
+
+    /// Lower a non-bare parameter by re-matching its runtime value. Each
+    /// alternative binds the same name set (the checker enforces this), so the
+    /// continuation is rendered once per alternative against the names that
+    /// alternative binds. `body` is the source expression for the free-name
+    /// analysis that decides which Rust bindings may be underscore-prefixed.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn parameter_match<F>(
+        &mut self,
+        checked: &crate::infer::CheckedPattern,
+        runtime: &str,
+        environment: &Environment,
+        body: &Expr,
+        borrowed: bool,
+        span: Span,
+        mut render: F,
+    ) -> Result<String, Diagnostic>
+    where
+        F: FnMut(&mut Self, &Environment) -> Result<String, Diagnostic>,
+    {
+        use crate::infer::CheckedPattern;
+        let alternatives = match checked {
+            CheckedPattern::Alternatives(alternatives) => alternatives.clone(),
+            other => vec![other.clone()],
+        };
+        // Bindings the branch never reads stay underscore-prefixed in Rust,
+        // where an unused binding is a warning.
+        let mut used = BTreeSet::new();
+        crate::syntax::free_names(body, &|name| environment.contains_key(name), &mut used);
+        let mut branches = Vec::new();
+        for alternative in alternatives {
+            let mut local = environment.clone();
+            let mut conditions = Vec::new();
+            let mut boxes: Vec<(String, crate::infer::CheckedPattern)> = Vec::new();
+            let pattern = self.native_pattern(
+                &alternative,
+                span,
+                &mut local,
+                &mut conditions,
+                &mut boxes,
+                &used,
+                false,
+            )?;
+            let guard = self.box_guards(&boxes, &local, &conditions, None, span, &used)?;
+            let guard = if guard == "true" {
+                String::new()
+            } else {
+                format!(" if {{ {guard} }}")
+            };
+            let inner = self.box_code(&boxes, &local, &mut render, borrowed, span, &used)?;
+            branches.push(format!("{pattern}{guard} => {{ {inner} }}"));
+        }
+        Ok(format!(
+            "#[allow(unreachable_patterns)] match {runtime} {{ {}, _ => unreachable!(\"checked exhaustive Arem parameter pattern\") }}",
+            branches.join(", ")
+        ))
+    }
+
+    /// Re-match the deferred (recursive) boxes of a branch before rendering its
+    /// continuation, mirroring `box_body` but for an already-rendered body.
+    fn box_code<F>(
+        &mut self,
+        boxes: &[(String, crate::infer::CheckedPattern)],
+        environment: &Environment,
+        render: &mut F,
+        borrowed: bool,
+        span: Span,
+        used: &BTreeSet<String>,
+    ) -> Result<String, Diagnostic>
+    where
+        F: FnMut(&mut Self, &Environment) -> Result<String, Diagnostic>,
+    {
+        let Some(((runtime, pattern), rest)) = boxes.split_first() else {
+            return render(self, environment);
+        };
+        let mut local = environment.clone();
+        let mut conditions = Vec::new();
+        let mut nested: Vec<(String, crate::infer::CheckedPattern)> = Vec::new();
+        let pattern = self.native_pattern(
+            pattern,
+            span,
+            &mut local,
+            &mut conditions,
+            &mut nested,
+            used,
+            false,
+        )?;
+        nested.extend_from_slice(rest);
+        let body = self.box_code(&nested, &local, render, borrowed, span, used)?;
+        let guard = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" if {}", conditions.join(" && "))
+        };
+        let subject = if borrowed {
+            format!("&**{runtime}")
+        } else {
+            format!("*{runtime}")
+        };
+        Ok(format!(
+            "#[allow(unreachable_patterns)] {{ match {subject} {{ {pattern}{guard} => {{ {body} }}, _ => unreachable!(\"checked recursive pattern\") }} }}"
+        ))
     }
 
     pub(super) fn closure_stages(

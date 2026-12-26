@@ -21,8 +21,10 @@ fn products_bind_more_tightly_than_arrows_and_preserve_nested_arity() {
     let Item::Let(binding) = &parsed.items[0] else {
         panic!()
     };
-    let TypeKind::Function { argument, result } =
-        &binding.parameters[0].annotation.as_ref().unwrap().kind
+    let PatternKind::Binding(parameter) = &binding.parameters[0].kind else {
+        panic!()
+    };
+    let TypeKind::Function { argument, result } = &parameter.annotation.as_ref().unwrap().kind
     else {
         panic!()
     };

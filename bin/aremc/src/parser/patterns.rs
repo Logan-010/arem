@@ -126,7 +126,8 @@ impl Parser {
             if self.eat(&TokenKind::RightParen) {
                 PatternKind::Literal(PatternLiteral::Unit)
             } else {
-                let mut pattern = self.pattern()?;
+                // A single pattern: aliases are allowed, alternatives are not.
+                let mut pattern = self.pattern_single()?;
                 if self.eat(&TokenKind::Comma) {
                     let mut elements = vec![pattern, self.pattern()?];
                     while self.eat(&TokenKind::Comma) {

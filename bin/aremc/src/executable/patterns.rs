@@ -87,7 +87,7 @@ impl Generator<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn native_pattern(
+    pub(super) fn native_pattern(
         &mut self,
         pattern: &CheckedPattern,
         local: &mut Environment,
@@ -298,7 +298,7 @@ impl Generator<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn box_guards(
+    pub(super) fn box_guards(
         &mut self,
         module: &PathBuf,
         boxes: &[(String, CheckedPattern)],
@@ -348,8 +348,36 @@ impl Generator<'_> {
         substitutions: &Substitutions,
         used: &BTreeSet<String>,
     ) -> Result<String, ProjectError> {
+        self.boxed_rest(
+            module,
+            boxes,
+            environment,
+            substitutions,
+            used,
+            borrowed,
+            |generator, local| generator.expression(module, body, local, substitutions),
+        )
+    }
+
+    /// Re-match each boxed recursive payload in turn; `render` produces the
+    /// innermost body once every sub-pattern's bindings are in scope.
+    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::only_used_in_recursion)]
+    pub(super) fn boxed_rest<F>(
+        &mut self,
+        module: &PathBuf,
+        boxes: &[(String, CheckedPattern)],
+        environment: &Environment,
+        substitutions: &Substitutions,
+        used: &BTreeSet<String>,
+        borrowed: bool,
+        render: F,
+    ) -> Result<String, ProjectError>
+    where
+        F: FnOnce(&mut Self, &Environment) -> Result<String, ProjectError>,
+    {
         let Some(((runtime, pattern), rest)) = boxes.split_first() else {
-            return self.expression(module, body, environment, substitutions);
+            return render(self, environment);
         };
         let mut local = environment.clone();
         let mut conditions = Vec::new();
@@ -364,7 +392,15 @@ impl Generator<'_> {
             false,
         );
         nested.extend_from_slice(rest);
-        let body = self.box_body(module, &nested, &local, body, borrowed, substitutions, used)?;
+        let body = self.boxed_rest(
+            module,
+            &nested,
+            &local,
+            substitutions,
+            used,
+            borrowed,
+            render,
+        )?;
         let guard = if conditions.is_empty() {
             String::new()
         } else {

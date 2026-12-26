@@ -84,8 +84,12 @@ pub(super) fn referenced_names(expression: &Expr) -> BTreeSet<String> {
 
 pub(super) fn capture_environment(definition: &Definition) -> Environment {
     let mut used = referenced_names(&definition.binding.value);
+    let mut bound = BTreeSet::new();
     for parameter in &definition.binding.parameters {
-        used.remove(&parameter.name);
+        crate::syntax::pattern_binding_names(parameter, &mut bound);
+    }
+    for name in bound {
+        used.remove(&name);
     }
     definition
         .environment

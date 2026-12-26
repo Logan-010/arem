@@ -1,6 +1,6 @@
 //! Inline thunks for library actions, including runtime-selected alternatives.
 use super::*;
-use crate::syntax::Parameter;
+use crate::syntax::Pattern;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
@@ -157,7 +157,7 @@ impl Generator<'_> {
     pub(super) fn monad_bind(
         &mut self,
         span: Span,
-        parameter: &Parameter,
+        parameter: &Pattern,
         action: &Expr,
         body: &Expr,
         environment: &Environment,

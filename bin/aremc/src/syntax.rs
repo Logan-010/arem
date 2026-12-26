@@ -230,7 +230,8 @@ pub struct Binding {
     pub type_parameters: Vec<GenericParameter>,
     /// Pairs of parameter indices in declaration order: the first outlives the second.
     pub outlives: Vec<(usize, usize)>,
-    pub parameters: Vec<Parameter>,
+    /// Parameter patterns: bare names keep the `Binding(Parameter)` shape.
+    pub parameters: Vec<Pattern>,
     /// For a function binding this annotates the result, not its parameters.
     pub annotation: Option<Type>,
     pub value: Box<Expr>,
@@ -289,6 +290,41 @@ impl Expr {
     }
 }
 
+/// Collect the names this pattern binds, including alias names and every
+/// nested binding. Alternatives bind the same names, so the union is used.
+pub(crate) fn pattern_binding_names(pattern: &Pattern, names: &mut BTreeSet<String>) {
+    match &pattern.kind {
+        PatternKind::Tuple(elements) => {
+            for element in elements {
+                pattern_binding_names(element, names);
+            }
+        }
+        PatternKind::Binding(parameter) => {
+            names.insert(parameter.name.clone());
+        }
+        PatternKind::Alias { name, pattern } => {
+            names.insert(name.clone());
+            pattern_binding_names(pattern, names);
+        }
+        PatternKind::Alternatives(alternatives) => {
+            for alternative in alternatives {
+                pattern_binding_names(alternative, names);
+            }
+        }
+        PatternKind::Record(fields) => {
+            for field in fields {
+                pattern_binding_names(&field.value, names);
+            }
+        }
+        PatternKind::Constructor {
+            payload: Some(pattern),
+            ..
+        }
+        | PatternKind::Annotated { pattern, .. } => pattern_binding_names(pattern, names),
+        _ => (),
+    }
+}
+
 /// Collect the names this expression references that are not bound inside it.
 /// `in_scope` reports whether a dotted name refers to an in-scope value,
 /// which distinguishes value field access from record projection. Nested
@@ -299,46 +335,18 @@ pub(crate) fn free_names(
     in_scope: &dyn Fn(&str) -> bool,
     names: &mut BTreeSet<String>,
 ) {
-    fn pattern_names(pattern: &Pattern, names: &mut BTreeSet<String>) {
-        match &pattern.kind {
-            PatternKind::Tuple(elements) => {
-                for element in elements {
-                    pattern_names(element, names);
-                }
-            }
-            PatternKind::Binding(parameter) => {
-                names.insert(parameter.name.clone());
-            }
-            PatternKind::Alias { name, pattern } => {
-                names.insert(name.clone());
-                pattern_names(pattern, names);
-            }
-            PatternKind::Alternatives(alternatives) => {
-                for alternative in alternatives {
-                    pattern_names(alternative, names);
-                }
-            }
-            PatternKind::Record(fields) => {
-                for field in fields {
-                    pattern_names(&field.value, names);
-                }
-            }
-            PatternKind::Constructor {
-                payload: Some(pattern),
-                ..
-            }
-            | PatternKind::Annotated { pattern, .. } => pattern_names(pattern, names),
-            _ => (),
-        }
-    }
     fn binding_names(
         binding: &Binding,
         in_scope: &dyn Fn(&str) -> bool,
         names: &mut BTreeSet<String>,
     ) {
         free_names(&binding.value, in_scope, names);
+        let mut bound = BTreeSet::new();
         for parameter in &binding.parameters {
-            names.remove(&parameter.name);
+            pattern_binding_names(parameter, &mut bound);
+        }
+        for name in bound {
+            names.remove(&name);
         }
         if binding.recursive {
             names.remove(&binding.name);
@@ -366,8 +374,12 @@ pub(crate) fn free_names(
             parameters, body, ..
         } => {
             free_names(body, in_scope, names);
+            let mut bound = BTreeSet::new();
             for parameter in parameters {
-                names.remove(&parameter.name);
+                pattern_binding_names(parameter, &mut bound);
+            }
+            for name in bound {
+                names.remove(&name);
             }
         }
         ExprKind::Let { binding, body } => {
@@ -381,7 +393,11 @@ pub(crate) fn free_names(
             body,
         } => {
             free_names(body, in_scope, names);
-            names.remove(&parameter.name);
+            let mut bound = BTreeSet::new();
+            pattern_binding_names(parameter, &mut bound);
+            for name in bound {
+                names.remove(&name);
+            }
             free_names(action, in_scope, names);
         }
         ExprKind::Apply { function, argument } => {
@@ -414,7 +430,7 @@ pub(crate) fn free_names(
                     free_names(guard, in_scope, &mut arm_names);
                 }
                 let mut bound = BTreeSet::new();
-                pattern_names(&arm.pattern, &mut bound);
+                pattern_binding_names(&arm.pattern, &mut bound);
                 names.extend(arm_names.difference(&bound).cloned());
             }
         }
@@ -451,7 +467,7 @@ pub enum ExprKind {
     },
     Function {
         once: bool,
-        parameters: Vec<Parameter>,
+        parameters: Vec<Pattern>,
         body: Box<Expr>,
     },
     Let {
@@ -459,7 +475,7 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     LetBind {
-        parameter: Parameter,
+        parameter: Pattern,
         action: Box<Expr>,
         body: Box<Expr>,
     },

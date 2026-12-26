@@ -181,18 +181,32 @@ impl Generator<'_> {
                 environment.insert(binding.name.clone(), Symbol::Template(definition.clone()));
             }
             let mut result = &signature;
+            // Applied parameters that are not bare bindings are decomposed by
+            // re-matching the fresh runtime variable the body is rendered
+            // against.
+            let mut decompositions: Vec<(String, crate::infer::CheckedPattern)> = Vec::new();
             for parameter in &binding.parameters[..applied] {
                 let (argument, following, _) = result.callable_parts().expect("checked function");
                 let native = self.native(module, parameter.span, argument)?;
                 let name = self.fresh();
                 parameters.push(format!("{name}: {native}"));
-                environment.insert(
-                    parameter.name.clone(),
-                    Symbol::Value {
-                        name,
-                        ty: argument.clone(),
-                    },
-                );
+                match checked.checked_patterns.get(&parameter.span) {
+                    Some(crate::infer::CheckedPattern::Binding { name: bound, .. }) => {
+                        if bound != "_" {
+                            environment.insert(
+                                bound.clone(),
+                                Symbol::Value {
+                                    name: name.clone(),
+                                    ty: argument.clone(),
+                                },
+                            );
+                        }
+                    }
+                    other => {
+                        decompositions
+                            .push((name, other.expect("checked parameter pattern").clone()));
+                    }
+                }
                 result = following;
             }
             let output = self.native(module, span, result)?;
@@ -208,28 +222,54 @@ impl Generator<'_> {
             // mention remains alive, so the body's environment must be
             // bounded by each named region in the specialized signature.
             bounds.extend(closure_bounds.iter().cloned());
-            let body = if partial {
-                // All stages of the runtime callable share its environment
-                // region. Arguments retained for a later stage must live
-                // at least that long.
-                let mut stage = &signature;
-                for _ in 1..binding.parameters.len() {
-                    let (argument, following, _) =
-                        stage.callable_parts().expect("checked function");
-                    let native = self.native(module, span, argument)?;
-                    bounds.push(format!("{native}: 'env"));
-                    stage = following;
+            let body = {
+                #[allow(clippy::type_complexity)]
+                let mut render: Box<
+                    dyn FnMut(&mut Self, &Environment) -> Result<String, ProjectError>,
+                > = if partial {
+                    // All stages of the runtime callable share its environment
+                    // region. Arguments retained for a later stage must live
+                    // at least that long.
+                    let mut stage = &signature;
+                    for _ in 1..binding.parameters.len() {
+                        let (argument, following, _) =
+                            stage.callable_parts().expect("checked function");
+                        let native = self.native(module, span, argument)?;
+                        bounds.push(format!("{native}: 'env"));
+                        stage = following;
+                    }
+                    let substitutions = substitutions.clone();
+                    Box::new(move |generator, local| {
+                        generator.closure(
+                            module,
+                            &binding.parameters[applied..],
+                            &binding.value,
+                            local,
+                            &substitutions,
+                            result,
+                        )
+                    })
+                } else {
+                    let substitutions = substitutions.clone();
+                    Box::new(move |generator, local| {
+                        generator.expression(module, &binding.value, local, &substitutions)
+                    })
+                };
+                for (name, checked) in decompositions.iter().rev() {
+                    let substitutions = substitutions.clone();
+                    render = Box::new(move |generator, local| {
+                        generator.parameter_match(
+                            module,
+                            checked.clone(),
+                            name,
+                            local,
+                            &binding.value,
+                            &substitutions,
+                            |generator, local| render(generator, local),
+                        )
+                    });
                 }
-                self.closure(
-                    module,
-                    &binding.parameters[applied..],
-                    &binding.value,
-                    &environment,
-                    &substitutions,
-                    result,
-                )?
-            } else {
-                self.expression(module, &binding.value, &environment, &substitutions)?
+                render(self, &environment)?
             };
             self.bounded_definitions.push(format!(
                 "#[allow(dead_code, unused_variables, unused_braces, unused_parens)]\nfn {name}<{generics}>({}) -> {output} where {} {{ {body} }}",

@@ -201,6 +201,67 @@ impl Inferencer {
         Ok(())
     }
 
+    /// Check parameter patterns: each binds its names into `local` and must be
+    /// exhaustive on its own. Returns the parameter types in declaration order.
+    pub(super) fn parameter_types(
+        &mut self,
+        environment: &Environment,
+        local: &mut Environment,
+        parameters: &[Pattern],
+        annotations: &mut AnnotationVariables,
+    ) -> Result<Vec<Type>, Diagnostic> {
+        let mut names = BTreeSet::new();
+        let mut types = Vec::new();
+        for pattern in parameters {
+            let expected = self.fresh();
+            let checked = self.pattern(
+                environment,
+                local,
+                pattern,
+                &expected,
+                annotations,
+                &mut BTreeSet::new(),
+            )?;
+            let alternatives = match &checked {
+                CheckedPattern::Alternatives(alternatives) => alternatives.as_slice(),
+                other => std::slice::from_ref(other),
+            };
+            // Alternatives must bind the same names, so the first is representative.
+            let mut bindings = BTreeMap::new();
+            let first = alternatives
+                .first()
+                .expect("alternatives always have at least one alternative");
+            collect_bindings(first, &mut bindings);
+            for name in bindings.keys() {
+                if !names.insert(name.clone()) {
+                    return Err(self.error(pattern.span, format!("duplicate parameter `{name}`")));
+                }
+            }
+            let mut subject = self.resolve(&expected);
+            while let Type::Named { name, arguments } = &subject {
+                if name != "@ref" {
+                    break;
+                }
+                subject = arguments[0].clone();
+            }
+            let rows: Vec<coverage::Pattern> =
+                alternatives.iter().map(coverage::Pattern::from).collect();
+            if let Some(missing) = coverage::witness(self, &rows, &coverage::Pattern::Any, &subject)
+            {
+                return Err(self.error(
+                    pattern.span,
+                    format!(
+                        "non-exhaustive parameter or let pattern: missing {}",
+                        missing.display(self)
+                    ),
+                ));
+            }
+            self.checked_patterns.insert(pattern.span, checked);
+            types.push(expected);
+        }
+        Ok(types)
+    }
+
     fn pattern(
         &mut self,
         environment: &Environment,

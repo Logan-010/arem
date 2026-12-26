@@ -42,8 +42,11 @@ fn let_bind_preserves_scopes_annotations_and_spans() {
     else {
         panic!()
     };
-    assert_eq!(parameter.name, "value");
-    assert!(parameter.annotation.is_some());
+    let PatternKind::Binding(bound) = &parameter.kind else {
+        panic!()
+    };
+    assert_eq!(bound.name, "value");
+    assert!(bound.annotation.is_some());
     assert_eq!(&source[action.span.start..action.span.end], "action");
     assert!(matches!(&body.kind, ExprKind::LetBind { .. }));
     assert_eq!(
@@ -409,8 +412,14 @@ fn imports_and_multiple_bindings_without_terminators() {
 fn typed_positional_parameters_and_return_annotation() {
     let add = binding("let add (x : Number) y : Number = x + y");
     assert_eq!(add.parameters.len(), 2);
-    assert!(add.parameters[0].annotation.is_some());
-    assert!(add.parameters[1].annotation.is_none());
+    let PatternKind::Binding(first) = &add.parameters[0].kind else {
+        panic!()
+    };
+    let PatternKind::Binding(second) = &add.parameters[1].kind else {
+        panic!()
+    };
+    assert!(first.annotation.is_some());
+    assert!(second.annotation.is_none());
     assert!(add.annotation.is_some());
 }
 
