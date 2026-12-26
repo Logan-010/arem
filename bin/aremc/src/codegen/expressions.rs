@@ -166,6 +166,21 @@ impl Generator<'_> {
                 action,
                 body,
             } => self.monad_bind(span, parameter, action, body, environment),
+            ExprKind::LetPattern {
+                pattern,
+                value,
+                body,
+            } => {
+                // Lower as a single-arm match so pattern coverage, aliases,
+                // and alternative bindings reuse the checked match machinery.
+                let arm = MatchArm {
+                    pattern: pattern.clone(),
+                    guard: None,
+                    span: body.span,
+                    body: body.as_ref().clone(),
+                };
+                self.match_expression(value, std::slice::from_ref(&arm), environment, None)
+            }
             ExprKind::Function {
                 parameters, body, ..
             } => self.closure(parameters, body, &self.expression_types[&span], environment),

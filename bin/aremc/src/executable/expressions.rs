@@ -512,6 +512,27 @@ impl Generator<'_> {
             ExprKind::Match { value, arms } => {
                 self.match_expression(module, value, arms, environment, substitutions)
             }
+            ExprKind::LetPattern {
+                pattern,
+                value,
+                body,
+            } => {
+                // Lower as a single-arm match so pattern coverage, aliases,
+                // and alternative bindings reuse the checked match machinery.
+                let arm = MatchArm {
+                    pattern: pattern.clone(),
+                    guard: None,
+                    span: body.span,
+                    body: body.as_ref().clone(),
+                };
+                self.match_expression(
+                    module,
+                    value,
+                    std::slice::from_ref(&arm),
+                    environment,
+                    substitutions,
+                )
+            }
             ExprKind::If {
                 condition,
                 then_branch,

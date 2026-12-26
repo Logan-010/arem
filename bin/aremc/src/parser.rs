@@ -260,10 +260,24 @@ impl Parser {
             }
             ExprKind::Match { value, arms }
         } else if self.peek() == Some(&TokenKind::Let) {
-            let binding = self.binding()?;
-            self.expect(&TokenKind::In, "in after local binding")?;
-            let body = Box::new(self.expression(0)?);
-            ExprKind::Let { binding, body }
+            if self.let_lhs_is_pattern() {
+                self.expect(&TokenKind::Let, "let")?;
+                let pattern = self.pattern_top()?;
+                self.expect(&TokenKind::Equal, "= after destructuring pattern")?;
+                let value = Box::new(self.expression(0)?);
+                self.expect(&TokenKind::In, "in after local binding")?;
+                let body = Box::new(self.expression(0)?);
+                ExprKind::LetPattern {
+                    pattern,
+                    value,
+                    body,
+                }
+            } else {
+                let binding = self.binding()?;
+                self.expect(&TokenKind::In, "in after local binding")?;
+                let body = Box::new(self.expression(0)?);
+                ExprKind::Let { binding, body }
+            }
         } else if self.eat(&TokenKind::If) {
             let condition = Box::new(self.expression(0)?);
             self.expect(&TokenKind::Then, "then")?;

@@ -400,6 +400,19 @@ pub(crate) fn free_names(
             }
             free_names(action, in_scope, names);
         }
+        ExprKind::LetPattern {
+            pattern,
+            value,
+            body,
+        } => {
+            free_names(body, in_scope, names);
+            let mut bound = BTreeSet::new();
+            pattern_binding_names(pattern, &mut bound);
+            for name in bound {
+                names.remove(&name);
+            }
+            free_names(value, in_scope, names);
+        }
         ExprKind::Apply { function, argument } => {
             free_names(function, in_scope, names);
             free_names(argument, in_scope, names);
@@ -477,6 +490,11 @@ pub enum ExprKind {
     LetBind {
         parameter: Pattern,
         action: Box<Expr>,
+        body: Box<Expr>,
+    },
+    LetPattern {
+        pattern: Pattern,
+        value: Box<Expr>,
         body: Box<Expr>,
     },
     Match {

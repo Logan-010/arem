@@ -159,6 +159,45 @@ impl Pattern {
     }
 }
 
+/// Convert one checked alternative into a coverage row.
+///
+/// A numeric literal whose type is still an unresolved variable can never be
+/// exhaustive — every concrete numeric type has more than one value — so it is
+/// reported as a diagnostic instead of failing inside the conversion.
+pub(super) fn row(
+    inferencer: &Inferencer,
+    alternative: &CheckedPattern,
+    span: Span,
+    error: &str,
+) -> Result<Pattern, Diagnostic> {
+    if let CheckedPattern::Number { ty, .. } = alternative {
+        let mut subject = inferencer.resolve(ty);
+        while let Type::Named { name, arguments } = &subject {
+            if name != "@ref" {
+                break;
+            }
+            subject = arguments[0].clone();
+        }
+        if matches!(subject, Type::Variable(_)) {
+            return Err(inferencer.error(span, error));
+        }
+    }
+    Ok(Pattern::from(alternative))
+}
+
+/// Convert checked alternatives into coverage rows, guarding each row.
+pub(super) fn rows(
+    inferencer: &Inferencer,
+    alternatives: &[CheckedPattern],
+    span: Span,
+    error: &str,
+) -> Result<Vec<Pattern>, Diagnostic> {
+    alternatives
+        .iter()
+        .map(|alternative| row(inferencer, alternative, span, error))
+        .collect()
+}
+
 /// Return a value-shaped witness accepted by query but not by any preceding row.
 pub(super) fn witness(
     inferencer: &Inferencer,

@@ -148,6 +148,24 @@ impl Inferencer {
                 local.insert(binding.name.clone(), scheme);
                 self.expression_in_context(&local, body, annotations, expected)
             }
+            ExprKind::LetPattern {
+                pattern,
+                value,
+                body,
+            } => {
+                // Destructuring binds names monomorphically (like parameters
+                // and `let*`), not through the generalized local binding.
+                let value_ty = self.expression(environment, value, annotations)?;
+                let mut local = environment.clone();
+                let pattern_ty = self.parameter_types(
+                    environment,
+                    &mut local,
+                    std::slice::from_ref(pattern),
+                    annotations,
+                )?;
+                self.unify(&value_ty, &pattern_ty[0], pattern.span)?;
+                self.expression_in_context(&local, body, annotations, expected)
+            }
             ExprKind::LetBind {
                 parameter,
                 action,

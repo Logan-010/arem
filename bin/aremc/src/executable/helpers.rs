@@ -50,6 +50,10 @@ pub(super) fn referenced_names(expression: &Expr) -> BTreeSet<String> {
                 names(action, result);
                 names(body, result);
             }
+            ExprKind::LetPattern { value, body, .. } => {
+                names(value, result);
+                names(body, result);
+            }
             ExprKind::Match { value, arms } => {
                 names(value, result);
                 for arm in arms {

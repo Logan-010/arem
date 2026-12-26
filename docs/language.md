@@ -512,10 +512,12 @@ Alias patterns bind a name to the whole pattern while keeping inner bindings
 live: `x as Some (y)` binds both `x` (the whole value) and `y`.
 
 Both forms appear in match arms, function parameters (including `fun`
-expressions), and `let*` bindings. Each parameter or `let*` pattern must cover
-its full type on its own, and binding the same name twice — within one pattern
-or across parameters — is an error. Destructuring local value bindings such as
-`let x as (a, b) = e in body` are not yet implemented.
+expressions), `let*` bindings, and destructuring local value bindings such as
+`let x as (a, b) = e in body`. Each parameter, `let*` pattern, or value-let
+pattern must cover its full type on its own, and binding the same name twice —
+within one pattern or across parameters — is an error. Names bound by
+destructuring value-let patterns are monomorphic (like parameters and `let*`);
+plain `let x = e` keeps the generalized local binding path.
 
 ## Approved designs (implementation pending)
 

@@ -84,6 +84,10 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
                 expression(action, modules);
                 expression(body, modules);
             }
+            ExprKind::LetPattern { value, body, .. } => {
+                expression(value, modules);
+                expression(body, modules);
+            }
             ExprKind::If {
                 condition,
                 then_branch,

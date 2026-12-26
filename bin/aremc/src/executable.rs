@@ -13,7 +13,9 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::{CheckedPattern, MethodRef, Type};
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError};
-use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, MacroTrust, Pattern};
+use crate::syntax::{
+    Binding, Expr, ExprKind, ForeignDeclaration, Item, MacroTrust, MatchArm, Pattern,
+};
 
 mod bindings;
 mod bridges;

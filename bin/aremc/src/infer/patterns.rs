@@ -178,7 +178,12 @@ impl Inferencer {
                     other => vec![other],
                 };
                 for alternative in alternatives {
-                    let alternative = coverage::Pattern::from(&alternative);
+                    let alternative = coverage::row(
+                        self,
+                        &alternative,
+                        span,
+                        "non-exhaustive match: a numeric literal cannot exhaust an unconstrained type",
+                    )?;
                     if coverage::witness(self, &matrix, &alternative, &value_type).is_none() {
                         return Err(
                             self.error(span, "unreachable match arm: pattern already covered")
@@ -244,8 +249,12 @@ impl Inferencer {
                 }
                 subject = arguments[0].clone();
             }
-            let rows: Vec<coverage::Pattern> =
-                alternatives.iter().map(coverage::Pattern::from).collect();
+            let rows = coverage::rows(
+                self,
+                alternatives,
+                pattern.span,
+                "non-exhaustive parameter or let pattern: a numeric literal cannot exhaust an unconstrained type",
+            )?;
             if let Some(missing) = coverage::witness(self, &rows, &coverage::Pattern::Any, &subject)
             {
                 return Err(self.error(

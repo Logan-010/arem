@@ -11,7 +11,7 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::Type;
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError, SourceModule};
-use crate::syntax::{Binding, Expr, ExprKind, Item, MacroTrust};
+use crate::syntax::{Binding, Expr, ExprKind, Item, MacroTrust, MatchArm};
 
 mod callables;
 mod definitions;

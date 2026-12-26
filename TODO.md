@@ -711,7 +711,7 @@ does not enable no_std executable emission.
   same-bindings rules, per-pattern exhaustiveness, cross-parameter duplicate
   rejection, guards, and compiled-execution regressions (executable and
   library backends).
-- [ ] Extend alternative/alias patterns to destructuring local value bindings
+- [x] Extend alternative/alias patterns to destructuring local value bindings
   such as `let x as (a, b) = e in body`, with regressions.
 
 - [ ] Add agreed language features incrementally, with regression tests.

@@ -71,6 +71,52 @@ impl Parser {
         })
     }
 
+    /// After `let`, the left-hand side is a destructuring pattern (instead of
+    /// a plain binding) when it begins with a non-name pattern atom — `(`,
+    /// `{`, `_`, a literal — or when it contains an `as` alias or a top-level
+    /// `|` alternative before the `=`. A name without either keeps the
+    /// generalized binding path, so existing local function bindings such as
+    /// `let f (x : I32) = x in body` are unaffected.
+    pub(super) fn let_lhs_is_pattern(&self) -> bool {
+        let tokens = &self.tokens[self.cursor + 1..];
+        let Some(first) = tokens.first() else {
+            return false;
+        };
+        if matches!(
+            first.kind,
+            TokenKind::Underscore
+                | TokenKind::Number(_)
+                | TokenKind::String(_)
+                | TokenKind::Character(_)
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::LeftParen
+                | TokenKind::LeftBrace
+        ) || matches!(&first.kind, TokenKind::Operator(op) if op == "-")
+        {
+            return true;
+        }
+        let mut depth = 0usize;
+        for token in &tokens[1..] {
+            match &token.kind {
+                TokenKind::LeftParen | TokenKind::LeftBrace => depth += 1,
+                TokenKind::RightParen | TokenKind::RightBrace => {
+                    depth = depth.saturating_sub(1);
+                }
+                kind if depth == 0 => {
+                    if matches!(kind, TokenKind::As | TokenKind::Pipe) {
+                        return true;
+                    }
+                    if matches!(kind, TokenKind::Equal) {
+                        return false;
+                    }
+                }
+                _ => (),
+            }
+        }
+        false
+    }
+
     pub(super) fn starts_pattern_atom(&self) -> bool {
         self.peek()
             .is_some_and(|kind| self.token_starts_pattern_atom(kind))
