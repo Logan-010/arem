@@ -682,8 +682,10 @@ not just names, then traverses the native function graph. Every final own entry
 export is a root because an external Rust host may call any public export.
 Uncalled imported functions and entire dead implementation modules are omitted;
 unreferenced shadowed definitions are not roots. Recursive/shared callees are
-emitted once. Conditional branches are conservatively traversed, without constant
-folding or dropping unused strict local initializers. All loaded source is parsed
+emitted once. Dead non-entry public types, traits, and implementation targets
+are omitted with the uncalled generic definitions they carry. Conditional
+branches are conservatively traversed, without constant folding or dropping
+unused strict local initializers. All loaded source is parsed
 and type-checked first, so unreachable type/name errors remain errors. Unused
 well-typed function bodies outside this backend's subset need not be lowered.
 

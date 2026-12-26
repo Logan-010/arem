@@ -416,6 +416,35 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn executables_emit_bridges_only_for_used_foreign_methods() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Std.IO\nopen Core.Clone\nlet text = \"bridge\"\nlet main = let* _ = print_line (clone (&text)) in pure ()",
+    );
+    let rust = fixture.emit().unwrap();
+    // The one used foreign method gets its bridge; the checked project's
+    // other foreign implementations stay out of the executable.
+    assert_eq!(rust.matches("fn __arem_bridge_").count(), 1);
+    assert!(rust.contains("r#clone"));
+    // Evidence and checks still validate every foreign implementation's
+    // bounds and associated types, used or not.
+    assert!(rust.contains("struct __AremEvidence"));
+    assert!(rust.contains("fn __arem_check_bridge_"));
+    fixture.stdout("bridge\n");
+}
+
+#[test]
+fn executables_without_foreign_methods_emit_no_bridges() {
+    let mut fixture = Fixture::new(
+        "open Core.IO\nopen Std.IO\nlet main = let* _ = print_line \"done\" in pure ()",
+    );
+    let rust = fixture.emit().unwrap();
+    assert_eq!(rust.matches("fn __arem_bridge_").count(), 0);
+    assert!(rust.contains("struct __AremEvidence"));
+    assert!(rust.contains("fn __arem_check_bridge_"));
+    fixture.stdout("done\n");
+}
+
+#[test]
 fn hello_program_sequences_output() {
     Fixture::new(include_str!("../../../examples/Hello.arem")).stdout("Hello\nArem\n");
 }

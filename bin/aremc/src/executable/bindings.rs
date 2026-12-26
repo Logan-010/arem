@@ -175,7 +175,15 @@ impl Generator<'_> {
                 target,
                 arguments,
                 method,
-            } => self.bridge_closure(module, span, trait_name, target, arguments, method, ty, &[]),
+            } => {
+                self.used_bridges.insert((
+                    trait_name.clone(),
+                    target.clone(),
+                    arguments.clone(),
+                    method.clone(),
+                ));
+                self.bridge_closure(module, span, trait_name, target, arguments, method, ty, &[])
+            }
             Symbol::TraitCaptures(_) => Err(self.error(
                 module,
                 span,

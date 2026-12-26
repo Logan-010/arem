@@ -290,7 +290,7 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
 - [x] Compile and run generated Rust libraries and separate Rust consumers in integration tests.
 - [x] Preserve lexical shadowing and diagnose unsupported lowering before creating output files.
 - [x] Add first-order function reachability rooted at public entry exports, pruning dead helpers/modules.
-- [ ] Extend tree shaking to generic specializations, types/traits, and executable initialization.
+- [x] Extend tree shaking to generic specializations, types/traits, and executable initialization.
   (No macro support needed: `foreign macro` declarations are module-local,
   never exported, and expand in place at their annotated invocations.)
 - [x] Implement match expressions over algebraic variants with exhaustiveness checks.

@@ -62,6 +62,22 @@ impl Generator<'_> {
         {
             let definition = self.checked.entry().traits[&trait_name].clone();
             let path = definition.rust.as_ref().expect("foreign trait path");
+            // Rust validates every foreign implementation's bounds and
+            // associated types through the evidence struct, used or not;
+            // dropping it would accept declarations rustc would reject.
+            let used_methods = definition
+                .rust_methods
+                .keys()
+                .filter(|method| {
+                    self.used_bridges.contains(&(
+                        trait_name.clone(),
+                        target.clone(),
+                        arguments.clone(),
+                        (*method).clone(),
+                    ))
+                })
+                .cloned()
+                .collect::<BTreeSet<_>>();
             let mut rust_args = arguments
                 .iter()
                 .map(|ty| self.native(&instance.module, instance.span, ty))
@@ -105,6 +121,9 @@ impl Generator<'_> {
                 }
             );
             for (method_index, (method, mapping)) in definition.rust_methods.iter().enumerate() {
+                if !used_methods.contains(method) {
+                    continue;
+                }
                 let signature = self
                     .bridge_signature(&trait_name, &target, &arguments, method)
                     .map_err(|message| self.error(&instance.module, instance.span, message))?;

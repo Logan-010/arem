@@ -76,8 +76,12 @@ generic specializations, macro-generated items, and runtime support.
 
 **Implemented foundation:** native first-order function reachability, dead
 implementation-module omission, stable output, and recursive/shared-callee
-deduplication. Conditional edges remain conservative. A unified specialization
-graph and type/trait pruning remain future work. (`foreign macro` needs no
+deduplication. Dead non-entry public types, traits, implementation targets, and
+uncalled generic definitions are pruned in the library backend; the executable
+backend emits only the foreign-trait bridges its used methods require while
+retaining Rust-side validation of every declared foreign implementation.
+Conditional edges remain conservative. A unified specialization graph remains
+future work. (`foreign macro` needs no
 reachability work: declarations are module-local and expand in place at their
 annotated invocations.)
 
@@ -85,8 +89,8 @@ The separate typed executable backend specializes function definitions at use
 sites and preserves strict dependency/source-order initialization before running
 IO main. Recursive functions use concrete typed closure factories with explicit
 immutable captures, deduplicated per definition/type/substitutions/capture
-environment. A shared specialization graph for all functions and type/trait
-pruning remain future work; runtime recursion is not guaranteed stack-safe.
+environment. A shared specialization graph for all functions remains future
+work; runtime recursion is not guaranteed stack-safe.
 
 ## Switch / match / case expressions
 

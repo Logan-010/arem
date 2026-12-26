@@ -46,6 +46,46 @@ fn core_prelude_emits_only_the_used_wrapper_and_its_implementation() {
 }
 
 #[test]
+fn dead_non_entry_types_generics_and_impl_targets_are_pruned() {
+    let mut fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let run (x : I32) : I32 = Shared.combine2 x",
+        ),
+        (
+            "Shared.arem",
+            "pub type Dead = { value: I32 }\npub trait Combo { let combo : Self -> I32 }\nimpl Combo for I32 { let combo x = x + 1 }\nimpl Combo for String { let combo _ = 0 }\npub let combine2 (x : I32) : I32 = Combo.combo x\npub let identity (x : 'a) : 'a = x",
+        ),
+    ]);
+    let rust = fixture.emit().unwrap();
+    // The dead record type, the unused generic function, and the
+    // unreferenced String implementation leave no trace.
+    assert!(!rust.contains("r#Dead"));
+    assert!(!rust.contains("identity"));
+    assert!(!rust.contains("string::String"));
+    // The used I32 implementation stays reachable and correct.
+    succeeds(fixture.run("assert_eq!(generated::run(41), 42);", false));
+}
+
+#[test]
+fn dead_non_entry_traits_leave_no_trait_definitions() {
+    let fixture = Fixture::new(&[
+        (
+            "Main.arem",
+            "open Shared\npub let run (x : I32) : I32 = x + 1",
+        ),
+        (
+            "Shared.arem",
+            "pub trait Combo { let combo : Self -> I32 }\nimpl Combo for I32 { let combo x = x + 1 }\nimpl Combo for String { let combo _ = 0 }",
+        ),
+    ]);
+    let rust = fixture.emit().unwrap();
+    assert!(!rust.contains("pub trait"));
+    assert!(!rust.contains("Combo"));
+    assert!(!rust.contains("string::String"));
+}
+
+#[test]
 fn every_public_entry_export_is_a_tree_shaking_root() {
     let fixture = Fixture::new(&[(
         "Main.arem",

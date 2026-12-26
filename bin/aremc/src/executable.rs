@@ -84,6 +84,7 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
         lifetime: "'_".into(),
         named_lifetimes: BTreeMap::new(),
         value_aliases: BTreeMap::new(),
+        used_bridges: BTreeSet::new(),
     };
     let mut statements = String::new();
     let mut main = None;
@@ -249,6 +250,7 @@ struct Generator<'a> {
     lifetime: String,
     named_lifetimes: BTreeMap<u32, String>,
     value_aliases: BTreeMap<String, String>,
+    used_bridges: BTreeSet<(String, String, Vec<Type>, String)>,
 }
 
 impl Generator<'_> {
