@@ -145,6 +145,7 @@ impl Parser {
                         return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));
                     }
                     let name = self.identifier()?;
+                    let type_parameters = self.binding_type_parameters()?;
                     self.expect(&TokenKind::Colon, ": after foreign name")?;
                     let signature = self.type_expression()?;
                     self.expect(&TokenKind::Equal, "= before Rust path")?;
@@ -154,6 +155,7 @@ impl Parser {
                         public,
                         pure: pure_foreign,
                         name,
+                        type_parameters,
                         signature,
                         rust,
                         span: Span {

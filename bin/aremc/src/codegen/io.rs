@@ -229,14 +229,37 @@ impl Generator<'_> {
     ) -> Result<String, Diagnostic> {
         let span = declaration.span;
         let name = export_name(name, span)?;
+        let mut lifetimes = BTreeSet::new();
+        lifetime_variables(signature, &mut lifetimes);
         let mut variables = BTreeSet::new();
         type_variables(signature, &mut variables);
         self.variables = variables
             .into_iter()
             .enumerate()
-            .map(|(index, id)| (id, format!("T{index}")))
+            .map(|(index, id)| {
+                (
+                    id,
+                    if lifetimes.contains(&id) {
+                        format!("'l{index}")
+                    } else {
+                        format!("T{index}")
+                    },
+                )
+            })
             .collect();
-        let generics = generic_arguments(&self.variables.values().cloned().collect::<Vec<_>>());
+        let generics = generic_arguments(
+            &self
+                .variables
+                .values()
+                .filter(|name| name.starts_with('\''))
+                .chain(
+                    self.variables
+                        .values()
+                        .filter(|name| !name.starts_with('\'')),
+                )
+                .cloned()
+                .collect::<Vec<_>>(),
+        );
         let (arguments, action) = foreign_stages(signature);
         let output = self.function_result_type(action, span)?;
         let mut parameters = Vec::new();

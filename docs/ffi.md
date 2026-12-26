@@ -64,6 +64,30 @@ This bridge accepts one concrete scalar argument and a concrete scalar result;
 Rust checks the declared function signature; the author is responsible for
 purity. Ordinary `foreign` remains deferred and requires `IO<T>`.
 
+## Borrowing and generic foreign declarations
+
+A foreign signature can borrow with `&T`, an elided borrow valid only for the
+Rust call, or `&'a T`, a borrow named by the lifetime `'a`. When a signature
+uses named lifetimes or type variables, declare them in a generic header using
+the same convention as record, binding, and foreign-type headers — lifetimes
+first, with the `lifetime` keyword, then type variables:
+
+```ocaml
+foreign is_empty<lifetime 'a> : &'a String -> IO<Bool> =
+  rust "std::string::String::is_empty"
+foreign identity<'a> : 'a -> IO<'a> = rust "core::convert::identity"
+```
+
+Rust method paths work as ordinary foreign targets; the receiver is passed
+positionally as the first argument. With a header, the declared names must
+exactly match the signature's free variables: a declared parameter that is not
+used, or a signature variable that is not declared, is an error. A declaration
+without a header keeps the historical behavior of implicitly generalizing over
+its free variables. Trait and outlives bounds in a foreign header are rejected;
+Rust validates the actual borrowing and lifetime relationships of the mapped
+signature, and Arem adds no weaker check. `pure foreign` declarations cannot
+have generic parameters.
+
 ## Generic Rust types
 
 ```ocaml

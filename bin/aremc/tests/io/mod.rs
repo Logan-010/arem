@@ -581,3 +581,63 @@ assert_eq!(calls.get(), 1);
     );
     succeeds(output);
 }
+
+#[test]
+fn generic_foreign_libraries_split_lifetime_and_type_parameters() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+pub foreign is_empty<lifetime 'a> : &'a String -> IO<Bool> = rust "std::string::String::is_empty"
+pub foreign identity<'a> : 'a -> IO<'a> = rust "core::convert::identity"
+"#,
+    )]);
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let rust = emit_rust(&checked).unwrap();
+    assert!(
+        rust.contains(
+            "pub fn r#is_empty<'l0>(__arem_local_0: &'l0 ::std::string::String) \
+             -> super::__arem_io::IO<impl ::core::ops::FnOnce(()) -> bool>"
+        ),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(
+            "pub fn r#identity<T0>(__arem_local_0: T0) \
+             -> super::__arem_io::IO<impl ::core::ops::FnOnce(()) -> T0>"
+        ),
+        "{rust}"
+    );
+    fixture.write("generated.rs", &rust);
+    fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=actions"],
+        "libactions.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+use actions::__arem_io::unsafe_perform_io;
+
+fn main() {
+    let text = String::from("hello");
+    let empty: bool = unsafe_perform_io(actions::is_empty(&text));
+    assert!(!empty);
+    let empty: bool = unsafe_perform_io(actions::is_empty(&String::new()));
+    assert!(empty);
+    let value: i32 = unsafe_perform_io(actions::identity(42));
+    assert_eq!(value, 42);
+}
+"#,
+    );
+    fixture.rustc(
+        "consumer.rs",
+        &["--extern", "actions=libactions.rlib", "-L", "dependency=."],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}

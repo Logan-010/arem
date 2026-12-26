@@ -230,23 +230,45 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
             };
             ("type", declaration.name.clone(), signature, note)
         }
-        Item::Foreign(declaration) => (
-            "foreign",
-            declaration.name.clone(),
-            format!(
-                "{}{}foreign {} : {} = rust {:?}",
-                visibility(declaration.public),
-                if declaration.pure { "pure " } else { "" },
-                declaration.name,
-                type_signature(&declaration.signature),
-                declaration.rust
-            ),
-            if declaration.pure {
-                "Explicit purity promise for a Rust scalar function; rustc validates the signature."
+        Item::Foreign(declaration) => {
+            let header = if declaration.type_parameters.is_empty() {
+                String::new()
             } else {
-                "Rust calls construct deferred IO actions; a Rust Result is returned as an ordinary value."
-            },
-        ),
+                format!(
+                    "<{}>",
+                    declaration
+                        .type_parameters
+                        .iter()
+                        .map(|parameter| {
+                            if parameter.lifetime {
+                                format!("lifetime '{name}", name = parameter.name)
+                            } else {
+                                format!("'{name}", name = parameter.name)
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            (
+                "foreign",
+                declaration.name.clone(),
+                format!(
+                    "{}{}foreign {}{} : {} = rust {:?}",
+                    visibility(declaration.public),
+                    if declaration.pure { "pure " } else { "" },
+                    declaration.name,
+                    header,
+                    type_signature(&declaration.signature),
+                    declaration.rust
+                ),
+                if declaration.pure {
+                    "Explicit purity promise for a Rust scalar function; rustc validates the signature."
+                } else {
+                    "Rust calls construct deferred IO actions; a Rust Result is returned as an ordinary value."
+                },
+            )
+        }
         Item::Trait(declaration) => {
             for associated in &declaration.associated {
                 members.push(Member {

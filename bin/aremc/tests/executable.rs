@@ -779,6 +779,54 @@ let main =
 }
 
 #[test]
+fn foreign_generic_headers_allow_lifetimes_and_type_parameters() {
+    Fixture::new(
+        "open Core.IO\nopen Std.IO (print_line)\nforeign is_empty<lifetime 'a> : &'a String -> IO<Bool> = rust \"std::string::String::is_empty\"\nlet text = \"borrowed\"\nlet main = let* empty = is_empty (&text) in print_line (if empty then \"unexpected\" else \"lifetime header\")",
+    )
+    .stdout("lifetime header\n");
+    Fixture::new(
+        "open Core.IO\nopen Std.IO (print_line)\nforeign identity<'a> : 'a -> IO<'a> = rust \"core::convert::identity\"\nlet main = let* value = identity 42 in print_line (if value = 42 then \"type header\" else \"unexpected\")",
+    )
+    .stdout("type header\n");
+    // A missing header keeps the historical implicit-generalization behavior.
+    Fixture::new(
+        "open Core.IO\nopen Std.IO (print_line)\nforeign identity : 'a -> IO<'a> = rust \"core::convert::identity\"\nlet main = let* value = identity 42 in print_line (if value = 42 then \"implicit\" else \"unexpected\")",
+    )
+    .stdout("implicit\n");
+}
+
+#[test]
+fn foreign_generic_headers_reject_unresolved_or_bounded_parameters() {
+    for (source, message) in [
+        (
+            "foreign is_empty<lifetime 'a, 'b> : &'a String -> IO<Bool> = rust \"std::string::String::is_empty\"",
+            "is not used in the foreign signature",
+        ),
+        (
+            "foreign identity<'a> : 'b -> IO<'a> = rust \"core::convert::identity\"",
+            "must be declared in the generic parameter list",
+        ),
+        (
+            "foreign identity<'a: Copy> : 'a -> IO<'a> = rust \"core::convert::identity\"",
+            "cannot have trait or outlives bounds",
+        ),
+        (
+            "foreign is_empty<lifetime 'long: 'short, lifetime 'short> : &'long String -> IO<Bool> = rust \"std::string::String::is_empty\"",
+            "cannot have trait or outlives bounds",
+        ),
+        (
+            "pure foreign identity<'a> : 'a -> 'a = rust \"core::convert::identity\"",
+            "pure foreign declarations cannot have generic parameters",
+        ),
+    ] {
+        let source = format!("open Core.IO\n{source}\nlet main = pure ()");
+        let fixture = Fixture::new(&source);
+        let error = fixture.emit().unwrap_err();
+        assert!(error.contains(message), "{source}\n{error}");
+    }
+}
+
+#[test]
 fn file_write_errors_can_be_handled_without_panicking() {
     Fixture::new(include_str!("../../../examples/Recover.arem"))
         .stdout("Recovered from a file-write error\n");

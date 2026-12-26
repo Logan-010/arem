@@ -140,6 +140,7 @@ pub struct ForeignDeclaration {
     pub public: bool,
     pub pure: bool,
     pub name: String,
+    pub type_parameters: Vec<GenericParameter>,
     pub signature: Type,
     pub rust: String,
     pub span: Span,

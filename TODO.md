@@ -347,7 +347,8 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Test equivalent facilities in non-Core libraries, exception recovery, and deferred effects.
 - [x] Document the source-defined replacement and explicit interoperability limits in docs/ffi.md.
 - [x] Extend single-constructor wrappers to algebraic variants and exhaustive matching.
-- [ ] Extend foreign declarations to borrowing, methods, generic layouts, and automatic dependency tooling.
+- [x] Extend foreign declarations to borrowing, methods, and generic layouts: `&T`/`&'a T` borrows in foreign signatures, Rust method paths as foreign targets, and optional generic headers (`foreign name<lifetime 'a, 'b> : ...`) whose names must exactly match the signature's free variables. A missing header keeps the v0.1 implicit-generalization behavior; trait/outlives bounds in foreign headers are rejected (rustc validates the actual Rust signature); `pure foreign` cannot have generic parameters. Library codegen splits lifetime/type parameters (lifetimes first). Tests: `executable.rs` `foreign_generic_headers_allow_lifetimes_and_type_parameters` and `foreign_generic_headers_reject_unresolved_or_bounded_parameters`, `codegen.rs` `generic_foreign_libraries_split_lifetime_and_type_parameters`, aremdoc declaration tests. Documented in docs/ffi.md.
+- [ ] Automatic dependency tooling for foreign Rust targets — deferred aremgo proposal, section 5.
 
 ### Direct implementations, implicit Prelude, and explicit exports
 

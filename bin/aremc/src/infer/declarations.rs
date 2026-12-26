@@ -246,8 +246,67 @@ impl Inferencer {
     ) -> Result<Type, Diagnostic> {
         validate_rust_path(&declaration.rust)
             .map_err(|message| self.error(declaration.span, message))?;
+        if declaration.pure && !declaration.type_parameters.is_empty() {
+            return Err(self.error(
+                declaration.span,
+                "pure foreign declarations cannot have generic parameters",
+            ));
+        }
         let mut variables = AnnotationVariables::new();
+        let mut declared = BTreeSet::new();
+        for parameter in &declaration.type_parameters {
+            if !parameter.bounds.is_empty() || !parameter.outlives.is_empty() {
+                return Err(self.error(
+                    parameter.span,
+                    "foreign generic parameters cannot have trait or outlives bounds",
+                ));
+            }
+            let name = if parameter.lifetime {
+                lifetime_key(&parameter.name)
+            } else {
+                parameter.name.clone()
+            };
+            variables.insert(name.clone(), self.fresh());
+            declared.insert(name);
+        }
         let ty = self.annotation(&declaration.signature, &mut variables)?;
+        if !declared.is_empty() {
+            let mut used = BTreeSet::new();
+            ty.free_variables(&mut used);
+            for parameter in &declaration.type_parameters {
+                let name = if parameter.lifetime {
+                    lifetime_key(&parameter.name)
+                } else {
+                    parameter.name.clone()
+                };
+                if let Some(var) = variables.get(&name)
+                    && let Type::Variable(id) = var
+                    && !used.contains(id)
+                {
+                    return Err(self.error(
+                        parameter.span,
+                        format!(
+                            "generic parameter `'{}`` is not used in the foreign signature",
+                            parameter.name
+                        ),
+                    ));
+                }
+            }
+            for (name, var) in &variables {
+                if !declared.contains(name)
+                    && let Type::Variable(id) = var
+                    && used.contains(id)
+                {
+                    let display = name.strip_prefix("@lifetime:").unwrap_or(name);
+                    return Err(self.error(
+                        declaration.signature.span,
+                        format!(
+                            "`{display}` in the foreign signature must be declared in the generic parameter list"
+                        ),
+                    ));
+                }
+            }
+        }
         if declaration.pure {
             if crate::infer::pure_scalar_signature(&ty).is_none() {
                 return Err(self.error(declaration.signature.span, "pure foreign functions currently require one concrete scalar argument and a concrete scalar result (use Unit for nullary calls)"));
