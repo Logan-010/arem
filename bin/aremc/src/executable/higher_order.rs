@@ -181,7 +181,17 @@ impl Generator<'_> {
                     statements,
                 )
             }
-            ExprKind::Let { binding, body } => {
+            ExprKind::Let { bindings, body } => {
+                if bindings.len() > 1 {
+                    let functions =
+                        self.mutual_recursion(module, bindings, environment, substitutions)?;
+                    let mut local = environment.clone();
+                    for (binding, function) in bindings.iter().zip(functions) {
+                        local.insert(binding.name.clone(), Symbol::Recursive(function));
+                    }
+                    return self.stage_expression(module, body, &local, substitutions, statements);
+                }
+                let binding = &bindings[0];
                 let value =
                     self.binding(module, binding, environment, substitutions, statements)?;
                 let mut local = environment.clone();

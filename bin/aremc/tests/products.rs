@@ -21,7 +21,7 @@ fn products_bind_more_tightly_than_arrows_and_preserve_nested_arity() {
     let Item::Let(binding) = &parsed.items[0] else {
         panic!()
     };
-    let PatternKind::Binding(parameter) = &binding.parameters[0].kind else {
+    let PatternKind::Binding(parameter) = &binding[0].parameters[0].kind else {
         panic!()
     };
     let TypeKind::Function { argument, result } = &parameter.annotation.as_ref().unwrap().kind
@@ -39,7 +39,7 @@ fn tuple_values_patterns_and_annotations_have_precise_spans() {
     let Item::Let(binding) = &parsed.items[0] else {
         panic!()
     };
-    let TypeKind::Product(elements) = &binding.annotation.as_ref().unwrap().kind else {
+    let TypeKind::Product(elements) = &binding[0].annotation.as_ref().unwrap().kind else {
         panic!()
     };
     assert_eq!(elements.len(), 2);
@@ -47,18 +47,18 @@ fn tuple_values_patterns_and_annotations_have_precise_spans() {
         &source[elements[0].span.start..elements[0].span.end],
         "(I32 * Bool)"
     );
-    let ExprKind::Tuple(values) = &binding.value.kind else {
+    let ExprKind::Tuple(values) = &binding[0].value.kind else {
         panic!()
     };
     assert_eq!(values.len(), 2);
     assert_eq!(
-        &source[binding.value.span.start..binding.value.span.end],
+        &source[binding[0].value.span.start..binding[0].value.span.end],
         "((1, true), 'x')"
     );
     let Item::Let(binding) = &parsed.items[1] else {
         panic!()
     };
-    let ExprKind::Match { arms, .. } = &binding.value.kind else {
+    let ExprKind::Match { arms, .. } = &binding[0].value.kind else {
         panic!()
     };
     assert!(matches!(&arms[0].pattern.kind, PatternKind::Tuple(elements) if elements.len() == 2));

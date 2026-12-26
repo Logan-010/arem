@@ -82,6 +82,115 @@ fn recursion_is_monomorphic_within_its_definition() {
 }
 
 #[test]
+fn mutual_recursion_is_inferred_and_monomorphic() {
+    assert_eq!(
+        types(
+            "let rec even n = if n = 0 then true else odd (n - 1)\n        and odd n = if n = 0 then false else even (n - 1)"
+        ),
+        ["I32 -> Bool", "I32 -> Bool"]
+    );
+    assert_eq!(
+        types("let rec first x = second x\n        and second x = x + 1"),
+        ["I32 -> I32", "I32 -> I32"]
+    );
+    // Each member generalizes against the outer environment only, so members
+    // stay monomorphic, exactly like single recursive bindings. Later members
+    // constrain earlier ones: using `pair` with the same argument twice unifies
+    // its parameters.
+    assert_eq!(
+        types("let rec pair x y = (x, y)\n        and use x = pair x x"),
+        ["'a -> 'a -> 'a * 'a", "'a -> 'a * 'a"]
+    );
+    rejects(
+        "let rec bad x = if true then bad 1 else bad true",
+        "type mismatch",
+    );
+    // The `rec` modifier is required for a chain joined by `and`.
+    rejects(
+        "let a x = b x\nand b x = x + 1",
+        "binding chains joined by `and` require `let rec`",
+    );
+    rejects(
+        "let rec a x = a x\nand a x = x + 1",
+        "duplicate name `a` in a `let rec` chain",
+    );
+    // Recursive members must define functions, even in a chain.
+    rejects(
+        "let rec bad = 1\nand helper = 2",
+        "recursive bindings must define functions",
+    );
+    // The group shares one local environment, so later members see earlier
+    // members.
+    assert_eq!(
+        types("let rec helper x = x\n        and useit y = helper y"),
+        ["'a -> 'a", "'a -> 'a"]
+    );
+}
+
+#[test]
+fn local_mutual_recursion_is_inferred_and_monomorphic() {
+    assert_eq!(
+        types(
+            "let result = let rec even n = if n = 0 then true else odd (n - 1)\n                 and odd n = if n = 0 then false else even (n - 1)\n                 in even 10"
+        ),
+        ["Bool"]
+    );
+    rejects(
+        "let result = let even n = odd (n - 1)\n                 and odd n = even (n - 1)\n                 in 0",
+        "binding chains joined by `and` require `let rec`",
+    );
+}
+
+#[test]
+fn field_punning_is_inferred_and_constrained() {
+    assert_eq!(
+        types("type R = { x: I32 }\nlet x = 42\nlet record : R = { x }"),
+        ["I32", "Standalone.R"]
+    );
+    assert_eq!(
+        types(
+            "type R = { name: String; x: I32 }\nlet name = \"λ\"\nlet x = 42\nlet record : R = { name, x }"
+        ),
+        ["String", "I32", "Standalone.R"]
+    );
+    rejects(
+        "type R = { x: I32 }\nlet record : R = { missing }",
+        "unknown record field `missing`",
+    );
+    rejects(
+        "type R = { x: I32 }\nlet record : R = { x }",
+        "unbound value `x`",
+    );
+    rejects(
+        "type R = { x: Bool }\nlet x = 1\nlet record : R = { x }",
+        "type mismatch",
+    );
+    rejects(
+        "type R = { x: I32 }\nlet x = 1\nlet record : R = { x, missing }",
+        "unknown record field `missing`",
+    );
+}
+
+#[test]
+fn field_punning_is_allowed_in_updates() {
+    assert_eq!(
+        types(
+            "type Record<'a> = { name: String; data: 'a }\nlet name = \"λ\"\nlet record : Record<I32> = { name = \"original\"; data = 42 }\nlet data = 43\nlet updated : Record<I32> = { record with data }"
+        ),
+        [
+            "String",
+            "Standalone.Record<I32>",
+            "I32",
+            "Standalone.Record<I32>"
+        ]
+    );
+    rejects(
+        "type Record<'a> = { name: String; data: 'a }\nlet record : Record<I32> = { name = \"a\"; data = 1 }\nlet updated : Record<I32> = { record with unknown }",
+        "unknown record field `unknown`",
+    );
+}
+
+#[test]
 fn annotations_constrain_parameters_results_and_expressions() {
     assert_eq!(
         types("let id (x : 'a) : 'a = x\nlet add (x : I32) : I32 = x + 1\nlet a = (true : Bool)"),

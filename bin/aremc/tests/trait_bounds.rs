@@ -11,6 +11,7 @@ fn binding_headers_preserve_parameters_bounds_and_source_spans() {
     let Item::Let(binding) = &module.items[0] else {
         panic!()
     };
+    let binding = &binding[0];
     assert!(binding.public);
     assert_eq!(binding.type_parameters.len(), 2);
     let parameter = &binding.type_parameters[0];
@@ -40,12 +41,16 @@ fn headers_work_on_recursive_local_bindings_and_next_to_equals() {
     let Item::Let(binding) = &module.items[0] else {
         panic!()
     };
+    let binding = &binding[0];
     assert!(binding.recursive);
     assert_eq!(binding.type_parameters[0].name, "a");
-    let ExprKind::Let { binding, .. } = &binding.value.kind else {
+    let ExprKind::Let {
+        bindings: group, ..
+    } = &binding.value.kind
+    else {
         panic!()
     };
-    assert_eq!(binding.type_parameters[0].name, "b");
+    assert_eq!(group[0].type_parameters[0].name, "b");
 }
 
 #[test]
@@ -90,6 +95,7 @@ fn parameterized_bounds_preserve_explicit_arguments() {
     let Item::Let(binding) = &module.items[0] else {
         panic!()
     };
+    let binding = &binding[0];
     assert_eq!(binding.type_parameters[0].bounds[0].arguments.len(), 1);
 }
 
@@ -99,6 +105,7 @@ fn bounds_on_distinct_parameters_are_independent() {
     let Item::Let(binding) = &module.items[0] else {
         panic!()
     };
+    let binding = &binding[0];
     assert_eq!(binding.type_parameters.len(), 2);
     assert_eq!(binding.type_parameters[0].bounds[0].path, ["Ord"]);
     assert_eq!(binding.type_parameters[1].bounds[0].path, ["Ord"]);

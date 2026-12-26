@@ -141,23 +141,33 @@ impl Inferencer {
                 self.expression_expected(&local, body, annotations, &result)?;
                 Ok(ty)
             }
-            ExprKind::Let { binding, body } => {
-                let ty = self.binding(environment, binding)?;
-                let runtime_selected = self.runtime_selected_value_binding(binding, &ty);
-                let scheme =
-                    self.generalize_binding(environment, &ty, binding.span, runtime_selected);
+            ExprKind::Let { bindings, body } => {
+                // A local `let rec` group is checked against one shared
+                // environment so members may reference one another; all
+                // members then join the local scope together.
+                self.binding_group(environment, bindings)?;
                 let mut local = environment.clone();
-                local.insert(binding.name.clone(), scheme);
+                let mut selected = Vec::new();
+                for binding in bindings {
+                    let ty = self.binding_types[&binding.span].clone();
+                    let runtime_selected = self.runtime_selected_value_binding(binding, &ty);
+                    let scheme =
+                        self.generalize_binding(environment, &ty, binding.span, runtime_selected);
+                    if runtime_selected {
+                        selected.push((binding.span, ty));
+                    }
+                    local.insert(binding.name.clone(), scheme);
+                }
                 let result = self.expression_in_context(&local, body, annotations, expected)?;
                 // A runtime-selected callable is one boxed value with one
                 // storage type. If its type variables survived its uses, the
                 // selection is unconstrained and cannot be emitted.
-                if runtime_selected {
+                for (span, ty) in selected {
                     let mut variables = BTreeSet::new();
                     self.resolve(&ty).free_variables(&mut variables);
                     if !variables.is_empty() {
                         return Err(self.error(
-                            binding.span,
+                            span,
                             "runtime-selected local callables must have one concrete type; annotate the binding with a concrete callable type",
                         ));
                     }

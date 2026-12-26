@@ -311,37 +311,95 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         };
                         environment.insert(declaration.name.clone(), symbol);
                     }
-                    Item::Let(binding) => {
-                        if source.path == std::path::Path::new("Core/IO.arem")
-                            && let Some(helper) = io::Helper::from_name(&binding.name)
-                        {
-                            let symbol = Symbol::IoHelper(helper);
-                            environment.insert(binding.name.clone(), symbol.clone());
-                            exports.insert(binding.name.clone(), symbol);
-                            continue;
+                    Item::Let(bindings) => {
+                        // A `let rec ... and ...` group lowers to sibling
+                        // functions that call one another by name. Pre-install
+                        // every function member before materializing any
+                        // definition so mutual references resolve against the
+                        // full group, and give each member a unique binding
+                        // index within its item slot.
+                        let member_functions: BTreeMap<usize, Function> = bindings
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, binding)| !binding.parameters.is_empty())
+                            .map(|(position, binding)| {
+                                let signature = &signatures[&binding.span];
+                                let function = Function {
+                                    module: module_id,
+                                    binding: binding_id * 32 + position,
+                                    arity: if binding.annotation.is_some()
+                                        && callables::supports_function_result(
+                                            callables::after_arguments(
+                                                &signature.ty,
+                                                binding.parameters.len(),
+                                            ),
+                                        ) {
+                                        binding.parameters.len()
+                                    } else {
+                                        function_arity(binding)
+                                    },
+                                };
+                                (position, function)
+                            })
+                            .collect();
+                        for (position, function) in &member_functions {
+                            let binding = &bindings[*position];
+                            if binding.recursive {
+                                environment
+                                    .insert(binding.name.clone(), Symbol::Function(*function));
+                            }
                         }
-                        let signature = signatures[&binding.span];
-                        if path == &checked.project.entry && binding.name == "main" {
-                            return Err(error(
-                                binding.span,
-                                "IO entry points are not supported by the initial Rust library backend",
-                            ));
-                        }
-                        if binding.parameters.is_empty() {
-                            if !initializable_type(&signature.ty, &records) {
+                        for (position, binding) in bindings.iter().enumerate() {
+                            if source.path == std::path::Path::new("Core/IO.arem")
+                                && let Some(helper) = io::Helper::from_name(&binding.name)
+                            {
+                                let symbol = Symbol::IoHelper(helper);
+                                environment.insert(binding.name.clone(), symbol.clone());
+                                exports.insert(binding.name.clone(), symbol);
+                                continue;
+                            }
+                            let signature = signatures[&binding.span];
+                            if path == &checked.project.entry && binding.name == "main" {
                                 return Err(error(
                                     binding.span,
-                                    "Rust library initialization supports concrete scalar, String, owned tuple, owned record, or owned algebraic top-level values",
+                                    "IO entry points are not supported by the initial Rust library backend",
                                 ));
                             }
-                            let slot = Function {
-                                module: module_id,
-                                binding: binding_id,
-                                arity: 0,
-                            };
-                            initializers.insert(slot);
+                            if binding.parameters.is_empty() {
+                                if !initializable_type(&signature.ty, &records) {
+                                    return Err(error(
+                                        binding.span,
+                                        "Rust library initialization supports concrete scalar, String, owned tuple, owned record, or owned algebraic top-level values",
+                                    ));
+                                }
+                                let slot = Function {
+                                    module: module_id,
+                                    binding: binding_id * 32 + position,
+                                    arity: 0,
+                                };
+                                initializers.insert(slot);
+                                definitions.insert(
+                                    slot,
+                                    Definition {
+                                        source,
+                                        binding,
+                                        ty: &signature.ty,
+                                        predicates: &signature.predicates,
+                                        environment: environment.clone(),
+                                    },
+                                );
+                                let symbol = Symbol::Initialized(slot);
+                                environment.insert(binding.name.clone(), symbol.clone());
+                                if binding.public {
+                                    exports.insert(binding.name.clone(), symbol);
+                                } else {
+                                    exports.remove(&binding.name);
+                                }
+                                continue;
+                            }
+                            let function = member_functions[&position];
                             definitions.insert(
-                                slot,
+                                function,
                                 Definition {
                                     source,
                                     binding,
@@ -350,48 +408,12 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                                     environment: environment.clone(),
                                 },
                             );
-                            let symbol = Symbol::Initialized(slot);
-                            environment.insert(binding.name.clone(), symbol.clone());
+                            environment.insert(binding.name.clone(), Symbol::Function(function));
                             if binding.public {
-                                exports.insert(binding.name.clone(), symbol);
+                                exports.insert(binding.name.clone(), Symbol::Function(function));
                             } else {
                                 exports.remove(&binding.name);
                             }
-                            continue;
-                        }
-                        // An explicit supported callable result opts out of
-                        // uncurrying, preserving it as a Rust return value.
-                        let function = Function {
-                            module: module_id,
-                            binding: binding_id,
-                            arity: if binding.annotation.is_some()
-                                && callables::supports_function_result(callables::after_arguments(
-                                    &signature.ty,
-                                    binding.parameters.len(),
-                                )) {
-                                binding.parameters.len()
-                            } else {
-                                function_arity(binding)
-                            },
-                        };
-                        if binding.recursive {
-                            environment.insert(binding.name.clone(), Symbol::Function(function));
-                        }
-                        definitions.insert(
-                            function,
-                            Definition {
-                                source,
-                                binding,
-                                ty: &signature.ty,
-                                predicates: &signature.predicates,
-                                environment: environment.clone(),
-                            },
-                        );
-                        environment.insert(binding.name.clone(), Symbol::Function(function));
-                        if binding.public {
-                            exports.insert(binding.name.clone(), Symbol::Function(function));
-                        } else {
-                            exports.remove(&binding.name);
                         }
                     }
                 }

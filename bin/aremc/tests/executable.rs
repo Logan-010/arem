@@ -69,6 +69,74 @@ let main = if factorial 6 = 720 && partial 0 = 55 then print_line "recursive ari
 }
 
 #[test]
+fn top_level_mutual_recursion_executes() {
+    Fixture::new(
+        r#"
+open Core.IO
+let rec even n = if n = 0 then true else odd (n - 1)
+and odd n = if n = 0 then false else even (n - 1)
+let main =
+  let* _ = print_line (if even 10 then "even" else "wrong") in
+  let* _ = print_line (if odd 9 then "odd" else "wrong") in
+  let* _ = print_line (if even 9 then "wrong" else "even") in
+  let* _ = print_line (if odd 8 then "wrong" else "odd") in
+  pure ()
+"#,
+    )
+    .stdout("even\nodd\neven\nodd\n");
+}
+
+#[test]
+fn local_mutual_recursion_executes() {
+    Fixture::new(
+        r#"
+open Core.IO
+let parity n =
+  let rec even m = if m = 0 then "even" else odd (m - 1)
+  and odd m = if m = 0 then "odd" else even (m - 1)
+  in even n
+let main = let* _ = print_line (parity 4) in print_line (parity 3)
+"#,
+    )
+    .stdout("even\nodd\n");
+}
+
+#[test]
+fn local_mutual_recursion_captures_shared_definition_site_values() {
+    // Two members that genuinely call each other and share the captured
+    // `text`; each closure must keep its own definition-site value.
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Clone
+let make (text : &String) =
+  let rec pick count = if count = 0 then clone text else skip count
+  and skip count = pick (count - 1)
+  in pick
+let first_text = "first"
+let second_text = "second"
+let first : I32 -> String = make &first_text
+let second : I32 -> String = make &second_text
+let text = "wrong"
+let main = let* _ = print_line (first 3) in print_line (second 3)
+"#,
+    )
+    .stdout("first\nsecond\n");
+}
+
+#[test]
+fn mutually_recursive_members_must_be_concrete() {
+    // Inference succeeds (members are monomorphic but polymorphic), but
+    // mutual members bypass the specialization path and cannot be lowered.
+    let fixture = Fixture::new("let rec pair x y = (x, y)\nand use x = x");
+    let error = fixture.emit().unwrap_err();
+    assert!(
+        error.contains("mutually recursive bindings must have concrete types"),
+        "{error}"
+    );
+}
+
+#[test]
 fn recursive_function_literals_and_parameter_shadowing_work() {
     Fixture::new(
         r#"

@@ -273,10 +273,10 @@ impl Parser {
                     body,
                 }
             } else {
-                let binding = self.binding()?;
+                let bindings = self.binding()?;
                 self.expect(&TokenKind::In, "in after local binding")?;
                 let body = Box::new(self.expression(0)?);
-                ExprKind::Let { binding, body }
+                ExprKind::Let { bindings, body }
             }
         } else if self.eat(&TokenKind::If) {
             let condition = Box::new(self.expression(0)?);
@@ -361,12 +361,16 @@ impl Parser {
     fn atom_value(&mut self) -> Result<Expr, ParseError> {
         let start = self.position().start;
         if self.eat(&TokenKind::LeftBrace) {
+            // A field name followed by `with` starts a record update, not a
+            // field list; punned fields may omit the `= value` part.
             let literal = self.peek() == Some(&TokenKind::RightBrace)
                 || (matches!(self.peek(), Some(TokenKind::Identifier(_)))
-                    && self
-                        .tokens
-                        .get(self.cursor + 1)
-                        .is_some_and(|token| token.kind == TokenKind::Equal));
+                    && self.tokens.get(self.cursor + 1).is_some_and(|token| {
+                        matches!(
+                            token.kind,
+                            TokenKind::Equal | TokenKind::Comma | TokenKind::RightBrace
+                        )
+                    }));
             let base = if literal {
                 None
             } else {
@@ -378,8 +382,20 @@ impl Parser {
             while self.peek() != Some(&TokenKind::RightBrace) {
                 let start = self.position().start;
                 let name = self.identifier()?;
-                self.expect(&TokenKind::Equal, "= after record field")?;
-                let value = self.expression(0)?;
+                let name_end = self.previous_end();
+                // Field punning: a bare name takes its value from the in-scope
+                // binding of the same name.
+                let value = if self.eat(&TokenKind::Equal) {
+                    self.expression(0)?
+                } else {
+                    Expr {
+                        kind: ExprKind::Name(vec![name.clone()]),
+                        span: Span {
+                            start,
+                            end: name_end,
+                        },
+                    }
+                };
                 fields.push(RecordField {
                     name,
                     value,

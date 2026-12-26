@@ -10,6 +10,10 @@ pub(super) struct Declaration {
     pub signature: String,
     pub note: &'static str,
     pub members: Vec<Member>,
+    /// Source position of this declaration: the item span, or for a member of a
+    /// mutual recursive group, that member's own span (used to align inferred
+    /// types and documentation comments).
+    pub span: Span,
 }
 
 pub(super) struct Member {
@@ -99,16 +103,26 @@ fn arguments_signature(arguments: &[Type]) -> String {
     }
 }
 
-pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option<Declaration> {
+pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<Declaration> {
+    if let Item::Let(bindings) = item {
+        // One declaration per member of a binding group: a mutual recursion
+        // chain documents each member with its own signature and inferred type.
+        return bindings
+            .iter()
+            .map(|binding| Declaration {
+                kind: "binding",
+                title: binding.name.clone(),
+                signature: super::signature(binding, source, &lexed.comments),
+                note: "",
+                members: Vec::new(),
+                span: binding.span,
+            })
+            .collect();
+    }
     let mut members = Vec::new();
     let (kind, title, signature, note) = match item {
-        Item::Open { .. } | Item::Unopen { .. } => return None,
-        Item::Let(binding) => (
-            "binding",
-            binding.name.clone(),
-            super::signature(binding, source, &lexed.comments),
-            "",
-        ),
+        Item::Open { .. } | Item::Unopen { .. } => return Vec::new(),
+        Item::Let(_) => unreachable!("handled above"),
         Item::Type(declaration) => {
             let parameter_names = declaration
                 .lifetimes
@@ -394,13 +408,14 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Option
             )
         }
     };
-    Some(Declaration {
+    vec![Declaration {
         kind,
         title,
         signature,
         note,
         members,
-    })
+        span: item.span(),
+    }]
 }
 
 // Trait syntax currently stores signature spans rather than full method spans.

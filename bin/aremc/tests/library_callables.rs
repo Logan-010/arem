@@ -399,6 +399,23 @@ fn annotated_generic_partials_preserve_trait_dispatch_and_recursive_calls() {
 }
 
 #[test]
+fn top_level_mutual_recursion_is_emitted_as_sibling_functions() {
+    let fixture = Fixture::new(
+        "let rec even (n : I32) = if n = 0 then true else odd (n - 1)\n\
+         and odd (n : I32) = if n = 0 then false else even (n - 1)\n\
+         pub let is_even n = even n\n\
+         pub let is_odd n = odd n",
+    );
+    for no_std in [false, true] {
+        fixture.run(
+            "fn main() { assert!(callables::is_even(10i32)); assert!(callables::is_odd(9i32)); \
+             assert!(!callables::is_even(9i32)); assert!(!callables::is_odd(8i32)); }",
+            no_std,
+        );
+    }
+}
+
+#[test]
 fn source_closures_pass_to_callbacks_and_keep_outer_generic_types() {
     let fixture = Fixture::new(
         "open Core.Function\npub let tag value = apply (fun owned -> (owned, true)) value\n\

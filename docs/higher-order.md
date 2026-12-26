@@ -136,6 +136,18 @@ diagnosed rather than evaluated by the compiler; ordinary recursive calls after
 native specialization remain supported. Staging/specialization depth is bounded
 at 128 with diagnostics before output creation.
 
+**Mutual recursion** is supported with `let rec a ... and b ...` chains at the
+top level and in local scopes: `rec` applies to the whole chain, every member
+is monomorphic, and later members may reference earlier ones. Each member must
+carry a concrete (annotated) type — a polymorphic mutual member is diagnosed
+with "mutually recursive bindings must have concrete types" rather than
+specialized. A single `let rec` member keeps the existing lazy
+specialization path. **Type-changing recursion** (a recursive call
+instantiated at a type different from the binding's own) and **type-changing
+record updates** (an update producing a different nominal type) remain
+rejected: a recursive binding is monomorphic inside its own definition, and a
+record update always yields the record's declared type.
+
 Independently polymorphic stored values, polymorphic containers of functions, higher-rank
 parameters, and a first-class callable data/result library ABI remain deferred.
 Rust libraries now support [native Fn/FnOnce callback parameters](library-callables.md),

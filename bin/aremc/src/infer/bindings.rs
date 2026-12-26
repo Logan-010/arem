@@ -66,6 +66,74 @@ impl Inferencer {
         Ok(ty)
     }
 
+    /// Check the members of one `let rec` chain against a shared environment
+    /// so that members may reference one another. Each member is otherwise
+    /// checked exactly like a single recursive binding, and each generalizes
+    /// against the outer environment only, so all members stay monomorphic.
+    pub(super) fn binding_group(
+        &mut self,
+        environment: &Environment,
+        bindings: &[Binding],
+    ) -> Result<(), Diagnostic> {
+        if !bindings.iter().any(|binding| binding.recursive) {
+            // Non-recursive bindings keep classic semantics: the binding's own
+            // name is not in scope in its initializer.
+            for binding in bindings {
+                self.binding(environment, binding)?;
+            }
+            return Ok(());
+        }
+        let mut local = environment.clone();
+        let mut recursive_types = Vec::new();
+        for binding in bindings {
+            if binding.recursive && binding.parameters.is_empty() && !is_function(&binding.value) {
+                return Err(self.error(
+                    binding.span,
+                    "recursive bindings must define functions; recursive values are not supported",
+                ));
+            }
+            let ty = self.fresh();
+            local.insert(binding.name.clone(), Scheme::monomorphic(ty.clone()));
+            recursive_types.push(ty);
+        }
+        for (binding, recursive_type) in bindings.iter().zip(recursive_types) {
+            let setup = self.begin_generic_binding(binding)?;
+            let mut annotations = self.explicit_type_scope.clone();
+            let pending_start = self.pending_trait_methods.len();
+            // Parameters bind in a per-member copy so that one member's
+            // parameter names cannot leak into another member's body.
+            let mut member_environment = local.clone();
+            let parameters = self.parameter_types(
+                environment,
+                &mut member_environment,
+                &binding.parameters,
+                &mut annotations,
+            )?;
+            let result = self.fresh();
+            let mut ty = result.clone();
+            for parameter in parameters.into_iter().rev() {
+                ty = Type::function(parameter, ty);
+            }
+            self.unify(&recursive_type, &ty, binding.span)?;
+            if let Some(annotation) = &binding.annotation {
+                let expected = self.annotation(annotation, &mut annotations)?;
+                self.unify(&result, &expected, annotation.span)?;
+            }
+            self.expression_expected(
+                &member_environment,
+                &binding.value,
+                &mut annotations,
+                &result,
+            )?;
+            self.finish_generic_binding(environment, binding, &ty, &annotations, &setup)?;
+            self.finish_trait_methods(pending_start)?;
+            let ty = self.resolve(&ty);
+            self.end_generic_binding(setup);
+            self.binding_types.insert(binding.span, ty);
+        }
+        Ok(())
+    }
+
     pub(super) fn parameters(
         &mut self,
         environment: &mut Environment,

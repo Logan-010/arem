@@ -432,7 +432,21 @@ impl Generator<'_> {
                 let ty = self.ty(module, span, substitutions);
                 self.closure(module, parameters, body, environment, substitutions, &ty)
             }
-            ExprKind::Let { binding, body } => {
+            ExprKind::Let { bindings, body } => {
+                if bindings.len() > 1 {
+                    // Mutual recursion: siblings lower to factory functions in
+                    // the shared definition pool and call one another by name;
+                    // only the body runs here.
+                    let functions =
+                        self.mutual_recursion(module, bindings, environment, substitutions)?;
+                    let mut local = environment.clone();
+                    for (binding, function) in bindings.iter().zip(functions) {
+                        local.insert(binding.name.clone(), Symbol::Recursive(function));
+                    }
+                    let body = self.expression(module, body, &local, substitutions)?;
+                    return Ok(format!("{{ {body} }}"));
+                }
+                let binding = &bindings[0];
                 let mut statements = String::new();
                 let symbol =
                     self.binding(module, binding, environment, substitutions, &mut statements)?;

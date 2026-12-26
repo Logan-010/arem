@@ -593,8 +593,8 @@ The checker additionally supports ordinary algebraic/wrapper/marker types, opaci
 qualified imported types, explicit foreign declarations, source-defined Monad
 instances, [explicit Monad bounds for `Monad.pure`](library-traits.md#generic-associated-types-and-monad),
 ordinary static traits, and ordinary trait-bound inference.
-Blanket `open rust` imports,
-mutual recursion, and explicit higher-rank polymorphism are not checked yet.
+Blanket `open rust` imports and explicit higher-rank polymorphism are not
+checked yet.
 Unsupported features and unknown imported values are errors,
 not silently accepted externals. A successful check is not a successful
 transpilation and does not prove termination or any foreign function pure.
@@ -756,5 +756,8 @@ Recursive calls likewise use the Rust call stack, with no tail-call optimization
 or stack-safety guarantee. Runtime recursion depth is separate from the compiler's
 128-level template-specialization nesting limit. Recursion is monomorphic inside
 its own definition, as in the checker; separate uses may specialize a generalized
-function at different concrete types. Mutual and polymorphic recursion remain
-unsupported. See `examples/Recursive.arem` for pure and IO-producing recursion.
+function at different concrete types. Mutual recursion is supported with `let
+rec a ... and b ...` chains, where every member is monomorphic and must be
+annotated with a concrete type (polymorphic mutual members are diagnosed, and
+a single `let rec` member may still specialize lazily). See
+`examples/Recursive.arem` for pure and IO-producing recursion.

@@ -68,24 +68,16 @@ impl Generator<'_> {
             "{{ let __defer = {defer}; let __thunk: {native_thunk} = ::std::boxed::Box::new(move |_: ()| {call}); __defer(__thunk) }}"
         ))
     }
-    pub(super) fn binding(
-        &mut self,
+    /// Build the definition-site capture environment for a binding: the
+    /// enclosing environment plus resolved trait methods, which are
+    /// definition-site dependencies just like imported functions. Shared by
+    /// single bindings and mutual-recursion group members.
+    pub(super) fn binding_environment(
+        &self,
         module: &PathBuf,
         binding: &Binding,
         environment: &Environment,
-        substitutions: &Substitutions,
-        statements: &mut String,
-    ) -> Result<Symbol, ProjectError> {
-        if !binding.outlives.is_empty() && binding.parameters.is_empty() {
-            return Err(self.error(
-                module,
-                binding.span,
-                "executable functions with outlives bounds must declare their parameters",
-            ));
-        }
-        // Resolved trait methods are definition-site dependencies just like
-        // imported functions. Retain their immutable captures even when the
-        // caller cannot name a method's private source bindings.
+    ) -> Environment {
         let mut captured = environment.clone();
         for (span, method) in &self.checked.modules[module].generic_trait_methods {
             if binding.span.start <= span.start && span.end <= binding.span.end {
@@ -114,7 +106,24 @@ impl Generator<'_> {
                 );
             }
         }
-        let environment = &captured;
+        captured
+    }
+    pub(super) fn binding(
+        &mut self,
+        module: &PathBuf,
+        binding: &Binding,
+        environment: &Environment,
+        substitutions: &Substitutions,
+        statements: &mut String,
+    ) -> Result<Symbol, ProjectError> {
+        if !binding.outlives.is_empty() && binding.parameters.is_empty() {
+            return Err(self.error(
+                module,
+                binding.span,
+                "executable functions with outlives bounds must declare their parameters",
+            ));
+        }
+        let environment = &self.binding_environment(module, binding, environment);
         let binding_type = substitute(
             &self.checked.modules[module].binding_types[&binding.span],
             substitutions,

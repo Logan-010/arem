@@ -61,11 +61,11 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
 "#
     );
     for (index, entry) in entries.iter().enumerate() {
-        if let Some(declaration) = entry {
+        for (member_index, declaration) in entry.iter().enumerate() {
+            let anchor = anchor_for(declaration, index, member_index, entry.len());
             writeln!(
                 html,
-                "<li><a href=\"#{}-{index}\">{}</a> <span class=\"kind\">{}</span></li>",
-                declaration.kind,
+                "<li><a href=\"#{anchor}\">{}</a> <span class=\"kind\">{}</span></li>",
                 escape_html(&declaration.title),
                 declaration.kind,
             )
@@ -75,8 +75,13 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
     html.push_str("</ul></nav>\n<main>\n");
     let mut previous_end = 0;
     for (index, item) in module.items.iter().enumerate() {
-        if let Some(declaration) = &entries[index] {
-            let anchor = format!("{}-{index}", declaration.kind);
+        let entry = &entries[index];
+        if entry.is_empty() {
+            previous_end = item.span().end;
+            continue;
+        }
+        for (member_index, declaration) in entry.iter().enumerate() {
+            let anchor = anchor_for(declaration, index, member_index, entry.len());
             writeln!(
                 html,
                 "<section id=\"{anchor}\"><h2>{}</h2>\n<pre><code>{}</code></pre>",
@@ -88,7 +93,7 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                 module
                     .bindings
                     .iter()
-                    .find(|inferred| inferred.span == item.span())
+                    .find(|inferred| inferred.span == declaration.span)
             }) {
                 writeln!(
                         html,
@@ -97,12 +102,20 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                     )
                     .unwrap();
             }
+            // A group member's documentation window starts where the previous
+            // member began, so a doc comment placed between two `and`-joined
+            // members attaches to the member that follows it.
+            let window_start = if member_index == 0 {
+                previous_end
+            } else {
+                entry[member_index - 1].span.start
+            };
             render_docs(
                 &mut html,
                 source,
                 &lexed,
-                previous_end,
-                item.span().start,
+                window_start,
+                declaration.span.start,
                 false,
             );
             if !declaration.note.is_empty() {
@@ -121,7 +134,7 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                 }
                 html.push_str("</ul>\n");
             }
-            let mut member_end = item.span().start;
+            let mut member_end = declaration.span.start;
             let mut visible_index = 0;
             for member in &declaration.members {
                 if member.visible {
@@ -152,6 +165,22 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
     }
     html.push_str("</main>\n</body>\n</html>\n");
     Ok(html)
+}
+
+/// Build a stable, unique anchor for a declaration. A lone declaration keeps
+/// the historical `{kind}-{index}` form; a mutual recursion group disambiguates
+/// its members by appending the member index.
+fn anchor_for(
+    declaration: &declarations::Declaration,
+    index: usize,
+    member_index: usize,
+    group_len: usize,
+) -> String {
+    if group_len == 1 {
+        format!("{}-{index}", declaration.kind)
+    } else {
+        format!("{}-{index}-{member_index}", declaration.kind)
+    }
 }
 
 fn render_docs(

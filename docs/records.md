@@ -12,7 +12,12 @@ Record declarations use `type`, not a separate `struct` keyword. Fields have
 explicit types, may mention declared generic parameters, and are immutable.
 Both `;` and `,` separate fields; trailing field separators and an optional `;`
 after a record **type declaration** are accepted. Record expressions and patterns
-use explicit `field = value` entries; field punning is not implemented.
+use explicit `field = value` entries. A field name without an `= value` is
+**field punning**: it names a field whose value is the same-named value in
+scope, so `{ name, x = 2 }` is desugared to `{ name = name; x = 2 }`. Punning
+may appear in literals and in updates (`{ base with data }`), may be mixed with
+explicit entries in any order, and still requires the record type to be selected
+by an annotation or context.
 
 Records are nominal: two declarations with identical fields are distinct types.
 A literal's surrounding type annotation or function argument type selects its

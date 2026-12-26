@@ -73,11 +73,10 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
                 expression(argument, modules);
             }
             ExprKind::Function { body, .. } => expression(body, modules),
-            ExprKind::Let {
-                binding: value,
-                body,
-            } => {
-                binding(value, modules);
+            ExprKind::Let { bindings, body } => {
+                for value in bindings {
+                    binding(value, modules);
+                }
                 expression(body, modules);
             }
             ExprKind::LetBind { action, body, .. } => {
@@ -112,7 +111,11 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
     let mut modules = BTreeSet::new();
     for item in &module.items {
         match item {
-            Item::Let(value) => binding(value, &mut modules),
+            Item::Let(values) => {
+                for value in values {
+                    binding(value, &mut modules);
+                }
+            }
             Item::Impl(implementation) => {
                 for value in &implementation.methods {
                     binding(value, &mut modules);

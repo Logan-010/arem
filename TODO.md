@@ -243,9 +243,11 @@ Validation: 532 tests pass across 26 workspace suites, with zero failures.
 and `git diff --check` pass. Full test log: target/backend-parity-workspace-tests.log.
 
 The three requested slices are implemented. Trait-constrained/higher-order library
-exports, explicit borrowed field lifetimes, mutual/type-changing recursion,
+exports, explicit borrowed field lifetimes, type-changing recursion,
 and stack-safe traversal remain separate
-work, with diagnostics rather than unsupported Rust output. See docs/library-data.md.
+work, with diagnostics rather than unsupported Rust output. Mutual recursion and
+field punning are now implemented (see the records milestone below). See
+docs/library-data.md.
 
 ### Concrete records in Rust libraries
 
@@ -662,7 +664,32 @@ does not enable no_std executable emission.
 - [x] Extend concrete record support to the public Rust-library source API with approved constructor/field visibility.
 - [x] Extend library records to generics/matching and direct regular recursive layouts.
 - [x] Support nested boxed-edge patterns through borrow-first tests and selected-arm extraction (product-type milestone).
-- [ ] Design mutual/type-changing recursion, field punning, and type-changing updates separately.
+- [x] Implement mutual recursion (`let rec a ... and b ...`) and field punning; keep type-changing recursion and type-changing record updates rejected with clear diagnostics.
+
+  Decisions:
+  - `rec` applies to the whole `and` chain; a chain without `rec` is a clear
+    diagnostic, as are duplicate member names. `pub` applies to the whole
+    binding group. Trait-impl methods are single bindings and cannot be
+    `and`-joined.
+  - AST: `Item::Let(Vec<Binding>)` (group span = first start .. last end);
+    local `ExprKind::Let { bindings, body }`. Inference treats non-recursive
+    groups as independent classic bindings (own name not in scope) and
+    recursive groups as one shared local environment where each member is
+    monomorphic.
+  - Both backends lower mutual groups to sibling functions sharing one
+    definition-site capture set; the executable backend requires concrete
+    (annotated) mutual members, while a single `let rec` keeps lazy
+    specialization. The library backend keeps rejecting local (expression)
+    recursion.
+  - Field punning `{ name }` desugars to `{ name = name }` in literals and
+    updates; the record type is still selected by annotation/context.
+  - Note: `parser/expressions.rs` is an orphan module (not in the parse tree);
+    the live parser is `parser.rs`. Wiring it in is a separate follow-up.
+
+  Validation: 59 executable, 86 lib, and library-backend regression suites pass;
+  strict Clippy, workspace rustfmt, and `git diff --check` green. See
+  docs/records.md (punning), docs/language.md (recursion), and
+  docs/higher-order.md (mutual/type-changing decisions).
 
 ### Concrete numeric types and literals
 

@@ -68,6 +68,22 @@ fn record_expressions_preserve_written_field_order_and_update_base_first() {
 }
 
 #[test]
+fn field_punning_resolves_to_the_same_named_value() {
+    let fixture = Fixture::new(
+        "pub type Pair = { pub first: I32; pub second: I32 }\n\
+         pub let base (_ : Unit) : Pair = { first = 21i32; second = 22i32 }\n\
+         pub let punned (_ : Unit) : Pair = let first = 10i32 in let second = 20i32 in { first, second }\n\
+         pub let updated (_ : Unit) : Pair = let second = 42i32 in { (base ()) with second }",
+    );
+    fixture.run(
+        "fn main() { \
+         let punned = records::punned(()); assert_eq!(punned.first, 10); assert_eq!(punned.second, 20); \
+         let updated = records::updated(()); assert_eq!(updated.first, 21); assert_eq!(updated.second, 42); }",
+        false,
+    );
+}
+
+#[test]
 fn unsupported_live_dependency_layout_reports_its_original_field_location() {
     let fixture =
         Fixture::new("open Library\npub let extract (value : Library.Bad) : I32 = value.number");

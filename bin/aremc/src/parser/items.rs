@@ -60,10 +60,14 @@ impl Parser {
                 ));
             }
             if self.peek() == Some(&TokenKind::Let) {
-                let mut binding = self.binding()?;
-                binding.public = public;
-                binding.span.start = item_start;
-                items.push(Item::Let(binding));
+                // `pub` applies to the whole binding group: every `and` member
+                // of one declaration shares the declaration's visibility.
+                let mut bindings = self.binding()?;
+                for binding in &mut bindings {
+                    binding.public = public;
+                }
+                bindings[0].span.start = item_start;
+                items.push(Item::Let(bindings));
             } else if matches!(self.peek(), Some(TokenKind::Type | TokenKind::Opaque)) {
                 let mut declaration = self.type_declaration(false)?;
                 declaration.public = public;
@@ -251,7 +255,7 @@ impl Parser {
                             },
                         });
                     } else {
-                        methods.push(self.binding()?);
+                        methods.push(self.impl_method()?);
                     }
                     self.eat(&TokenKind::Semicolon);
                 }
@@ -560,10 +564,42 @@ impl Parser {
         Ok(parameters)
     }
 
-    pub(super) fn binding(&mut self) -> Result<Binding, ParseError> {
+    /// A `let` binding, or a mutual recursive chain when `rec` members are
+    /// joined by `and`. All members of a chain share the group's recursion.
+    pub(super) fn binding(&mut self) -> Result<Vec<Binding>, ParseError> {
         let start = self.position().start;
         self.expect(&TokenKind::Let, "let")?;
         let recursive = self.eat(&TokenKind::Rec);
+        let mut bindings = vec![self.binding_member(recursive)?];
+        while self.peek() == Some(&TokenKind::And) {
+            let and_token = self.bump()?;
+            if !recursive {
+                return Err(ParseError {
+                    span: and_token.span,
+                    message: "binding chains joined by `and` require `let rec`".into(),
+                });
+            }
+            let member = self.binding_member(true)?;
+            if bindings.iter().any(|existing| existing.name == member.name) {
+                return Err(ParseError {
+                    span: Span {
+                        start: member.span.start,
+                        end: member.span.start + member.name.len(),
+                    },
+                    message: format!("duplicate name `{}` in a `let rec` chain", member.name),
+                });
+            }
+            bindings.push(member);
+        }
+        bindings[0].span.start = start;
+        Ok(bindings)
+    }
+
+    /// One member of a binding chain: name, generic header, parameters,
+    /// optional annotation, and value. The leading `let`/`rec` belong to the
+    /// chain, not the member.
+    fn binding_member(&mut self, recursive: bool) -> Result<Binding, ParseError> {
+        let start = self.position().start;
         let name = self.identifier()?;
         let type_parameters = self.binding_type_parameters()?;
         let outlives = declared_outlives(&type_parameters)?;
@@ -593,6 +629,24 @@ impl Parser {
             value,
             span: Span { start, end },
         })
+    }
+
+    /// A single trait implementation method. Unlike top-level bindings, impl
+    /// methods cannot be `and`-chained: each is checked against its own trait
+    /// signature in the module environment, so there is no shared binding
+    /// scope for the chain to occupy.
+    fn impl_method(&mut self) -> Result<Binding, ParseError> {
+        let start = self.position().start;
+        self.expect(&TokenKind::Let, "let")?;
+        let recursive = self.eat(&TokenKind::Rec);
+        let mut member = self.binding_member(recursive)?;
+        if self.peek() == Some(&TokenKind::And) {
+            return Err(self.error(
+                "trait implementation methods cannot be joined by `and`; define each method separately",
+            ));
+        }
+        member.span.start = start;
+        Ok(member)
     }
 
     pub(super) fn parameter(&mut self) -> Result<Pattern, ParseError> {

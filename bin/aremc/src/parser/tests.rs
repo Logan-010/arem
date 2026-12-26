@@ -3,10 +3,11 @@ use super::*;
 fn binding(source: &str) -> Binding {
     let mut module = parse(source).unwrap();
     assert_eq!(module.items.len(), 1);
-    let Item::Let(binding) = module.items.remove(0) else {
+    let Item::Let(mut group) = module.items.remove(0) else {
         panic!("expected binding")
     };
-    binding
+    assert_eq!(group.len(), 1);
+    group.pop().unwrap()
 }
 
 #[test]
@@ -83,9 +84,11 @@ fn module_visibility_is_explicit_and_spans_include_pub() {
     let Item::Let(public) = &module.items[0] else {
         panic!()
     };
+    let public = &public[0];
     let Item::Let(private) = &module.items[1] else {
         panic!()
     };
+    let private = &private[0];
     assert!(public.public && public.recursive);
     assert!(!private.public);
     assert!(source[public.span.start..public.span.end].starts_with("pub let rec"));
@@ -100,6 +103,138 @@ fn module_visibility_is_explicit_and_spans_include_pub() {
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn binding_chains_are_groups_of_recursive_members() {
+    let source = "let rec even n = if n = 0 then true else odd (n - 1)\nand odd n = if n = 0 then false else even (n - 1)";
+    let module = parse(source).unwrap();
+    let Item::Let(group) = &module.items[0] else {
+        panic!()
+    };
+    assert_eq!(group.len(), 2);
+    assert_eq!(group[0].name, "even");
+    assert_eq!(group[1].name, "odd");
+    assert!(group[0].recursive && group[1].recursive);
+    assert!(!group[0].public && !group[1].public);
+    // The first member's span covers the whole chain, from `let`.
+    assert_eq!(group[0].span.start, 0);
+    assert!(source[..group[0].span.end].ends_with("odd (n - 1)"));
+    // Later members start at their own name.
+    assert!(source[group[1].span.start..].starts_with("odd"));
+    // A single `let rec` stays a one-member group.
+    let module = parse("let rec fact n = n").unwrap();
+    let Item::Let(group) = &module.items[0] else {
+        panic!()
+    };
+    assert_eq!(group.len(), 1);
+    assert!(group[0].recursive);
+    // A single non-recursive `let` is a one-member group without recursion.
+    let module = parse("let x = 1").unwrap();
+    let Item::Let(group) = &module.items[0] else {
+        panic!()
+    };
+    assert_eq!(group.len(), 1);
+    assert!(!group[0].recursive);
+}
+
+#[test]
+fn pub_applies_to_whole_binding_chain() {
+    let source = "pub let rec a x = x\nand b x = x";
+    let module = parse(source).unwrap();
+    let Item::Let(group) = &module.items[0] else {
+        panic!()
+    };
+    assert!(group[0].public && group[1].public);
+    assert!(source[group[0].span.start..].starts_with("pub"));
+}
+
+#[test]
+fn binding_chain_diagnostics_are_precise() {
+    let error = parse("let a x = b x\nand b x = x").unwrap_err();
+    assert!(error.message.contains("`and` require `let rec`"), "{error}");
+    let error = parse("let rec a x = a x\nand a x = x").unwrap_err();
+    assert!(error.message.contains("duplicate name `a`"), "{error}");
+    let error = parse("impl Identity for I32 { let id x = id x\nand id x = x }").unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("trait implementation methods cannot be joined by `and`"),
+        "{error}"
+    );
+    // Local chains use the same rules.
+    let error = parse("let y = let a x = b x and b x = x in 0").unwrap_err();
+    assert!(error.message.contains("`and` require `let rec`"), "{error}");
+}
+
+#[test]
+fn field_punning_desugars_to_a_self_named_reference() {
+    let module = parse("let x = 1\nlet record = { x }").unwrap();
+    let Item::Let(group) = &module.items[1] else {
+        panic!()
+    };
+    let value = &group[0].value;
+    let ExprKind::Record { base, fields } = &value.kind else {
+        panic!()
+    };
+    assert!(base.is_none());
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].name, "x");
+    assert_eq!(fields[0].value.kind, ExprKind::Name(vec!["x".into()]));
+    // Punned and explicit fields may be mixed, in any order.
+    let module = parse("let name = \"λ\"\nlet x = 1\nlet record = { name, x = 2 }").unwrap();
+    let Item::Let(group) = &module.items[2] else {
+        panic!()
+    };
+    let ExprKind::Record { base, fields } = &group[0].value.kind else {
+        panic!()
+    };
+    assert!(base.is_none());
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["name", "x"]
+    );
+    assert_eq!(fields[0].value.kind, ExprKind::Name(vec!["name".into()]));
+    assert!(matches!(
+        &fields[1].value.kind,
+        ExprKind::Number(crate::numeric::NumericLiteral::Integer {
+            magnitude: 2,
+            negative: false,
+            suffix: None
+        })
+    ));
+}
+
+#[test]
+fn field_punning_is_allowed_in_record_updates() {
+    let source = "let data = 1\nlet updated = { record with data }";
+    let module = parse(source).unwrap();
+    let Item::Let(group) = &module.items[1] else {
+        panic!()
+    };
+    let ExprKind::Record { base, fields } = &group[0].value.kind else {
+        panic!()
+    };
+    let ExprKind::Name(path) = &base.as_ref().unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(path, &vec!["record".to_string()]);
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].name, "data");
+    assert_eq!(fields[0].value.kind, ExprKind::Name(vec!["data".into()]));
+    // A field followed by `with` is still an update even when punning applies.
+    let module = parse("let record = { record with data = 1 }").unwrap();
+    let Item::Let(group) = &module.items[0] else {
+        panic!()
+    };
+    let ExprKind::Record { base, fields } = &group[0].value.kind else {
+        panic!()
+    };
+    assert!(base.is_some());
+    assert_eq!(fields[0].name, "data");
 }
 
 #[test]
@@ -267,7 +402,7 @@ fn matches_parse_nullary_payload_and_catch_all_patterns() {
     let Item::Let(binding) = &module.items[0] else {
         panic!()
     };
-    let ExprKind::Match { arms, .. } = &binding.value.kind else {
+    let ExprKind::Match { arms, .. } = &binding[0].value.kind else {
         panic!()
     };
     assert_eq!(arms.len(), 2);
@@ -282,7 +417,7 @@ fn matches_parse_nullary_payload_and_catch_all_patterns() {
         panic!()
     };
     assert!(
-        matches!(&binding.value.kind, ExprKind::Match { arms, .. } if matches!(&arms[0].pattern.kind, PatternKind::Binding(parameter) if parameter.name == "original"))
+        matches!(&binding[0].value.kind, ExprKind::Match { arms, .. } if matches!(&arms[0].pattern.kind, PatternKind::Binding(parameter) if parameter.name == "original"))
     );
     for source in [
         "type T = A |",
@@ -342,7 +477,7 @@ fn nested_literal_patterns_and_guards_have_precise_spans() {
     let Item::Let(binding) = &module.items[0] else {
         panic!()
     };
-    let ExprKind::Match { arms, .. } = &binding.value.kind else {
+    let ExprKind::Match { arms, .. } = &binding[0].value.kind else {
         panic!()
     };
     let outer = &arms[0].pattern;

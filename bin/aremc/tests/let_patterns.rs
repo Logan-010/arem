@@ -249,16 +249,19 @@ fn plain_name_lets_keep_the_generalized_binding_path() {
     let aremc::syntax::Item::Let(binding) = &parsed.items[0] else {
         panic!()
     };
-    let aremc::syntax::ExprKind::Let { binding: inner, .. } = &binding.value.kind else {
+    let aremc::syntax::ExprKind::Let {
+        bindings: group, ..
+    } = &binding[0].value.kind
+    else {
         panic!()
     };
-    assert_eq!(inner.name, "x");
+    assert_eq!(group[0].name, "x");
 
     let parsed = aremc::parser::parse("let main = let (a, b) = (1, 2) in a").unwrap();
     let aremc::syntax::Item::Let(binding) = &parsed.items[0] else {
         panic!()
     };
-    let aremc::syntax::ExprKind::LetPattern { pattern, .. } = &binding.value.kind else {
+    let aremc::syntax::ExprKind::LetPattern { pattern, .. } = &binding[0].value.kind else {
         panic!()
     };
     assert!(matches!(

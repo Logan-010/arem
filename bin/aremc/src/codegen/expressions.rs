@@ -184,29 +184,35 @@ impl Generator<'_> {
             ExprKind::Function {
                 parameters, body, ..
             } => self.closure(parameters, body, &self.expression_types[&span], environment),
-            ExprKind::Let { binding, body } => {
-                if binding.recursive {
-                    return Err(error(
-                        binding.span,
-                        "recursive local function bindings are not supported by the Rust library backend",
-                    ));
-                }
-                let ty = &self.module.binding_types[&binding.span];
-                // Resolve the RHS before installing the new name, preserving shadowing.
-                let value = if binding.parameters.is_empty() {
-                    let value = self.expression(&binding.value, environment)?;
-                    if ty.callable_parts().is_some() {
-                        self.check_local_callable(ty, binding.span)?;
+            ExprKind::Let { bindings, body } => {
+                for binding in bindings {
+                    if binding.recursive {
+                        return Err(error(
+                            binding.span,
+                            "recursive local function bindings are not supported by the Rust library backend",
+                        ));
                     }
-                    value
-                } else {
-                    self.closure(&binding.parameters, &binding.value, ty, environment)?
-                };
-                let name = self.local();
+                }
                 let mut local = environment.clone();
-                local.insert(binding.name.clone(), Symbol::Local(name.clone()));
+                let mut statements = Vec::new();
+                for binding in bindings {
+                    let ty = &self.module.binding_types[&binding.span];
+                    // Resolve the RHS before installing the new name, preserving shadowing.
+                    let value = if binding.parameters.is_empty() {
+                        let value = self.expression(&binding.value, &local)?;
+                        if ty.callable_parts().is_some() {
+                            self.check_local_callable(ty, binding.span)?;
+                        }
+                        value
+                    } else {
+                        self.closure(&binding.parameters, &binding.value, ty, &local)?
+                    };
+                    let name = self.local();
+                    statements.push(format!("let {name} = {value};"));
+                    local.insert(binding.name.clone(), Symbol::Local(name.clone()));
+                }
                 let body = self.expression(body, &local)?;
-                Ok(format!("{{ let {name} = {value}; {body} }}"))
+                Ok(format!("{{ {} {body} }}", statements.join(" ")))
             }
             ExprKind::If {
                 condition,

@@ -24,7 +24,9 @@ pub enum Item {
         selectors: Option<Vec<ImportSelector>>,
         span: Span,
     },
-    Let(Binding),
+    /// A value binding, or a mutual recursive group when `rec` binds several
+    /// members joined by `and`.
+    Let(Vec<Binding>),
     Type(TypeDeclaration),
     Foreign(ForeignDeclaration),
     ForeignMacro(ForeignMacroDeclaration),
@@ -36,7 +38,14 @@ impl Item {
     pub fn span(&self) -> Span {
         match self {
             Self::Open { span, .. } | Self::Unopen { span, .. } => *span,
-            Self::Let(value) => value.span,
+            Self::Let(values) => {
+                let first = values.first().expect("let group");
+                let last = values.last().expect("let group");
+                Span {
+                    start: first.span.start,
+                    end: last.span.end,
+                }
+            }
             Self::Type(value) => value.span,
             Self::Foreign(value) => value.span,
             Self::ForeignMacro(value) => value.span,
@@ -383,10 +392,12 @@ pub(crate) fn free_names(
                 names.remove(&name);
             }
         }
-        ExprKind::Let { binding, body } => {
+        ExprKind::Let { bindings, body } => {
             free_names(body, in_scope, names);
-            names.remove(&binding.name);
-            binding_names(binding, in_scope, names);
+            for binding in bindings {
+                names.remove(&binding.name);
+                binding_names(binding, in_scope, names);
+            }
         }
         ExprKind::LetBind {
             parameter,
@@ -485,7 +496,9 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     Let {
-        binding: Binding,
+        /// A local binding, or a mutual recursive group when `rec` binds
+        /// several members joined by `and`.
+        bindings: Vec<Binding>,
         body: Box<Expr>,
     },
     LetBind {

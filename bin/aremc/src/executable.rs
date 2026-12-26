@@ -121,7 +121,31 @@ pub fn emit_rust_bin(checked: &CheckedProject) -> Result<String, ProjectError> {
                 Item::Open { span, .. } => {
                     return Err(generator.error(path, *span, "Rust imports are not implemented"));
                 }
-                Item::Let(binding) => {
+                Item::Let(bindings) => {
+                    if bindings.len() > 1 {
+                        // Mutual recursion: siblings lower to factory functions
+                        // that call one another by name. Install every member
+                        // before its body is emitted above, so each name
+                        // resolves to its factory for both siblings and any
+                        // later top-level use.
+                        let functions = generator.mutual_recursion(
+                            path,
+                            bindings,
+                            &environment,
+                            &Substitutions::new(),
+                        )?;
+                        for (binding, function) in bindings.iter().zip(functions) {
+                            let symbol = Symbol::Recursive(function);
+                            environment.insert(binding.name.clone(), symbol.clone());
+                            if binding.public {
+                                own.insert(binding.name.clone(), symbol);
+                            } else {
+                                own.remove(&binding.name);
+                            }
+                        }
+                        continue;
+                    }
+                    let binding = &bindings[0];
                     let symbol = generator.binding(
                         path,
                         binding,
