@@ -16,6 +16,10 @@ dependencies = [
 [[package]]
 name = "aremfmt"
 version = "0.1.0"
+dependencies = [
+ "aremc",
+ "tempfile",
+]
 
 [[package]]
 name = "aremgo"

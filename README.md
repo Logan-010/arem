@@ -72,10 +72,21 @@ The workspace contains five binary crates under `bin/`:
 The compiler can parse and type-check a pure subset across source modules and
 emit native Rust libraries with generic functions and native Fn/FnOnce callback parameters, records, enums,
 matching, and regular recursive data types. `aremdoc` can
-generate documentation for the supported syntax subset; `aremfmt` and
-`aremlsp` are currently placeholders. An initial typed executable backend supports
+generate documentation for the supported syntax subset. An initial typed executable backend supports
 consuming, deferred console-output actions and Monad-dispatched `let*`. See
 [the language design](docs/language.md) for approved requirements and open questions.
+
+### Formatting
+
+Install with `cargo install --path bin/aremfmt --locked`. `aremfmt Main.arem`
+prints formatted source, `aremfmt --write Main.arem` updates it, and
+`aremfmt --check Main.arem` exits nonzero if formatting is needed. `--write`
+and `--check` accept multiple files; `aremfmt` without a file reads stdin.
+
+The formatter preserves existing line breaks within code, uses two spaces per
+indentation level, normalizes horizontal spacing, and keeps comments and
+literal spellings intact. It checks syntax before writing and does not change
+the program's tokens.
 
 ### Executable programs
 

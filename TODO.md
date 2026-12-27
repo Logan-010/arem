@@ -578,10 +578,11 @@ does not enable no_std executable emission.
 
 ## 6. Formatter (`aremfmt`)
 
-- [ ] Define canonical formatting for the approved syntax.
-- [ ] Implement formatting with shared syntax infrastructure.
-- [ ] Preserve comments and expose a check-only mode.
-- [ ] Test snapshots, idempotence, and parse/format round trips.
+- [x] Define the initial two-space, line-preserving formatting style.
+- [x] Format with the compiler lexer and parser while preserving comments and literals.
+- [x] Provide stdout/stdin, `--write`, and `--check` modes.
+- [x] Test comment-preserving output, invalid input, and idempotent formatting
+  with unchanged tokens across the examples.
 
 ## 7. Language server (`aremlsp`)
 

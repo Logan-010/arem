@@ -12,6 +12,8 @@ release. The `v0.1` line is the first public compiler release.
   tests and can be run with `aremgo test`.
 - `aremgo test` also discovers `tests/*.arem` as separate Cargo integration
   test targets using the same `test` declarations.
+- `aremfmt` formats Arem source without changing comments or literals and
+  supports `--check` and `--write`.
 
 ## [0.1.0] - 2026-12-26
 
