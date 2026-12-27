@@ -40,3 +40,43 @@ language `arem` (`tree_sitter_arem` is the native entry point). Install
 directory for that language. The parser uses Tree-sitter ABI 15 by default.
 Run [`aremlsp`](../README.md#editor-support) alongside it for compiler
 diagnostics, hover, and go-to-definition.
+
+### Helix
+
+Run `tree-sitter generate` as described above, then point Helix at the local
+grammar directory. A Git grammar source needs a `rev` and generated parser
+sources, so use a local `path` with this checkout instead.
+
+Add the following to `~/.config/helix/languages.toml`, replacing the grammar
+path with the absolute path to your checkout. If you already have a
+`use-grammars.only` filter, add `"arem"` to that list.
+
+```toml
+[[grammar]]
+name = "arem"
+source = { path = "/absolute/path/to/arem/tree-sitter-arem" }
+
+[language-server.aremlsp]
+command = "aremlsp"
+
+[[language]]
+name = "arem"
+scope = "source.arem"
+file-types = ["arem"]
+comment-token = "--"
+language-servers = ["aremlsp"]
+formatter = { command = "aremfmt" }
+```
+
+From the repository root, install the highlight query and build the grammar:
+
+```sh
+queries="${XDG_CONFIG_HOME:-$HOME/.config}/helix/runtime/queries/arem"
+mkdir -p "$queries"
+ln -s "$PWD/tree-sitter-arem/queries/highlights.scm" "$queries/highlights.scm"
+hx --grammar build
+hx --health arem
+```
+
+Both **Tree-sitter parser** and **Highlight queries** should be checked.
+Restart Helix and open a file such as `hx examples/Hello.arem`.
