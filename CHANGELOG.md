@@ -16,6 +16,8 @@ release. The `v0.1` line is the first public compiler release.
   supports `--check` and `--write`.
 - `aremlsp` serves compiler diagnostics, inferred-type hover, and
   go-to-definition over stdio, including for unsaved Aremgo project files.
+- `tree-sitter-arem` provides a native Tree-sitter parser and syntax
+  highlighting queries for `.arem` files.
 
 ## [0.1.0] - 2026-12-26
 

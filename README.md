@@ -98,6 +98,10 @@ jumps to resolved declarations in project and dependency files. It uses
 any Git dependency checkouts; the language server itself does not fetch
 dependencies or run Cargo.
 
+For incremental syntax parsing and highlighting, use
+[`tree-sitter-arem`](tree-sitter-arem/README.md). Its build instructions cover
+the native parser and highlighting queries for `.arem` files.
+
 ### Executable programs
 
 Use `aremgo` to scaffold and build executable projects:

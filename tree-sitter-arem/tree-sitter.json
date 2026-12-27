@@ -1,0 +1,23 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "arem",
+      "camelcase": "Arem",
+      "title": "Arem",
+      "scope": "source.arem",
+      "path": ".",
+      "file-types": ["arem"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Tree-sitter grammar for the Arem programming language",
+    "license": "MIT",
+    "links": {
+      "repository": "https://github.com/Logan-010/arem"
+    }
+  },
+  "bindings": {}
+}

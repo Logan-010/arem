@@ -1,0 +1,205 @@
+==================
+Operator precedence and curried application
+==================
+
+let result = -f x + 2 * g x + 3
+let choose value = value || true && false || false
+let borrowed record = copy &record.value
+
+---
+
+(source_file
+  (let_declaration
+    (binding
+      (identifier)
+      (binary_expression
+        (binary_expression
+          (unary_expression
+            (application
+              (identifier)
+              (identifier)))
+          (binary_expression
+            (number)
+            (application
+              (identifier)
+              (identifier))))
+        (number))))
+  (let_declaration
+    (binding
+      (identifier)
+      (identifier)
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (boolean)
+            (boolean))
+          (boolean)))))
+  (let_declaration
+    (binding
+      (identifier)
+      (identifier)
+      (application
+        (identifier)
+        (borrow_expression
+          (field_expression
+            (identifier)
+            (identifier)))))))
+
+==================
+Record punning, local patterns and effect binding
+==================
+
+let choose item =
+  match item with
+  | first as Some (x, _) | first as Other (x, _) when x > 1 ->
+    let (before, after) = (x, x + 1) in
+    let updated = { first with before, after } in
+    let* result = act updated in
+    pure result
+  | None -> pure { name = "default"; after }
+let use_once = fun once value -> value
+let same = fun once -> once
+let converted (x, y : I32 * Bool) = (y, x : Bool * I32)
+
+---
+
+(source_file
+  (let_declaration
+    (binding
+      (identifier)
+      (identifier)
+      (match_expression
+        (identifier)
+        (match_arm
+          (alternative_pattern
+            (alias_pattern
+              (identifier)
+              (constructor_pattern
+                (path
+                  (identifier))
+                (tuple_pattern
+                  (identifier)
+                  (wildcard_pattern))))
+            (alias_pattern
+              (identifier)
+              (constructor_pattern
+                (path
+                  (identifier))
+                (tuple_pattern
+                  (identifier)
+                  (wildcard_pattern)))))
+          (binary_expression
+            (identifier)
+            (number))
+          (let_expression
+            (pattern_binding
+              (tuple_pattern
+                (identifier)
+                (identifier))
+              (tuple_expression
+                (identifier)
+                (binary_expression
+                  (identifier)
+                  (number))))
+            (let_expression
+              (binding
+                (identifier)
+                (record_expression
+                  (identifier)
+                  (record_field
+                    (identifier))
+                  (record_field
+                    (identifier))))
+              (let_bind_expression
+                (identifier)
+                (application
+                  (identifier)
+                  (identifier))
+                (application
+                  (identifier)
+                  (identifier))))))
+        (match_arm
+          (identifier)
+          (application
+            (identifier)
+            (record_expression
+              (record_field
+                (identifier)
+                (string))
+              (record_field
+                (identifier))))))))
+  (let_declaration
+    (binding
+      (identifier)
+      (function_expression
+        (identifier)
+        (identifier))))
+  (let_declaration
+    (binding
+      (identifier)
+      (function_expression
+        (identifier)
+        (identifier))))
+  (let_declaration
+    (binding
+      (identifier)
+      (annotated_pattern
+        (tuple_pattern
+          (identifier)
+          (identifier))
+        (product_type
+          (type_name
+            (path
+              (identifier)))
+          (type_name
+            (path
+              (identifier)))))
+      (annotated_expression
+        (tuple_expression
+          (identifier)
+          (identifier))
+        (product_type
+          (type_name
+            (path
+              (identifier)))
+          (type_name
+            (path
+              (identifier))))))))
+
+==================
+Comments, signed and suffixed numbers, and character escapes
+==================
+
+(** A doc comment with (* a nested comment *) and "(*" in a string. *)
+(**)
+let one = 1_000u64 -- an ordinary line comment
+let negative = -2.5e-3f64
+let newline = '\n'
+(* Outer comment (* Inner comment *) followed by an escaped quote: "\"" *)
+let letter = 'λ'
+
+---
+
+(source_file
+  (documentation_comment)
+  (documentation_comment)
+  (let_declaration
+    (binding
+      (identifier)
+      (number)))
+  (line_comment)
+  (let_declaration
+    (binding
+      (identifier)
+      (unary_expression
+        (number))))
+  (let_declaration
+    (binding
+      (identifier)
+      (character)))
+  (block_comment)
+  (let_declaration
+    (binding
+      (identifier)
+      (character))))

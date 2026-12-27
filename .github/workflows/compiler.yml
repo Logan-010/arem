@@ -31,3 +31,24 @@ jobs:
           cargo install --locked --path bin/aremgo --root "$RUNNER_TEMP/arem-release"
           bash bin/aremgo/tests/release-smoke.sh \
             "$RUNNER_TEMP/arem-release/bin/aremc" "$RUNNER_TEMP/arem-release/bin/aremgo"
+  tree-sitter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tree-sitter-arem
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Tree-sitter
+        run: npm install --global tree-sitter-cli@0.27.1
+      - name: Build and verify the Arem parser and queries
+        run: |
+          tree-sitter generate
+          tree-sitter build
+          tree-sitter test --lib-path ./arem.so --lang-name arem
+          find ../Arem ../examples -name '*.arem' -type f -print0 |
+            xargs -0 tree-sitter parse --lib-path ./arem.so --lang-name arem --quiet --stat
+          tree-sitter query --lib-path ./arem.so --lang-name arem --quiet \
+            queries/highlights.scm ../examples/Documentation.arem

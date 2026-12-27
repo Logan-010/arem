@@ -1,0 +1,314 @@
+==================
+Recursive bindings, tests and macro trust
+==================
+
+open public Helper (value, Choice(First, Second))
+unopen Core.Prelude
+foreign pure macro assert_eq = rust "core::assert_eq"
+foreign safe macro safe_call = rust "std::safe_call"
+foreign unsafe macro unsafe_call = rust "std::unsafe_call"
+let test value = value
+let comparison value = test value = 1
+let passed = apply pure value
+pure foreign abs : I32 -> I32 = rust "core::primitive::i32::abs"
+foreign safe : Unit -> IO<Unit> = rust "host::safe"
+pub let rec even (n : I32) = if n = 0 then true else odd (n - 1)
+and odd (n : I32) = if n = 0 then false else even (n - 1)
+(** Tests have declarations even though `test` can also be a value. *)
+test first = (assert_eq (odd 3) true : Unit);; test second = ()
+
+---
+
+(source_file
+  (import_declaration
+    (path
+      (identifier))
+    (import_selector
+      (identifier))
+    (import_selector
+      (identifier)
+      (identifier)
+      (identifier)))
+  (import_declaration
+    (path
+      (identifier)
+      (identifier)))
+  (foreign_macro
+    (identifier)
+    (string))
+  (foreign_macro
+    (identifier)
+    (string))
+  (foreign_macro
+    (identifier)
+    (string))
+  (let_declaration
+    (binding
+      (identifier)
+      (identifier)
+      (identifier)))
+  (let_declaration
+    (binding
+      (identifier)
+      (identifier)
+      (binary_expression
+        (application
+          (identifier)
+          (identifier))
+        (number))))
+  (let_declaration
+    (binding
+      (identifier)
+      (application
+        (application
+          (identifier)
+          (identifier))
+        (identifier))))
+  (foreign_function
+    (identifier)
+    (function_type
+      (type_name
+        (path
+          (identifier)))
+      (type_name
+        (path
+          (identifier))))
+    (string))
+  (foreign_function
+    (identifier)
+    (function_type
+      (type_name
+        (path
+          (identifier)))
+      (type_name
+        (path
+          (identifier))
+        (type_arguments
+          (type_name
+            (path
+              (identifier))))))
+    (string))
+  (let_declaration
+    (binding
+      (identifier)
+      (annotated_pattern
+        (identifier)
+        (type_name
+          (path
+            (identifier))))
+      (if_expression
+        (binary_expression
+          (identifier)
+          (number))
+        (boolean)
+        (application
+          (identifier)
+          (parenthesized_expression
+            (binary_expression
+              (identifier)
+              (number))))))
+    (binding
+      (identifier)
+      (annotated_pattern
+        (identifier)
+        (type_name
+          (path
+            (identifier))))
+      (if_expression
+        (binary_expression
+          (identifier)
+          (number))
+        (boolean)
+        (application
+          (identifier)
+          (parenthesized_expression
+            (binary_expression
+              (identifier)
+              (number)))))))
+  (documentation_comment)
+  (test_declaration
+    (identifier)
+    (annotated_expression
+      (application
+        (application
+          (identifier)
+          (parenthesized_expression
+            (application
+              (identifier)
+              (number))))
+        (boolean))
+      (type_name
+        (path
+          (identifier)))))
+  (test_declaration
+    (identifier)
+    (unit)))
+
+==================
+Record and algebraic declarations, generic constraints and FFI
+==================
+
+pub type Holder<lifetime 'env, 'a: 'env> = {
+  pub view: &'env 'a;
+  callback: FnOnce<Unit, I32> + 'env;
+};
+opaque type Name<'a> = Empty | Named of 'a * String
+pub foreign type Opaque<'a> = rust "host::Opaque"
+pub pure foreign trait Convert<'a> = rust "host::Convert" {
+  type Out<'b>;
+  let convert : Self -> 'a -> Out<'a> = rust "convert"
+}
+foreign impl Convert<I32> for U64 { type Out<'b> = I32 }
+trait Tag { let tag : Self -> I32 }
+impl Tag for Bool { let tag item = if item then 1 else 0 }
+foreign convert<'a: Convert<I32, Out = I32>> : 'a -> IO<IO<Unit>> = rust "host::convert"
+
+---
+
+(source_file
+  (type_declaration
+    (identifier)
+    (generic_parameters
+      (generic_parameter
+        (type_variable))
+      (generic_parameter
+        (type_variable)
+        (type_variable)))
+    (record_type
+      (field_declaration
+        (identifier)
+        (borrowed_type
+          (type_variable)
+          (type_variable)))
+      (field_declaration
+        (identifier)
+        (type_name
+          (path
+            (identifier))
+          (type_arguments
+            (type_name
+              (path
+                (identifier)))
+            (type_name
+              (path
+                (identifier)))))
+        (type_variable))))
+  (type_declaration
+    (identifier)
+    (generic_parameters
+      (generic_parameter
+        (type_variable)))
+    (variant_list
+      (variant
+        (identifier))
+      (variant
+        (identifier)
+        (product_type
+          (type_variable)
+          (type_name
+            (path
+              (identifier)))))))
+  (type_declaration
+    (identifier)
+    (generic_parameters
+      (generic_parameter
+        (type_variable)))
+    (string))
+  (trait_declaration
+    (identifier)
+    (type_parameters
+      (type_variable))
+    (string)
+    (associated_type
+      (identifier)
+      (type_parameters
+        (type_variable)))
+    (method_signature
+      (identifier)
+      (function_type
+        (type_name
+          (path
+            (identifier)))
+        (function_type
+          (type_variable)
+          (type_name
+            (path
+              (identifier))
+            (type_arguments
+              (type_variable)))))
+      (string)))
+  (implementation
+    (type_name
+      (path
+        (identifier))
+      (type_arguments
+        (type_name
+          (path
+            (identifier)))))
+    (type_name
+      (path
+        (identifier)))
+    (associated_type_binding
+      (associated_type
+        (identifier)
+        (type_parameters
+          (type_variable)))
+      (type_name
+        (path
+          (identifier)))))
+  (trait_declaration
+    (identifier)
+    (method_signature
+      (identifier)
+      (function_type
+        (type_name
+          (path
+            (identifier)))
+        (type_name
+          (path
+            (identifier))))))
+  (implementation
+    (type_name
+      (path
+        (identifier)))
+    (type_name
+      (path
+        (identifier)))
+    (method_definition
+      (binding
+        (identifier)
+        (identifier)
+        (if_expression
+          (identifier)
+          (number)
+          (number)))))
+  (foreign_function
+    (identifier)
+    (generic_parameters
+      (generic_parameter
+        (type_variable)
+        (trait_bound
+          (path
+            (identifier))
+          (type_name
+            (path
+              (identifier)))
+          (associated_type_argument
+            (identifier)
+            (type_name
+              (path
+                (identifier)))))))
+    (function_type
+      (type_variable)
+      (type_name
+        (path
+          (identifier))
+        (type_arguments
+          (type_name
+            (path
+              (identifier))
+            (type_arguments
+              (type_name
+                (path
+                  (identifier))))))))
+    (string)))

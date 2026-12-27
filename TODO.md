@@ -592,6 +592,11 @@ does not enable no_std executable emission.
 - [x] Test protocol exchanges, import resolution, shadowing, and unsaved edits.
 - [ ] Add completion.
 
+### Tree-sitter
+
+- [x] Build the standalone `tree-sitter-arem` grammar and highlighting queries.
+- [x] Test the grammar corpus and parse the bundled Arem sources and examples in CI.
+
 ## 8. Documentation generator (`aremdoc`)
 
 ### Declaration documentation
