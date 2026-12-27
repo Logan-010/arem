@@ -55,13 +55,13 @@ fn callable_context_errors_do_not_create_cli_output() {
 
 #[test]
 fn pure_foreign_macros_expand_with_strict_arguments() {
-    Fixture::new("open Core.IO\nforeign macro assert_eq = rust \"core::assert_eq\" trust pure\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"pure macro\"").stdout("pure macro\n");
+    Fixture::new("open Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"pure macro\"").stdout("pure macro\n");
 }
 
 #[test]
 fn macro_arguments_bind_in_source_order() {
     let fixture = Fixture::new(
-        "open Core.IO\nforeign macro assert_eq = rust \"core::assert_eq\" trust pure\n\
+        "open Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\n\
          let main = let unused = (assert_eq \"first\" \"second\" : Unit) in pure ()",
     );
     let rust = fixture.emit();
@@ -82,7 +82,7 @@ fn macro_arguments_bind_in_source_order() {
 #[test]
 fn unsafe_foreign_macros_expand_inside_unsafe_blocks() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nforeign macro assert_eq = rust \"core::assert_eq\" trust unsafe\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"unsafe macro\"",
+        "open Core.IO\nforeign unsafe macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"unsafe macro\"",
     );
     let rust = fixture.emit();
     assert!(

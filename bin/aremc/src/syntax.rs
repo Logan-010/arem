@@ -27,6 +27,7 @@ pub enum Item {
     /// A value binding, or a mutual recursive group when `rec` binds several
     /// members joined by `and`.
     Let(Vec<Binding>),
+    Test(TestDeclaration),
     Type(TypeDeclaration),
     Foreign(ForeignDeclaration),
     ForeignMacro(ForeignMacroDeclaration),
@@ -47,12 +48,20 @@ impl Item {
                 }
             }
             Self::Type(value) => value.span,
+            Self::Test(value) => value.span,
             Self::Foreign(value) => value.span,
             Self::ForeignMacro(value) => value.span,
             Self::Trait(value) => value.span,
             Self::Impl(value) => value.span,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestDeclaration {
+    pub name: String,
+    pub body: Expr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

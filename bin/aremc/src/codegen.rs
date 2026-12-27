@@ -311,6 +311,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         };
                         environment.insert(declaration.name.clone(), symbol);
                     }
+                    Item::Test(_) => {}
                     Item::Let(bindings) => {
                         // A `let rec ... and ...` group lowers to sibling
                         // functions that call one another by name. Pre-install
@@ -850,6 +851,16 @@ mod __arem_callable_contracts {
             )
             .unwrap();
         }
+    }
+    let tests = crate::executable::test_modules(checked)?;
+    if !tests.is_empty() {
+        if !uses_alloc {
+            output.push_str("#[cfg(test)] extern crate alloc;\n");
+        }
+        if no_std {
+            output.push_str("#[cfg(test)] extern crate std;\n");
+        }
+        output.push_str(&tests);
     }
     Ok(output)
 }

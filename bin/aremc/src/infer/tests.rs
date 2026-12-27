@@ -341,38 +341,38 @@ fn in_memory_check_uses_the_same_implicit_prelude_and_opt_out() {
 fn foreign_macros_are_annotated_strict_bridges() {
     assert_eq!(
         types(
-            "foreign macro join = rust \"core::concat\" trust pure\nlet x = (join \"a\" \"b\" : String)"
+            "foreign pure macro join = rust \"core::concat\"\nlet x = (join \"a\" \"b\" : String)"
         ),
         ["String"]
     );
     assert_eq!(
         types(
-            "open Core.IO\nforeign macro act = rust \"core::concat\" trust safe\nlet a = (act \"x\" : IO<Unit>)"
+            "open Core.IO\nforeign safe macro act = rust \"core::concat\"\nlet a = (act \"x\" : IO<Unit>)"
         ),
         ["IO<Unit>"]
     );
     rejects(
-        "foreign macro join = rust \"core::concat\" trust pure\nlet x = join \"a\" \"b\"",
+        "foreign pure macro join = rust \"core::concat\"\nlet x = join \"a\" \"b\"",
         "foreign macro invocations require an explicit type annotation",
     );
     rejects(
-        "foreign macro join = rust \"core::concat\" trust pure\nlet f = join",
+        "foreign pure macro join = rust \"core::concat\"\nlet f = join",
         "foreign macro invocations require an explicit type annotation",
     );
     rejects(
-        "foreign macro join = rust \"core::concat\" trust pure\nlet x : String = join \"a\" \"b\"",
+        "foreign pure macro join = rust \"core::concat\"\nlet x : String = join \"a\" \"b\"",
         "foreign macro invocations require an explicit type annotation",
     );
     rejects(
-        "foreign macro join = rust \"core::concat\" trust pure\nforeign macro join = rust \"core::concat\" trust safe",
+        "foreign pure macro join = rust \"core::concat\"\nforeign safe macro join = rust \"core::concat\"",
         "duplicate foreign macro `join`",
     );
     rejects(
-        "let join = 1\nforeign macro join = rust \"core::concat\" trust pure",
+        "let join = 1\nforeign pure macro join = rust \"core::concat\"",
         "shadows a name already in scope",
     );
     rejects(
-        "open Core.IO\nforeign macro act = rust \"core::concat\" trust pure\nlet a = (act \"x\" : IO<Unit>)",
+        "open Core.IO\nforeign pure macro act = rust \"core::concat\"\nlet a = (act \"x\" : IO<Unit>)",
         "pure foreign macros must not produce a Core.IO.IO action",
     );
 }
@@ -386,5 +386,31 @@ fn environment_substitutions_prevent_overgeneralization() {
     rejects(
         "let bad f = let x = f () in let a = x 1 in x true",
         "type mismatch",
+    );
+}
+#[test]
+fn tests_are_private_named_unit_or_unit_action_bodies() {
+    assert_eq!(
+        types(
+            "let earlier = 1\ntest earlier = if earlier = 1 then () else ()\nlet later = earlier"
+        ),
+        ["I32", "I32"],
+    );
+    rejects("test same = ()\ntest same = ()", "duplicate test `same`");
+    rejects(
+        "test unfinished = true",
+        "test body must return Unit or IO<Unit>",
+    );
+    rejects(
+        "open Core.IO\ntest unfinished = pure true",
+        "test body must return Unit or IO<Unit>",
+    );
+    rejects(
+        "test helper = ()\nlet result = helper",
+        "unbound value `helper`",
+    );
+    rejects(
+        "test ordered = later\nlet later = ()",
+        "unbound value `later`",
     );
 }

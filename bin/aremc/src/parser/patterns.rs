@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn pattern(&mut self) -> Result<Pattern, ParseError> {
         let mut pattern = self.pattern_atom()?;
         if self.starts_pattern_atom() {

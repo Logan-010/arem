@@ -306,6 +306,9 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
   `unsafe` block, `pure` + `IO` annotations rejected; executable and library
   (std/no_std) emission covered by `tests/rust_bridges.rs` and
   `tests/foreign_macros.rs`.
+- [x] Move macro trust into the declaration prefix (`foreign pure/safe/unsafe macro`).
+- [x] Add module-level `test` declarations and emit isolated Rust unit tests for
+  `Unit` and `IO<Unit>` bodies in both backends.
 - [x] Extend native lowering to polymorphism, higher-order functions, and partial applications.
 - [x] Add native typed executable specialization for nonrecursive functions, higher-order values, and concrete partial applications.
 - [x] Implement strict top-level value initialization and the IO executable entry point.
@@ -350,7 +353,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Document the source-defined replacement and explicit interoperability limits in docs/ffi.md.
 - [x] Extend single-constructor wrappers to algebraic variants and exhaustive matching.
 - [x] Extend foreign declarations to borrowing, methods, and generic layouts: `&T`/`&'a T` borrows in foreign signatures, Rust method paths as foreign targets, and optional generic headers (`foreign name<lifetime 'a, 'b> : ...`) whose names must exactly match the signature's free variables. A missing header keeps the v0.1 implicit-generalization behavior; trait/outlives bounds in foreign headers are rejected (rustc validates the actual Rust signature); `pure foreign` cannot have generic parameters. Library codegen splits lifetime/type parameters (lifetimes first). Tests: `executable.rs` `foreign_generic_headers_allow_lifetimes_and_type_parameters` and `foreign_generic_headers_reject_unresolved_or_bounded_parameters`, `codegen.rs` `generic_foreign_libraries_split_lifetime_and_type_parameters`, aremdoc declaration tests. Documented in docs/ffi.md.
-- [ ] Automatic dependency tooling for foreign Rust targets — deferred aremgo proposal, section 5.
+- [x] Resolve declared Rust dependencies for foreign targets through `aremgo` and Cargo (section 5).
 
 ### Direct implementations, implicit Prelude, and explicit exports
 
@@ -562,20 +565,16 @@ does not enable no_std executable emission.
 
 ## 5. Project tooling (`aremgo`)
 
-### Deferred proposal: executable project workflow
+### Executable project workflow
 
-- [ ] Confirm the initial manifest, project layout, and command scope with the user.
-- [ ] Implement safe `aremgo new` scaffolding without overwriting existing paths.
-- [ ] Discover and validate project manifests independently of the process directory.
-- [ ] Add `check`, Cargo-backed `build`, and `run` with propagated failure status.
-- [ ] Keep generated Rust/Cargo artifacts isolated from user-owned sources.
-- [ ] Test scaffolding, malformed manifests, subprocess failures, and real build/run workflows.
-- [ ] Document the workflow and verify workspace tests and linting.
-
-- [ ] Specify a project manifest and dependency model.
-- [ ] Scaffold projects without overwriting existing files.
-- [ ] Add build, run, and test workflows backed by Cargo.
-- [ ] Test generated layouts, failure cases, and the full build pipeline.
+- [x] Define `Aremgo.toml`, `Aremgo.lock`, and the `src/Main.arem` executable layout.
+- [x] Scaffold new projects without overwriting an existing path; discover and validate the nearest manifest from subdirectories.
+- [x] Resolve and pin transitive Arem Git dependencies with package-local import aliases; forward declared Rust dependencies to Cargo.
+- [x] Add `check`, `build`, and `run` with propagated failure status and isolate generated artifacts under `target/aremgo`.
+- [x] Test scaffolding, malformed manifests, subprocess failures, real build/run workflows, and lockfile reuse after an upstream branch moves.
+- [x] Document the manifest, dependency rules, and commands in [README.md](README.md#executable-programs).
+- [x] Run Arem unit tests and discovered `tests/*.arem` integration targets
+  with `aremgo test`, including test filters and failure status.
 
 ## 6. Formatter (`aremfmt`)
 

@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn type_expression(&mut self) -> Result<Type, ParseError> {
         let argument = self.type_product()?;
         if self.eat(&TokenKind::Arrow) {

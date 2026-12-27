@@ -2,7 +2,7 @@
 
 use super::*;
 
-impl Parser {
+impl Parser<'_> {
     pub(super) fn module(mut self) -> Result<Module, ParseError> {
         let mut items = Vec::new();
         while self.peek().is_some() {
@@ -68,6 +68,24 @@ impl Parser {
                 }
                 bindings[0].span.start = item_start;
                 items.push(Item::Let(bindings));
+            } else if matches!(self.peek(), Some(TokenKind::Identifier(word)) if word == "test") {
+                self.bump()?;
+                let name = self.identifier()?;
+                if name.contains('\'')
+                    || matches!(name.as_str(), "self" | "Self" | "super" | "crate")
+                {
+                    return Err(self.error("test name must be a Rust-compatible identifier"));
+                }
+                self.expect(&TokenKind::Equal, "= after test name")?;
+                let body = self.expression(0)?;
+                items.push(Item::Test(crate::syntax::TestDeclaration {
+                    name,
+                    span: Span {
+                        start: item_start,
+                        end: body.span.end,
+                    },
+                    body,
+                }));
             } else if matches!(self.peek(), Some(TokenKind::Type | TokenKind::Opaque)) {
                 let mut declaration = self.type_declaration(false)?;
                 declaration.public = public;
@@ -76,65 +94,29 @@ impl Parser {
             } else if self.peek() == Some(&TokenKind::Foreign) {
                 self.bump()?;
                 let start = item_start;
-                if self.peek() == Some(&TokenKind::Type) {
-                    if pure_foreign {
-                        return Err(self.error("foreign types do not take a purity declaration"));
+                let macro_keyword = |token: &TokenKind| matches!(token, TokenKind::Identifier(name) if name == "macro");
+                let next = self.tokens.get(self.cursor + 1).map(|token| &token.kind);
+                let trust = match self.peek() {
+                    Some(TokenKind::Identifier(word)) if word == "pure" => Some(MacroTrust::Pure),
+                    Some(TokenKind::Identifier(word)) if word == "safe" => Some(MacroTrust::Safe),
+                    Some(TokenKind::Unsafe) => Some(MacroTrust::Unsafe),
+                    _ => None,
+                };
+                if self.peek().is_some_and(macro_keyword)
+                    || next.is_some_and(macro_keyword) && trust.is_some()
+                {
+                    let trust = trust.ok_or_else(|| self.error(
+                        "foreign macros require `foreign pure macro`, `foreign safe macro`, or `foreign unsafe macro`",
+                    ))?;
+                    if pure_foreign || public {
+                        return Err(self.error("foreign macros are module-local and take only one trust modifier after `foreign`"));
                     }
-                    let mut declaration = self.type_declaration(true)?;
-                    declaration.public = public;
-                    declaration.span.start = start;
-                    items.push(Item::Type(declaration));
-                } else if self.peek().is_some_and(
-                    |token| matches!(token, TokenKind::Identifier(name) if name == "macro"),
-                ) {
-                    if pure_foreign {
-                        return Err(self.error(
-                            "foreign macros declare their trust level; a purity declaration is not allowed",
-                        ));
-                    }
-                    if public {
-                        return Err(
-                            self.error("foreign macros cannot be public; they are module-local")
-                        );
-                    }
-                    self.bump()?;
-                    let start = item_start;
+                    self.bump()?; // trust modifier
+                    self.bump()?; // macro
                     let name = self.identifier()?;
                     self.expect(&TokenKind::Equal, "= before Rust macro path")?;
                     self.expect(&TokenKind::Rust, "rust")?;
                     let rust = self.string_literal()?;
-                    if !matches!(
-                        self.peek(),
-                        Some(TokenKind::Identifier(word)) if word == "trust"
-                    ) {
-                        return Err(self.error(
-                            "foreign macros must declare their trust level with trust pure, trust safe, or trust unsafe",
-                        ));
-                    }
-                    self.bump()?;
-                    let trust = if self.eat(&TokenKind::Unsafe) {
-                        MacroTrust::Unsafe
-                    } else if let Some(TokenKind::Identifier(word)) = self.peek() {
-                        match word.as_str() {
-                            "pure" => {
-                                self.bump()?;
-                                MacroTrust::Pure
-                            }
-                            "safe" => {
-                                self.bump()?;
-                                MacroTrust::Safe
-                            }
-                            _ => {
-                                return Err(self.error(
-                                    "expected trust level pure, safe, or unsafe after the trust keyword",
-                                ))
-                            }
-                        }
-                    } else {
-                        return Err(self.error(
-                            "expected trust level pure, safe, or unsafe after the trust keyword",
-                        ));
-                    };
                     items.push(Item::ForeignMacro(ForeignMacroDeclaration {
                         name,
                         rust,
@@ -144,6 +126,14 @@ impl Parser {
                             end: self.previous_end(),
                         },
                     }));
+                } else if self.peek() == Some(&TokenKind::Type) {
+                    if pure_foreign {
+                        return Err(self.error("foreign types do not take a purity declaration"));
+                    }
+                    let mut declaration = self.type_declaration(true)?;
+                    declaration.public = public;
+                    declaration.span.start = start;
+                    items.push(Item::Type(declaration));
                 } else {
                     if self.peek() == Some(&TokenKind::Trait) {
                         return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));

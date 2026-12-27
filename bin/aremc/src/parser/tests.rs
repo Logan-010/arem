@@ -244,7 +244,7 @@ fn foreign_macros_record_declared_trust() {
         ("safe", MacroTrust::Safe),
         ("unsafe", MacroTrust::Unsafe),
     ] {
-        let source = format!("foreign macro join = rust \"core::concat\" trust {trust}");
+        let source = format!("foreign {trust} macro join = rust \"core::concat\"");
         let module = parse(&source).unwrap();
         let Item::ForeignMacro(declaration) = &module.items[0] else {
             panic!("{source}")
@@ -252,20 +252,28 @@ fn foreign_macros_record_declared_trust() {
         assert_eq!(declaration.name, "join");
         assert_eq!(declaration.rust, "core::concat");
         assert_eq!(declaration.trust, expected);
-        assert!(
-            source[declaration.span.start..declaration.span.end]
-                .ends_with(&format!("trust {trust}"))
-        );
+        assert_eq!(source[declaration.span.start..declaration.span.end], source);
     }
     for source in [
         "foreign macro join = rust \"core::concat\"",
-        "foreign macro join = rust \"core::concat\" trust",
-        "foreign macro join = rust \"core::concat\" trust internal",
-        "pub foreign macro join = rust \"core::concat\" trust pure",
-        "pure foreign macro join = rust \"core::concat\" trust pure",
+        "foreign macro join = rust \"core::concat\" trust pure",
+        "foreign internal macro join = rust \"core::concat\"",
+        "pub foreign pure macro join = rust \"core::concat\"",
+        "pure foreign macro join = rust \"core::concat\"",
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn test_headers_do_not_reserve_the_value_name() {
+    let source = "let test value = value\nlet compare value = test value = 1\n\
+                  test first = ();; test second = ()";
+    let module = parse(source).unwrap();
+    assert!(matches!(&module.items[0], Item::Let(bindings) if bindings[0].name == "test"));
+    assert!(matches!(&module.items[1], Item::Let(bindings) if bindings[0].name == "compare"));
+    assert!(matches!(&module.items[2], Item::Test(test) if test.name == "first"));
+    assert!(matches!(&module.items[3], Item::Test(test) if test.name == "second"));
 }
 
 #[test]

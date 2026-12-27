@@ -1,5 +1,6 @@
 // Hosted support used by Std.IO.
 use std::io::{self, Write};
+use std::string::String;
 
 pub fn write_line(message: String) -> io::Result<()> {
     let mut output = io::stdout().lock();

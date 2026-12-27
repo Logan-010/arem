@@ -1,0 +1,317 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn aremgo(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_aremgo"))
+        .current_dir(dir)
+        // The only non-path sources in these fixtures are local file:// Git repositories.
+        .env("CARGO_NET_OFFLINE", "false")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn succeeds(output: Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn write(dir: &Path, path: &str, contents: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    succeeds(
+        Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=Aremgo Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap(),
+    )
+    .trim()
+    .into()
+}
+
+#[test]
+fn scaffold_check_build_and_run_from_a_nested_directory() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    succeeds(aremgo(dir, &["new", "hello-world"]));
+    let root = dir.join("hello-world");
+    let manifest = fs::read(root.join("Aremgo.toml")).unwrap();
+    assert!(!aremgo(dir, &["new", "hello-world"]).status.success());
+    assert_eq!(fs::read(root.join("Aremgo.toml")).unwrap(), manifest);
+    let nested = root.join("src");
+    succeeds(aremgo(&nested, &["check"]));
+    let lock = fs::read(root.join("Aremgo.lock")).unwrap();
+    succeeds(aremgo(&nested, &["build"]));
+    assert_eq!(succeeds(aremgo(&nested, &["run"])), "Hello, Arem!\n");
+    assert_eq!(fs::read(root.join("Aremgo.lock")).unwrap(), lock);
+    assert!(!root.join("Cargo.toml").exists());
+    assert!(!root.join("Cargo.lock").exists());
+    assert!(root.join("target/aremgo/cargo/src/main.rs").is_file());
+}
+
+#[test]
+fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    let leaf = dir.join("leaf");
+    write(&leaf, "Aremgo.toml", "[package]\nname = 'leaf'\n");
+    write(
+        &leaf,
+        "src/Text.arem",
+        "pub let text (_ : Unit) = \"pinned\"\n",
+    );
+    git(&leaf, &["init", "-q", "-b", "stable"]);
+    git(&leaf, &["add", "."]);
+    git(&leaf, &["commit", "-qm", "original"]);
+    let original = git(&leaf, &["rev-parse", "HEAD"]);
+
+    let middle = dir.join("middle");
+    write(
+        &middle,
+        "Aremgo.toml",
+        &format!(
+            "[package]\nname = 'middle'\n[dependencies]\nLeaf = {{ git = 'file://{}', branch = 'stable' }}\n[rust-dependencies]\nhelper = {{ path = 'helper' }}\n",
+            leaf.display()
+        ),
+    );
+    write(
+        &middle,
+        "src/Text.arem",
+        "open Leaf.Text\nopen Local (combine)\npub let message (_ : Unit) = combine (text ())\n",
+    );
+    write(
+        &middle,
+        "src/Local.arem",
+        "open Core.IO\npub foreign combine : String -> IO<String> = rust \"helper::combine\"\n",
+    );
+    write(
+        &middle,
+        "helper/Cargo.toml",
+        "[package]\nname = 'helper'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &middle,
+        "helper/src/lib.rs",
+        "pub fn combine(mut text: String) -> String { text.push_str(\" + Rust\"); text }\n",
+    );
+    git(&middle, &["init", "-q", "-b", "main"]);
+    git(&middle, &["add", "."]);
+    git(&middle, &["commit", "-qm", "middle"]);
+    git(&middle, &["tag", "v1"]);
+    let middle_commit = git(&middle, &["rev-parse", "HEAD"]);
+
+    succeeds(aremgo(dir, &["new", "app"]));
+    let app = dir.join("app");
+    write(
+        &app,
+        "Aremgo.toml",
+        &format!(
+            "[package]\nname = 'app'\n[dependencies]\nMiddle = {{ git = 'file://{}', tag = 'v1' }}\n[rust-dependencies]\ncli_args = {{ package = 'cli-helper', git = 'file://{}', branch = 'stable' }}\n",
+            middle.display(),
+            dir.join("cli_args").display()
+        ),
+    );
+    let cli_args = dir.join("cli_args");
+    write(
+        &cli_args,
+        "Cargo.toml",
+        "[package]\nname = 'cli-helper'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &cli_args,
+        "src/lib.rs",
+        "pub fn suffix(mut text: String) -> String { text += &std::env::args().nth(1).unwrap(); text }\n",
+    );
+    git(&cli_args, &["init", "-q", "-b", "stable"]);
+    git(&cli_args, &["add", "."]);
+    git(&cli_args, &["commit", "-qm", "Rust Git dependency"]);
+    let rust_commit = git(&cli_args, &["rev-parse", "HEAD"]);
+    let source = "open Middle.Text\nopen Core.IO\nopen Std.IO (print_line_or_panic)\nforeign suffix : String -> IO<String> = rust \"cli_args::suffix\"\nlet main = let* text = message () in let* line = suffix text in print_line_or_panic line\n";
+    write(&app, "src/Main.arem", source);
+    assert_eq!(
+        succeeds(aremgo(&app, &["run", "--", " + args"])),
+        "pinned + Rust + args\n"
+    );
+    let lock = fs::read_to_string(app.join("Aremgo.lock")).unwrap();
+    for item in [
+        &original,
+        &middle_commit,
+        &rust_commit,
+        "helper",
+        "cli-helper",
+    ] {
+        assert!(lock.contains(item), "{lock}");
+    }
+    write(
+        &leaf,
+        "src/Text.arem",
+        "pub let text (_ : Unit) = \"new\"\n",
+    );
+    git(&leaf, &["commit", "-qam", "move branch"]);
+    fs::remove_dir_all(app.join("target/aremgo/git")).unwrap();
+    assert_eq!(
+        succeeds(aremgo(&app, &["run", "--", " + args"])),
+        "pinned + Rust + args\n"
+    );
+    assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
+    write(
+        &app,
+        "tests/dependencies.arem",
+        "open Middle.Text\nopen Core.IO\n\
+         foreign pure macro eq = rust \"core::assert_eq\"\n\
+         test imports_dependencies = let* text = message () in pure (eq text \"pinned + Rust\" : Unit)\n",
+    );
+    let stdout = succeeds(aremgo(&app, &["test"]));
+    assert!(
+        stdout.contains("test imports_dependencies ... ok"),
+        "{stdout}"
+    );
+    assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
+    write(&app, "src/Main.arem", &format!("open Leaf.Text\n{source}"));
+    let error = aremgo(&app, &["check"]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("cannot load module `Leaf.Text`"));
+}
+
+#[test]
+fn runs_named_tests_without_a_main_and_propagates_test_failure() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    succeeds(aremgo(dir, &["new", "app"]));
+    let root = dir.join("app");
+    write(
+        &root,
+        "src/Main.arem",
+        "foreign pure macro assert_eq = rust \"core::assert_eq\"\n\
+         test passes = (assert_eq (40 + 2) 42 : Unit)\n\
+         test fails = (assert_eq 0 1 : Unit)\n",
+    );
+    let stdout = succeeds(aremgo(&root.join("src"), &["test", "--", "passes"]));
+    assert!(stdout.contains("::tests::passes ... ok"), "{stdout}");
+    assert!(root.join("Aremgo.lock").is_file());
+
+    let output = aremgo(&root, &["test", "--", "fails"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("::tests::fails ... FAILED"));
+}
+
+#[test]
+fn runs_unit_and_integration_tests_as_separate_cargo_targets() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    succeeds(aremgo(dir, &["new", "app"]));
+    let root = dir.join("app");
+    write(
+        &root,
+        "src/Main.arem",
+        "open Arithmetic\n\
+         test unit_here = if answer () = 42 then () else ()\n",
+    );
+    write(
+        &root,
+        "src/Arithmetic.arem",
+        "pub let answer (_ : Unit) = 42\ntest arithmetic_unit = ()\n",
+    );
+    write(
+        &root,
+        "tests/Common/Helpers.arem",
+        "pub let expected (_ : Unit) = 42\ntest helper_only = ()\n",
+    );
+    write(
+        &root,
+        "tests/answer.arem",
+        "open Arithmetic\nopen Common.Helpers\n\
+         foreign pure macro eq = rust \"core::assert_eq\"\n\
+         test checks_answer = (eq (answer ()) (expected ()) : Unit)\n",
+    );
+    write(&root, "tests/another.arem", "test checks_another_file = ()");
+    write(&root, "tests/fixture.txt", "ordinary fixture contents");
+    let stdout = succeeds(aremgo(&root.join("tests"), &["test"]));
+    for name in [
+        "unit_here",
+        "arithmetic_unit",
+        "checks_answer",
+        "checks_another_file",
+    ] {
+        assert_eq!(
+            stdout.matches(&format!("{name} ... ok")).count(),
+            1,
+            "{stdout}"
+        );
+    }
+    assert!(!stdout.contains("helper_only"), "{stdout}");
+    let generated = root.join("target/aremgo/cargo/integration-tests/answer.rs");
+    let rust = fs::read_to_string(generated).unwrap();
+    assert!(rust.contains("#[test]\nfn r#checks_answer()"), "{rust}");
+    assert!(!rust.contains("mod tests"), "{rust}");
+
+    write(
+        &root,
+        "tests/another.arem",
+        "foreign pure macro eq = rust \"core::assert_eq\"\ntest integration_fails = (eq 0 1 : Unit)",
+    );
+    let output = aremgo(&root, &["test", "--", "integration_fails"]);
+    assert!(!output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("test integration_fails ... FAILED"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("unit_here"), "{stdout}");
+
+    fs::remove_file(root.join("tests/another.arem")).unwrap();
+    let stdout = succeeds(aremgo(&root, &["test"]));
+    assert!(!stdout.contains("integration_fails"), "{stdout}");
+    assert!(stdout.contains("test checks_answer ... ok"), "{stdout}");
+}
+
+#[test]
+fn failures_keep_the_lock_and_propagate_cargo_and_program_status() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    succeeds(aremgo(dir, &["new", "app"]));
+    let app = dir.join("app");
+    succeeds(aremgo(&app, &["check"]));
+    let lock_path = app.join("Aremgo.lock");
+    let lock = fs::read(&lock_path).unwrap();
+    write(
+        &app,
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[dependencies]\nBad = { git = 'unused', branch = 'main', tag = 'v1' }\n",
+    );
+    let error = aremgo(&app, &["check"]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("at most one"));
+    assert_eq!(fs::read(&lock_path).unwrap(), lock);
+
+    write(
+        &app,
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[rust-dependencies]\nthis-crate-does-not-exist = { path = 'missing' }\n",
+    );
+    write(&app, "missing/Cargo.toml", "invalid cargo manifest");
+    let error = aremgo(&app, &["build"]);
+    assert_eq!(error.status.code(), Some(101), "{error:?}");
+    assert_eq!(fs::read(&lock_path).unwrap(), lock);
+
+    write(&app, "Aremgo.toml", "[package]\nname = 'app'\n");
+    write(
+        &app,
+        "src/Main.arem",
+        "open Core.IO\nforeign stop : I32 -> IO<Unit> = rust \"std::process::exit\"\nlet main = stop 23\n",
+    );
+    let output = aremgo(&app, &["run"]);
+    assert_eq!(output.status.code(), Some(23), "{output:?}");
+}

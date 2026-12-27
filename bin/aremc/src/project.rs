@@ -95,6 +95,32 @@ pub fn check_file(
     Ok(CheckedProject { project, modules })
 }
 
+/// Check an executable project with package-local import scopes. Each outer
+/// key is a canonical package source root; inner keys map its direct dependency
+/// aliases to canonical source roots.
+pub fn check_package(
+    entry: &Path,
+    source_root: &Path,
+    imports: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+) -> Result<CheckedProject, ProjectError> {
+    let project = load_with_imports(entry, Some(source_root), imports, None)?;
+    let modules = crate::infer::check_project(&project)?;
+    Ok(CheckedProject { project, modules })
+}
+
+/// Check a separate test crate. Its modules may import helpers from the
+/// canonical test root as well as the project's normal modules and dependencies.
+pub fn check_integration_test(
+    entry: &Path,
+    source_root: &Path,
+    test_root: &Path,
+    imports: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+) -> Result<CheckedProject, ProjectError> {
+    let project = load_with_imports(entry, Some(source_root), imports, Some(test_root))?;
+    let modules = crate::infer::check_project(&project)?;
+    Ok(CheckedProject { project, modules })
+}
+
 /// Check a bundled Core module and its dependencies under their canonical names,
 /// without reading project sources or requiring a standard-library installation.
 pub fn check_core(name: &[String]) -> Result<CheckedProject, ProjectError> {
@@ -117,6 +143,8 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
     })?;
     let entry = PathBuf::from(core.path);
     let mut loader = Loader {
+        imports: &BTreeMap::new(),
+        test_root: None,
         root: PathBuf::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
@@ -138,6 +166,15 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
 /// directory or the directory of each importer. Child imports need no parent file.
 /// Core, Alloc and Std imports resolve to bundled sources instead of this root.
 pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, ProjectError> {
+    load_with_imports(entry, source_root, &BTreeMap::new(), None)
+}
+
+fn load_with_imports(
+    entry: &Path,
+    source_root: Option<&Path>,
+    imports: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    test_root: Option<&Path>,
+) -> Result<Project, ProjectError> {
     if entry
         .extension()
         .is_none_or(|extension| extension != "arem")
@@ -160,6 +197,8 @@ pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, Project
         return Err(file_error(&root, "source root must be a directory"));
     }
     let mut loader = Loader {
+        imports,
+        test_root,
         root,
         modules: BTreeMap::new(),
         order: Vec::new(),
@@ -175,7 +214,9 @@ pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, Project
     })
 }
 
-struct Loader {
+struct Loader<'a> {
+    imports: &'a BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
+    test_root: Option<&'a Path>,
     root: PathBuf,
     modules: BTreeMap<PathBuf, SourceModule>,
     order: Vec<PathBuf>,
@@ -188,6 +229,8 @@ struct Loader {
 pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> {
     let entry = PathBuf::from("Standalone.arem");
     let mut loader = Loader {
+        imports: &BTreeMap::new(),
+        test_root: None,
         root: PathBuf::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
@@ -207,7 +250,7 @@ pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> 
     Ok(checked.remove(&entry).expect("checked standalone module"))
 }
 
-impl Loader {
+impl Loader<'_> {
     fn load_module(&mut self, path: &Path) -> Result<(), ProjectError> {
         if self.modules.contains_key(path) {
             return Ok(());
@@ -331,12 +374,37 @@ impl Loader {
                         message: "bundled Core modules cannot import project modules".into(),
                     }));
                 }
-                let mut target = self.root.clone();
-                for component in logical_path {
-                    target.push(component);
+                let (root, components, test_root) = self.import_location(path, logical_path);
+                if components.is_empty() {
+                    return Err(module.error(Diagnostic {
+                        span: *span,
+                        message: format!(
+                            "dependency alias `{}` must be followed by a module name",
+                            logical_path[0]
+                        ),
+                    }));
                 }
-                target.set_extension("arem");
-                let canonical = fs::canonicalize(&target).map_err(|error| {
+                let candidate = |root: &Path| {
+                    let mut target = root.to_owned();
+                    target.extend(components);
+                    target.with_extension("arem")
+                };
+                let mut target = candidate(root);
+                let (root, resolved) = if let Some(test_root) = test_root {
+                    let test_target = candidate(test_root);
+                    match fs::canonicalize(&test_target) {
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            (root, fs::canonicalize(&target))
+                        }
+                        resolved => {
+                            target = test_target;
+                            (test_root, resolved)
+                        }
+                    }
+                } else {
+                    (root, fs::canonicalize(&target))
+                };
+                let canonical = resolved.map_err(|error| {
                     module.error(Diagnostic {
                         span: *span,
                         message: format!(
@@ -346,7 +414,7 @@ impl Loader {
                         ),
                     })
                 })?;
-                if !canonical.starts_with(&self.root) {
+                if !canonical.starts_with(root) {
                     return Err(module.error(Diagnostic {
                         span: *span,
                         message: format!(
@@ -379,6 +447,28 @@ impl Loader {
         Ok(())
     }
 
+    fn import_location<'a, 'b>(
+        &'a self,
+        importer: &Path,
+        logical: &'b [String],
+    ) -> (&'a Path, &'b [String], Option<&'a Path>) {
+        let test_root = self.test_root.filter(|root| importer.starts_with(root));
+        let scope = if test_root.is_some() {
+            self.imports.get_key_value(&self.root)
+        } else {
+            importer
+                .ancestors()
+                .find_map(|path| self.imports.get_key_value(path))
+        };
+        if let Some((root, dependencies)) = scope {
+            if let Some(dependency) = dependencies.get(&logical[0]) {
+                return (dependency, &logical[1..], None);
+            }
+            return (root, logical, test_root);
+        }
+        (&self.root, logical, test_root)
+    }
+
     fn relative_name(&self, path: &Path) -> String {
         path.strip_prefix(&self.root)
             .unwrap_or(path)
@@ -401,6 +491,8 @@ mod portability_tests {
             "unopen Core.Prelude\nforeign write : String -> Unit = rust \"__arem::write_line\"",
         ] {
             let mut loader = Loader {
+                imports: &BTreeMap::new(),
+                test_root: None,
                 root: PathBuf::new(),
                 modules: BTreeMap::new(),
                 order: Vec::new(),
@@ -425,6 +517,8 @@ mod portability_tests {
             "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
         ] {
             let mut loader = Loader {
+                imports: &BTreeMap::new(),
+                test_root: None,
                 root: PathBuf::new(),
                 modules: BTreeMap::new(),
                 order: Vec::new(),

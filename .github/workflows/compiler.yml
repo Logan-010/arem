@@ -25,3 +25,9 @@ jobs:
         run: cargo test --locked --workspace
       - name: Patch whitespace
         run: git diff --check
+      - name: Installed project tooling and lockfile replay
+        run: |
+          cargo install --locked --path bin/aremc --root "$RUNNER_TEMP/arem-release"
+          cargo install --locked --path bin/aremgo --root "$RUNNER_TEMP/arem-release"
+          bash bin/aremgo/tests/release-smoke.sh \
+            "$RUNNER_TEMP/arem-release/bin/aremc" "$RUNNER_TEMP/arem-release/bin/aremgo"

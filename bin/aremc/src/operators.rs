@@ -116,6 +116,7 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
                     binding(value, &mut modules);
                 }
             }
+            Item::Test(test) => expression(&test.body, &mut modules),
             Item::Impl(implementation) => {
                 for value in &implementation.methods {
                     binding(value, &mut modules);

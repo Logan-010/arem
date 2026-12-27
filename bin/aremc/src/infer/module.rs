@@ -23,6 +23,7 @@ impl Inferencer {
         let mut import_values = BTreeMap::new();
         let mut owners = BTreeMap::new();
         let mut opened = BTreeSet::new();
+        let mut tests = BTreeSet::new();
         for (index, item) in module.items.iter().enumerate() {
             match item {
                 Item::Open { .. } | Item::Unopen { .. } => {
@@ -220,6 +221,38 @@ impl Inferencer {
                     for constructor in &declaration.constructors {
                         owners.remove(&(0, constructor.name.clone()));
                     }
+                }
+                Item::Test(test) => {
+                    if !tests.insert(&test.name) {
+                        return Err(
+                            self.error(test.span, format!("duplicate test `{}`", test.name))
+                        );
+                    }
+                    let ty = self.expression(
+                        &environment,
+                        &test.body,
+                        &mut AnnotationVariables::default(),
+                    )?;
+                    let unit = Type::named("Unit");
+                    let expected = if matches!(self.resolve(&ty), Type::Named { name, .. } if name == crate::stdlib::IO_TYPE)
+                    {
+                        Type::Named {
+                            name: crate::stdlib::IO_TYPE.into(),
+                            arguments: vec![unit],
+                        }
+                    } else {
+                        unit
+                    };
+                    self.unify(&ty, &expected, test.body.span)
+                        .map_err(|error| {
+                            self.error(
+                                test.body.span,
+                                format!(
+                                    "test body must return Unit or IO<Unit>: {}",
+                                    error.message
+                                ),
+                            )
+                        })?;
                 }
                 Item::Foreign(declaration) => {
                     let ty = self.declare_foreign(declaration)?;

@@ -4,6 +4,15 @@ All notable changes to Arem are documented here. Arem follows
 [semantic versioning](https://semver.org) and keeps a changelog for every
 release. The `v0.1` line is the first public compiler release.
 
+## [Unreleased]
+
+- Foreign macro declarations now put `pure`, `safe`, or `unsafe` after
+  `foreign`, replacing the trailing `trust` clause.
+- Module-level `test name = expression` declarations compile to Rust unit
+  tests and can be run with `aremgo test`.
+- `aremgo test` also discovers `tests/*.arem` as separate Cargo integration
+  test targets using the same `test` declarations.
+
 ## [0.1.0] - 2026-12-26
 
 First release of the Arem compiler (`aremc`). Arem is a purely functional,

@@ -42,15 +42,15 @@ pub fn parse(source: &str) -> Result<Module, ParseError> {
     Parser {
         tokens: lex(source)?,
         cursor: 0,
-        source_len: source.len(),
+        source,
     }
     .module()
 }
 
-struct Parser {
+struct Parser<'a> {
     tokens: Vec<Token>,
     cursor: usize,
-    source_len: usize,
+    source: &'a str,
 }
 
 mod items;
@@ -60,7 +60,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> Option<&TokenKind> {
         self.tokens.get(self.cursor).map(|token| &token.kind)
     }
@@ -68,8 +68,8 @@ impl Parser {
     fn position(&self) -> Span {
         self.tokens.get(self.cursor).map_or(
             Span {
-                start: self.source_len,
-                end: self.source_len,
+                start: self.source.len(),
+                end: self.source.len(),
             },
             |token| token.span,
         )
@@ -134,6 +134,13 @@ impl Parser {
     fn expression(&mut self, minimum: u8) -> Result<Expr, ParseError> {
         let mut left = self.prefix()?;
         loop {
+            // `test` is still an ordinary value name. Only a declaration
+            // header on the next line can end an expression without `;;`.
+            if self.test_header()
+                && self.source[self.previous_end()..self.position().start].contains('\n')
+            {
+                break;
+            }
             // Function application binds more tightly than infix operators.
             if minimum <= 90
                 && (self.starts_atom() || self.peek() == Some(&TokenKind::Operator("&".into())))
@@ -182,6 +189,13 @@ impl Parser {
             };
         }
         Ok(left)
+    }
+
+    fn test_header(&self) -> bool {
+        matches!(self.tokens.get(self.cursor..self.cursor + 3), Some([keyword, name, equal])
+            if matches!(&keyword.kind, TokenKind::Identifier(word) if word == "test")
+                && matches!(name.kind, TokenKind::Identifier(_))
+                && equal.kind == TokenKind::Equal)
     }
 
     fn starts_atom(&self) -> bool {

@@ -72,12 +72,78 @@ The workspace contains five binary crates under `bin/`:
 The compiler can parse and type-check a pure subset across source modules and
 emit native Rust libraries with generic functions and native Fn/FnOnce callback parameters, records, enums,
 matching, and regular recursive data types. `aremdoc` can
-generate documentation for the supported syntax subset; `aremgo`, `aremfmt`, and
+generate documentation for the supported syntax subset; `aremfmt` and
 `aremlsp` are currently placeholders. An initial typed executable backend supports
 consuming, deferred console-output actions and Monad-dispatched `let*`. See
 [the language design](docs/language.md) for approved requirements and open questions.
 
 ### Executable programs
+
+Use `aremgo` to scaffold and build executable projects:
+
+```sh
+aremgo new hello
+cd hello
+aremgo check
+aremgo build
+aremgo run
+```
+
+Install the tool with `cargo install --path bin/aremgo --locked` from this
+repository. Running it requires Cargo; Arem Git dependencies also require Git.
+Commands find the nearest `Aremgo.toml` in the current directory or its
+ancestors. `check` type-checks Arem and runs Cargo's check on the generated Rust;
+`build` compiles it, and `run -- <args>...` runs the binary from the project root.
+The entry point is `src/Main.arem`. Generated Rust, Cargo files, and binaries
+are under `target/aremgo/`.
+
+Add a [unit test](docs/language.md#unit-tests) with `test name = expression`
+in `src/`, or put integration tests in `tests/*.arem` using the same syntax.
+`aremgo test` runs the unit tests and then each integration test file as a
+separate Cargo test target. Integration tests can import public project
+bindings and declared dependencies just like application code. To share
+helpers, put them in a subdirectory, such as `tests/Common/Helpers.arem`,
+and import them with `open Common.Helpers`; subdirectories aren't discovered
+as test targets. Test filters and harness options go after `--`, for example
+`aremgo test -- doubles_an_integer`.
+
+Declare dependencies in `Aremgo.toml`:
+
+```toml
+[package]
+name = "hello"
+version = "0.1.0"
+
+[dependencies]
+Greetings = { git = "https://example.com/greetings.git", tag = "v1.0.0" }
+
+[rust-dependencies]
+itoa = "1"
+```
+
+An Arem Git repository supplies an `Aremgo.toml` and a `src/` tree at its root.
+`open Greetings.Message` imports `src/Message.arem` from that repository. Each
+package has its own dependency aliases and resolves ordinary module imports
+from its own `src/`. Aliases take precedence over matching local module
+prefixes; `Core`, `Alloc`, and `Std` remain reserved. Git sources accept an
+optional `branch`, `tag`, or `rev`; omitting all three selects the repository's
+default `HEAD` on first resolution. Git submodules are not fetched.
+
+`[rust-dependencies]` uses Cargo syntax, including versions, feature flags,
+renames, Git sources, and path dependencies. Relative Rust dependency paths are
+relative to the declaring manifest; paths declared in a Git package must stay
+inside its checkout. Rust dependency declarations from the Arem dependency
+graph share one generated Cargo manifest and must agree when they use the same
+key. Refer to the Rust crate name explicitly in Arem
+[foreign declarations](docs/ffi.md).
+
+Commit `Aremgo.lock` for reproducible executable builds. It records the
+resolved Arem commits and Cargo's resolution. Successful commands reuse the
+pins and record any new resolution; a branch advancing upstream does not
+change its pin. To resolve all dependencies afresh, remove `Aremgo.lock` and
+run a project command again.
+
+#### Compiling a standalone source file
 
 ```ocaml
 open Core.IO
@@ -466,8 +532,8 @@ v0.1 is a first compiler release. Its bounded scope is defined by the
 
 - **Tree shaking** covers first-order functions only; generic specializations,
   types, traits, and executable initialization are not yet pruned.
-- **Foreign declarations** do not yet support borrowing, methods, or generic
-  layouts, and automatic dependency tooling is not implemented.
+- **Foreign dependencies** must be declared explicitly in
+  `[rust-dependencies]` for `aremgo` projects.
 - **Callables**: runtime-selected polymorphic callables, callable results with
   more than two stages, and IO nested inside data containers are not yet
   supported.

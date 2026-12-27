@@ -170,15 +170,16 @@ open rust Rayon.Prelude
 
 ### Rust macro invocation
 
-`foreign macro` declarations name a Rust macro with an explicit trust level:
+Foreign macro declarations name a Rust macro with an explicit trust level
+between `foreign` and `macro`:
 
 ```ocaml
-foreign macro assert_eq = rust "core::assert_eq" trust pure
+foreign pure macro assert_eq = rust "core::assert_eq"
 ```
 
 - The trust level is required: `pure`, `safe`, or `unsafe`. The compiler
   cannot see inside the expansion, so the declared level is the effect/trust
-  boundary; `trust unsafe` invocations expand inside an `unsafe` block.
+  boundary; `foreign unsafe macro` invocations expand inside an `unsafe` block.
 - The Rust path must be a `::`-separated identifier path. By design it names
   an std/core macro; the compiler validates the path shape, not its
   resolution.
@@ -193,6 +194,38 @@ foreign macro assert_eq = rust "core::assert_eq" trust pure
   macro as generated bindings (runtime values, not source tokens). A macro
   that repeats its arguments therefore cannot re-evaluate them, preserving
   Arem's single-evaluation contract.
+
+### Unit tests
+
+```ocaml
+foreign pure macro assert_eq = rust "core::assert_eq"
+
+let double n = n + n
+test doubles_an_integer = (assert_eq (double 21) 42 : Unit)
+```
+
+`test name = expression` is a module-level declaration. Its body can use
+earlier bindings and imports in scope, including private helpers. Test names
+must be Rust-compatible and unique within their module; they are not Arem
+values or exports. The body must return `Unit` or `IO<Unit>`. For `IO<Unit>`,
+the test harness runs the action; a panic fails the test.
+Start a test declaration on a new line or separate it with `;;`. Elsewhere,
+`test` remains available as a value name.
+
+The compiler checks test bodies and emits a separate `#[cfg(test)] mod tests`
+with `#[test]` functions for each reachable Arem module that declares tests.
+Each test initializes its dependencies and preceding module bindings anew. The
+tests are excluded from ordinary Rust builds. Run them with `aremgo test` (no
+`let main` required), or compile emitted Rust with `rustc --edition=2024 --test`.
+Tests use Rust's hosted test harness, including when the library itself is
+emitted with `--no-std`.
+
+With `aremgo test`, each direct `tests/*.arem` file is built as a separate
+integration test target. Its `test name = expression` declarations become
+top-level Rust `#[test]` functions. Imported modules expose their ordinary public
+bindings but don't contribute tests to that target. Integration test imports
+use the project's dependency aliases and look for local modules in `tests/`
+before `src/`; ordinary source modules continue to resolve imports from `src/`.
 
 ### Standard library
 

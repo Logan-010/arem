@@ -121,7 +121,7 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
     }
     let mut members = Vec::new();
     let (kind, title, signature, note) = match item {
-        Item::Open { .. } | Item::Unopen { .. } => return Vec::new(),
+        Item::Open { .. } | Item::Unopen { .. } | Item::Test(_) => return Vec::new(),
         Item::Let(_) => unreachable!("handled above"),
         Item::Type(declaration) => {
             let parameter_names = declaration
@@ -349,8 +349,8 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
                 "macro",
                 declaration.name.clone(),
                 format!(
-                    "foreign macro {} = rust {:?} trust {}",
-                    declaration.name, declaration.rust, trust
+                    "foreign {trust} macro {} = rust {:?}",
+                    declaration.name, declaration.rust
                 ),
                 "Module-local Rust macro bridge; every invocation requires an explicit type annotation and passes strictly bound arguments by value.",
             )
