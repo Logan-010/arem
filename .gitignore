@@ -1,4 +1,6 @@
 /target
+/Arem/*/target/
+/examples/*/target/
 /result
 /result-*
 note.txt

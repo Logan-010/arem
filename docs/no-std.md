@@ -20,9 +20,9 @@ let main : IO<Unit> =
 `Core.Prelude` opens `Core.IO` internally. Ordinary opens do not re-export names,
 so the Prelude's forwarding values remain `not`, `min`, `max`, `abs`, and
 `signum`; programs still open IO explicitly. Std is not implicitly imported.
-All three PascalCase namespaces are reserved. Core cannot import Alloc or Std;
-Alloc cannot import Std. Use `open Alloc.List` for boxed lists and
-`open Alloc.String` for owned String trait evidence.
+`Core`, `Alloc`, `Std`, and `Test` are reserved. Core can only import Core
+modules; Alloc can only import Core and Alloc modules. Use `open Alloc.List`
+for boxed lists and `open Alloc.String` for owned String trait evidence.
 
 ## Emit a no_std library
 

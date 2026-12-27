@@ -312,3 +312,29 @@ foreign convert<'a: Convert<I32, Out = I32>> : 'a -> IO<IO<Unit>> = rust "host::
                 (path
                   (identifier))))))))
     (string)))
+
+==================
+Rust type attributes and derive helpers
+==================
+
+#[rust("example::attribute", "some(tokens)")]
+#[derive("example::Derive", "core::fmt::Debug")]
+pub type Record = { #[rust("helper", "name = \"x\"")] pub value : I32 }
+type Variant = | #[rust("helper")] Empty
+
+---
+
+(source_file
+  (type_declaration
+    (rust_attribute (string) (string))
+    (derive_attribute (string) (string))
+    (identifier)
+    (record_type
+      (field_declaration
+        (rust_attribute (string) (string))
+        (identifier)
+        (type_name (path (identifier))))))
+  (type_declaration
+    (identifier)
+    (variant_list
+      (variant (rust_attribute (string)) (identifier)))))

@@ -73,6 +73,7 @@ pub struct ImportSelector {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeDeclaration {
+    pub rust_attributes: Vec<RustAttribute>,
     pub public: bool,
     pub name: String,
     pub name_span: Span,
@@ -89,6 +90,7 @@ pub struct TypeDeclaration {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldDeclaration {
+    pub rust_attributes: Vec<RustAttribute>,
     pub public: bool,
     pub name: String,
     pub ty: Type,
@@ -105,9 +107,53 @@ pub struct RecordField<T> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConstructorDeclaration {
+    pub rust_attributes: Vec<RustAttribute>,
     pub name: String,
     pub payload: Option<Type>,
     pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustAttribute {
+    pub span: Span,
+    pub kind: RustAttributeKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RustAttributeKind {
+    Derive(Vec<String>),
+    Attribute {
+        path: String,
+        /// Balanced, normalized Rust token stream inside the parentheses.
+        arguments: Option<String>,
+    },
+}
+
+impl RustAttribute {
+    pub(crate) fn paths(&self) -> &[String] {
+        match &self.kind {
+            RustAttributeKind::Derive(paths) => paths,
+            RustAttributeKind::Attribute { path, .. } => std::slice::from_ref(path),
+        }
+    }
+}
+
+impl TypeDeclaration {
+    pub(crate) fn all_rust_attributes(&self) -> impl Iterator<Item = &RustAttribute> {
+        self.rust_attributes
+            .iter()
+            .chain(
+                self.fields
+                    .iter()
+                    .flatten()
+                    .flat_map(|field| &field.rust_attributes),
+            )
+            .chain(
+                self.constructors
+                    .iter()
+                    .flat_map(|variant| &variant.rust_attributes),
+            )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

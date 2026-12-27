@@ -24,6 +24,7 @@ pub struct Package {
     pub name: String,
     #[serde(default = "default_version")]
     pub version: String,
+    pub bundle: Option<String>,
 }
 
 fn default_version() -> String {
@@ -71,8 +72,12 @@ impl Manifest {
         if !canonical(&path)?.starts_with(root) {
             return Err(format!("{} resolves outside the package", path.display()).into());
         }
-        let manifest: Self = toml::from_str(&read(&path)?)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Self::parse(&read(&path)?, &path)
+    }
+
+    pub(crate) fn parse(text: &str, path: &Path) -> Result<Self> {
+        let manifest: Self =
+            toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
         if !valid_package_name(&manifest.package.name) {
             return Err(format!(
                 "{}: invalid package name `{}`",
@@ -81,8 +86,29 @@ impl Manifest {
             )
             .into());
         }
+        if let Some(tier) = manifest.package.bundle.as_deref() {
+            if !aremc::stdlib::BUNDLED_TIERS.contains(&tier) {
+                return Err(format!("{}: unknown library tier `{tier}`", path.display()).into());
+            }
+            if !manifest.dependencies.is_empty()
+                || (tier != "Std" && !manifest.rust_dependencies.is_empty())
+            {
+                return Err(format!("{}: bundled libraries cannot declare Arem Git dependencies; only Std may declare external Rust crates", path.display()).into());
+            }
+            if manifest
+                .rust_dependencies
+                .values()
+                .any(|dependency| dependency.get("path").is_some())
+            {
+                return Err(format!(
+                    "{}: bundled Rust dependencies must use a registry or Git source",
+                    path.display()
+                )
+                .into());
+            }
+        }
         for (alias, spec) in &manifest.dependencies {
-            let valid = !matches!(alias.as_str(), "Core" | "Alloc" | "Std")
+            let valid = !aremc::stdlib::BUNDLED_TIERS.contains(&alias.as_str())
                 && alias
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || c == b'_')

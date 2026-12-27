@@ -62,6 +62,216 @@ fn scaffold_check_build_and_run_from_a_nested_directory() {
 }
 
 #[test]
+fn external_rust_macros_expand_in_aremgos_executable_and_native_library() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    write(
+        root,
+        "macros/Cargo.toml",
+        "[package]\nname = 'fixture-macros'\nversion = '0.1.0'\nedition = '2024'\n\
+         [dependencies]\nfixture-proc = { path = '../proc' }\n",
+    );
+    write(
+        root,
+        "macros/src/lib.rs",
+        "pub use fixture_proc::*;\n#[macro_export]\nmacro_rules! forty { () => { 40i32 }; }\n",
+    );
+    write(
+        root,
+        "proc/Cargo.toml",
+        "[package]\nname = 'fixture-proc'\nversion = '0.1.0'\nedition = '2024'\n\
+         [lib]\nproc-macro = true\n",
+    );
+    write(
+        root,
+        "proc/src/lib.rs",
+        r#"
+use proc_macro::TokenStream;
+
+#[proc_macro_derive(Verify, attributes(bridge))]
+pub fn verify(item: TokenStream) -> TokenStream {
+    assert!(item.to_string().contains("payload"), "missing derive helper attribute");
+    TokenStream::new()
+}
+
+#[proc_macro_attribute]
+pub fn checked(args: TokenStream, item: TokenStream) -> TokenStream {
+    assert_eq!(args.to_string(), "format(v1, [literal])");
+    item
+}
+
+#[proc_macro]
+pub fn is_default(args: TokenStream) -> TokenStream {
+    format!("{{ fn check<T: Default + PartialEq>(value: T) -> bool {{
+        value == T::default()
+    }} check({args}) }}").parse().unwrap()
+}
+"#,
+    );
+    let dependencies =
+        "[dependencies]\ndemo_macros = { package = 'fixture-macros', path = '../macros' }\n";
+    let app = root.join("app");
+    write(
+        &app,
+        "Aremgo.toml",
+        &format!(
+            "[package]\nname = 'app'\n{}",
+            dependencies.replace("[dependencies]", "[rust-dependencies]")
+        ),
+    );
+    write(
+        &app,
+        "src/Data.arem",
+        r#"
+#[rust("demo_macros::checked", "format(v1, [literal])")]
+#[derive("demo_macros::Verify", "core::default::Default", "core::cmp::PartialEq")]
+pub type Packet = { #[rust("bridge", "name = \"payload\"")] pub value : I32 }
+
+#[derive("demo_macros::Verify")]
+pub type Event = | #[rust("bridge", "name = \"payload\"")] Empty
+
+foreign pure macro is_default = rust "demo_macros::is_default"
+foreign pure macro forty = rust "demo_macros::forty"
+pub let validates (packet : Packet) = (is_default packet : Bool)
+pub let answer (_ : Unit) = (forty : I32) + 2
+"#,
+    );
+    write(
+        &app,
+        "src/Main.arem",
+        "open Data\nopen Std.IO (print_line_or_panic)\n\
+         let main = if validates { value = 0 } && answer () = 42 then \
+         print_line_or_panic \"external macros worked\" else print_line_or_panic \"wrong result\"",
+    );
+    succeeds(aremgo(&app, &["check"]));
+    assert_eq!(succeeds(aremgo(&app, &["run"])), "external macros worked\n");
+
+    let checked = aremc::project::check_file(&app.join("src/Data.arem"), None).unwrap();
+    let native = root.join("native");
+    write(
+        &native,
+        "Cargo.toml",
+        &format!("[package]\nname = 'native'\nversion = '0.1.0'\nedition = '2024'\n{dependencies}"),
+    );
+    write(
+        &native,
+        "src/lib.rs",
+        &aremc::codegen::emit_rust_no_std(&checked).unwrap(),
+    );
+    write(
+        &native,
+        "tests/consumer.rs",
+        "#[test]\nfn uses_expansions() {\n\
+         assert!(native::validates(native::Packet::default()));\n\
+         assert_eq!(native::answer(()), 42);\n}\n",
+    );
+    succeeds(
+        Command::new("cargo")
+            .current_dir(&native)
+            .args(["test", "--offline"])
+            .output()
+            .unwrap(),
+    );
+
+    let entry = app.join("src/Data.arem").canonicalize().unwrap();
+    let overlay = fs::read_to_string(&entry).unwrap().replacen(
+        "demo_macros::Verify",
+        "demo_macros::Missing",
+        1,
+    );
+    let document = aremgo::DocumentProject::load(&entry).unwrap();
+    let checked = document
+        .check(&[(entry.clone(), overlay.clone())].into())
+        .unwrap();
+    let generated = aremc::executable::emit_mapped_rust_check(&checked).unwrap();
+    let diagnostics = aremgo::RustWorkspace::default()
+        .check(&document, &generated)
+        .unwrap();
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic.message.contains("Missing")
+            && diagnostic.origin(&generated).is_some_and(|(path, span)| {
+                path == entry && overlay[span.start..span.end].contains("pub type Packet")
+            })
+    }));
+}
+
+#[test]
+fn std_project_vendors_rust_dependencies_for_an_offline_build_and_test() {
+    let temporary = tempfile::tempdir().unwrap();
+    let dir = temporary.path();
+    let upstream = dir.join("upstream");
+    write(
+        &upstream,
+        "Cargo.toml",
+        "[package]\nname = 'std-helper'\nversion = '0.1.0'\nedition = '2024'\n\
+         [dependencies]\nstd-leaf = { path = 'leaf' }\n",
+    );
+    write(
+        &upstream,
+        "src/lib.rs",
+        "pub fn answer() -> i32 { std_leaf::ANSWER }\n",
+    );
+    write(
+        &upstream,
+        "leaf/Cargo.toml",
+        "[package]\nname = 'std-leaf'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        &upstream,
+        "leaf/src/lib.rs",
+        "pub const ANSWER: i32 = 42;\n",
+    );
+    git(&upstream, &["init", "-q"]);
+    git(&upstream, &["add", "."]);
+    git(
+        &upstream,
+        &["commit", "-qm", "Rust dependency and its subcrate"],
+    );
+
+    let project = dir.join("Std");
+    write(
+        &project,
+        "Aremgo.toml",
+        &format!(
+            "[package]\nname = 'arem-std'\nbundle = 'Std'\n\
+             [rust-dependencies]\nstd-helper = {{ git = 'file://{}' }}\n",
+            upstream.display()
+        ),
+    );
+    write(&project, "src/Std.arem", "-- Namespace root\n");
+    write(
+        &project,
+        "src/Example/Rust.arem",
+        "open Core.IO\npub foreign answer : Unit -> IO<I32> = rust \"std_helper::answer\"\n",
+    );
+    write(
+        &project,
+        "tests/answer.arem",
+        "open Core.IO\nopen Std.Example.Rust\n\
+         foreign pure macro eq = rust \"core::assert_eq\"\n\
+         test uses_vendored_rust = let* n = answer () in pure (eq n 42 : Unit)\n",
+    );
+    let config = succeeds(aremgo(&project, &["vendor"]));
+    assert!(project.join("vendor/std-helper-0.1.0").is_dir());
+    assert!(project.join("vendor/std-leaf-0.1.0").is_dir());
+    write(&project, ".cargo/config.toml", &config);
+    fs::rename(&upstream, dir.join("unavailable")).unwrap();
+    let offline = |command| {
+        Command::new(env!("CARGO_BIN_EXE_aremgo"))
+            .current_dir(&project)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_HOME", dir.join("empty-cargo-home"))
+            .arg(command)
+            .output()
+            .unwrap()
+    };
+    let lock = fs::read(project.join("Aremgo.lock")).unwrap();
+    succeeds(offline("build"));
+    assert!(succeeds(offline("test")).contains("test uses_vendored_rust ... ok"));
+    assert_eq!(fs::read(project.join("Aremgo.lock")).unwrap(), lock);
+}
+
+#[test]
 fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies() {
     let temporary = tempfile::tempdir().unwrap();
     let dir = temporary.path();

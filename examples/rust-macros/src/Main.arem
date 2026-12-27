@@ -1,0 +1,17 @@
+open Std.IO (print_line_or_panic)
+
+foreign pure macro twice = rust "demo_macros::twice"
+foreign pure macro add_one = rust "demo_macros::add_one"
+foreign pure macro debug_string = rust "demo_macros::debug_string"
+foreign pure macro assert_eq = rust "core::assert_eq"
+
+-- This attribute proc macro adds Rust's Debug derive to the emitted record.
+#[rust ("demo_macros::debug_record")]
+type Reading = { value : I32 }
+
+let answer = (twice (add_one 20 : I32) : I32)
+let reading : Reading = { value = answer }
+
+let main = print_line_or_panic (debug_string reading : String)
+
+test external_macros_compute_the_answer = (assert_eq answer 42 : Unit)

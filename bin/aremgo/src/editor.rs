@@ -10,8 +10,8 @@ use aremc::project::{CheckedProject, ProjectError, Sources, check_sources};
 use serde::Deserialize;
 
 use crate::dependencies::{Resolution, source_root};
-use crate::manifest::{MANIFEST, Manifest};
-use crate::{Result, atomic_write, cargo};
+use crate::manifest::{MANIFEST, Manifest, Package};
+use crate::{Result, atomic_write, cargo, stdlib_vendor};
 
 pub struct DocumentProject {
     entry: PathBuf,
@@ -78,6 +78,7 @@ impl DocumentProject {
             source_root: package.map(|package| package.source.as_path()),
             test_root: package.and_then(|package| package.test_root.as_deref()),
             imports: package.map(|package| &package.resolution.imports),
+            bundle: package.and_then(|package| package.manifest.package.bundle.as_deref()),
         }
     }
 
@@ -86,7 +87,9 @@ impl DocumentProject {
         overlays: &BTreeMap<PathBuf, String>,
     ) -> std::result::Result<CheckedProject, ProjectError> {
         let check_main = self.package.as_ref().is_none_or(|package| {
-            package.test_root.is_some() || self.entry == package.source.join("Main.arem")
+            package.test_root.is_some()
+                || (package.manifest.package.bundle.is_none()
+                    && self.entry == package.source.join("Main.arem"))
         });
         check_sources(&self.entry, self.sources(overlays), check_main)
     }
@@ -192,28 +195,57 @@ impl RustWorkspace {
         let input = tempfile::tempdir_in(scratch.path())?;
         let path = input.path().join("editor.rs");
         atomic_write(&path, &rust.code)?;
-        let (output, from_cargo) = if let Some(package) = &project.package {
+        let mut resolution = Resolution::default();
+        if let Some(package) = &project.package {
+            resolution.rust.clone_from(&package.resolution.rust);
+        }
+        let bundled_vendor = rust.uses_std
+            && project
+                .package
+                .as_ref()
+                .and_then(|package| package.manifest.package.bundle.as_deref())
+                != Some("Std")
+            && resolution.include_std()?;
+        let (output, from_cargo) = if project.package.is_some() || !resolution.rust.is_empty() {
+            let standalone = Package {
+                name: "arem-standalone".into(),
+                version: "0.1.0".into(),
+                bundle: None,
+            };
+            let (root, package, lock) = if let Some(package) = &project.package {
+                (
+                    &*package.root,
+                    &package.manifest.package,
+                    package.resolution.cargo_lock.as_str(),
+                )
+            } else {
+                (
+                    project.entry.parent().unwrap_or(Path::new(".")),
+                    &standalone,
+                    "",
+                )
+            };
             let manifest = input.path().join("Cargo.toml");
             cargo::write_manifest(
                 &manifest,
-                &package.manifest.package,
-                &package.resolution.rust,
+                package,
+                &resolution.rust,
                 Some("editor.rs"),
                 &[] as &[()],
             )?;
-            cargo::seed_lock(
-                &input.path().join("Cargo.lock"),
-                &package.resolution.cargo_lock,
-            )?;
-            let output = cargo::command(
-                &package.root,
-                "check",
-                &manifest,
-                &scratch.path().join("build"),
-            )
-            .args(["--offline", "--message-format=json"])
-            .output()
-            .map_err(|error| format!("cannot run Cargo: {error}"))?;
+            let mut cargo = cargo::command(root, "check", &manifest, &scratch.path().join("build"));
+            let cargo_lock = input.path().join("Cargo.lock");
+            if bundled_vendor {
+                let pinned = stdlib_vendor::configure(&mut cargo, scratch.path())?;
+                cargo::seed_lock(&cargo_lock, &pinned)?;
+            } else {
+                cargo.arg("--offline");
+                cargo::seed_lock(&cargo_lock, lock)?;
+            }
+            let output = cargo
+                .arg("--message-format=json")
+                .output()
+                .map_err(|error| format!("cannot run Cargo: {error}"))?;
             (output, true)
         } else {
             let output = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
@@ -258,12 +290,11 @@ impl RustWorkspace {
         }
         if !output.status.success() && diagnostics.is_empty() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let hint =
-                if from_cargo && !project.package.as_ref().unwrap().resolution.rust.is_empty() {
-                    "\nIf a dependency is missing from the cache, run `aremgo check`."
-                } else {
-                    ""
-                };
+            let hint = if from_cargo && project.package.is_some() {
+                "\nIf a dependency is missing from the cache, run `aremgo check`."
+            } else {
+                ""
+            };
             return Err(format!(
                 "Rust check failed ({}): {}{hint}",
                 output.status,

@@ -98,8 +98,9 @@ unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
 
 For Aremgo projects, the server uses `Aremgo.toml` and `Aremgo.lock` and runs
 `cargo check --offline` in scratch space with the project's resolved Rust
-dependencies. Standalone files are checked with `rustc`. Run `aremgo check`
-to populate missing dependency caches. Cargo may run dependency build
+dependencies. Standalone files are checked with `rustc`, or with offline Cargo
+if they use bundled Std modules with Rust crate dependencies. Run `aremgo check`
+to populate missing dependency caches for projects. Cargo may run dependency build
 scripts and procedural macros as part of checking a project.
 
 For incremental syntax parsing and highlighting, use
@@ -154,7 +155,7 @@ An Arem Git repository supplies an `Aremgo.toml` and a `src/` tree at its root.
 `open Greetings.Message` imports `src/Message.arem` from that repository. Each
 package has its own dependency aliases and resolves ordinary module imports
 from its own `src/`. Aliases take precedence over matching local module
-prefixes; `Core`, `Alloc`, and `Std` remain reserved. Git sources accept an
+prefixes; `Core`, `Alloc`, `Std`, and `Test` are reserved. Git sources accept an
 optional `branch`, `tag`, or `rev`; omitting all three selects the repository's
 default `HEAD` on first resolution. Git submodules are not fetched.
 
@@ -171,6 +172,52 @@ resolved Arem commits and Cargo's resolution. Successful commands reuse the
 pins and record any new resolution; a branch advancing upstream does not
 change its pin. To resolve all dependencies afresh, remove `Aremgo.lock` and
 run a project command again.
+
+#### Vendoring Rust dependencies
+
+Installed tools carry Std's vendored Rust crates and their locked versions.
+If all your project's Rust dependencies come from Std, `aremgo check`,
+`build`, `run`, and `test` use that copy offline, even with an empty Cargo cache.
+You do not need a project-local `vendor/` directory or Cargo configuration.
+
+If your project adds its own Rust dependencies, run `aremgo vendor` to save the
+combined graph in `vendor/`. Cargo uses a single source replacement per
+registry or Git repository, so the project's vendor directory must cover both
+its own crates and any crates it uses from Std. `aremgo vendor` includes
+transitive registry and Rust Git dependencies.
+
+Cargo prints source-replacement settings to stdout. Save or merge them into
+the project's `.cargo/config.toml`. For a project without an existing config:
+
+```sh
+mkdir -p .cargo
+aremgo vendor > .cargo/config.toml
+CARGO_NET_OFFLINE=true aremgo build
+```
+
+Keep `Aremgo.lock`, `vendor/`, and the Cargo configuration together to
+reproduce the build with an empty Cargo cache. `aremgo check`, `build`, `run`,
+`test`, and the editor's Cargo check use the same configuration. Local Rust
+path dependencies remain at their declared paths, and Arem Git dependencies
+still need to be available separately.
+
+To update the snapshot shipped with the tools, see
+[Std's vendoring instructions](Arem/Std/README.md#updating-stds-vendored-rust-crates).
+
+#### Rust macro examples
+
+- [`examples/rust-macros`](examples/rust-macros) uses a local Rust crate to
+  demonstrate `macro_rules!`, a function-like proc macro, and a type attribute
+  proc macro. It prints the Rust `Debug` representation of a record containing
+  `42`. It has no registry or Git dependencies.
+- [`examples/serde-derive`](examples/serde-derive) uses Serde's `Serialize` and
+  `Deserialize` derives, including a helper attribute that renames a field to
+  `"id"`. The JSON reflects the generated Rust layout, including its marker
+  field.
+
+Run `aremgo run` or `aremgo test` from either directory. The Serde example uses
+crates.io dependencies; see [vendoring](#vendoring-rust-dependencies) to prepare
+it for an offline build.
 
 #### Compiling a standalone source file
 
@@ -193,6 +240,8 @@ rustc --edition=2024 target/arem_hello.rs -o target/arem_hello
 ```
 
 Output files must be new. `--check` and emission never execute actions.
+Use `aremgo` to compile programs that need external Rust crates, including
+those required by bundled Std modules.
 `Core.IO` defines its opaque `IO` wrapper, `pure`, `bind`, and
 `unsafe_perform_io` in ordinary Arem source, without private compiler privileges.
 Actions are deferred and consumed by execution; rebuild them to repeat effects.

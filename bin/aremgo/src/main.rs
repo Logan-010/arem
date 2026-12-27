@@ -8,12 +8,13 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
+use aremc::project::{Sources, check_library, check_sources};
 use aremgo::dependencies::{Resolution, source_root};
 use aremgo::manifest::{MANIFEST, Manifest, discover, valid_package_name};
-use aremgo::{Result, atomic_write, canonical, cargo, read};
+use aremgo::{Result, atomic_write, canonical, cargo, read, stdlib_vendor};
 
 const USAGE: &str =
-    "usage: aremgo new <path> | check | build | run [-- <args>...] | test [-- <args>...]";
+    "usage: aremgo new <path> | check | build | run [-- <args>...] | test [-- <args>...] | vendor";
 
 fn main() -> ExitCode {
     match execute() {
@@ -37,7 +38,7 @@ fn execute() -> Result<ExitCode> {
             scaffold(Path::new(&path))?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(command @ ("check" | "build" | "run" | "test")) => {
+        Some(command @ ("check" | "build" | "run" | "test" | "vendor")) => {
             let trailing: Vec<_> = args.collect();
             let program_args = match (command, trailing.split_first()) {
                 (_, None) => &[][..],
@@ -92,28 +93,86 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
     lock.lock()?;
     let manifest = Manifest::load(root)?;
     let source = source_root(root)?;
+    let bundle = manifest.package.bundle.as_deref();
+    if bundle.is_some() && command == "run" {
+        return Err("cannot run a library project".into());
+    }
     let testing = command == "test";
+    let vendoring = command == "vendor";
     let cache = make_directory(&state.join("git"))?;
     let mut resolution = Resolution::load(root)?;
     resolution.resolve(root, source.clone(), &manifest, &cache)?;
-    let integrations = if testing {
-        integration_tests::compile(root, &source, &resolution.imports)?
+    let sources = Sources {
+        source_root: Some(&source),
+        imports: Some(&resolution.imports),
+        bundle,
+        ..Sources::default()
+    };
+    let (integrations, mut uses_std) = if testing || vendoring {
+        integration_tests::compile(root, sources)?
     } else {
-        Vec::new()
+        (Vec::new(), false)
     };
     let entry = source.join("Main.arem");
-    let rust = if testing && !integrations.is_empty() && !entry.try_exists()? {
-        String::new()
+    let checked = if let Some(tier) = bundle {
+        Some(check_library(&source, tier)?)
+    } else if (testing || vendoring) && !integrations.is_empty() && !entry.try_exists()? {
+        None
     } else {
         let entry = canonical(&entry)?;
         if !entry.starts_with(&source) {
             return Err("src/Main.arem resolves outside the source root".into());
         }
-        let checked = aremc::project::check_package(&entry, &source, &resolution.imports)?;
-        if testing {
-            aremc::executable::emit_rust_tests(&checked, &source)?
+        Some(check_sources(&entry, sources, true)?)
+    };
+    uses_std |= checked
+        .as_ref()
+        .is_some_and(|checked| checked.project.uses_std());
+    let bundled_vendor = uses_std && bundle != Some("Std") && resolution.include_std()?;
+    if vendoring {
+        // Cargo vendor works from a manifest and lockfile; it need not build Rust.
+        let staging = tempfile::tempdir_in(&state)?;
+        let cargo_manifest = staging.path().join("Cargo.toml");
+        let cargo_lock = staging.path().join("Cargo.lock");
+        cargo::write_manifest(
+            &cargo_manifest,
+            &manifest.package,
+            &resolution.rust,
+            Some("lib.rs"),
+            &[] as &[()],
+        )?;
+        atomic_write(&staging.path().join("lib.rs"), "")?;
+        let mut cargo = cargo::vendor(root, &cargo_manifest);
+        if bundled_vendor {
+            let lock = stdlib_vendor::configure(&mut cargo, &state)?;
+            cargo.arg("--respect-source-config");
+            cargo::seed_lock(&cargo_lock, &lock)?;
         } else {
-            aremc::executable::emit_rust_bin(&checked)?
+            cargo::seed_lock(&cargo_lock, &resolution.cargo_lock)?;
+        }
+        let status = cargo.status()?;
+        if status.success() {
+            resolution.save(root, read(&cargo_lock)?)?;
+        }
+        return Ok(exit_code(status));
+    }
+    let (file, lib, rust) = if testing {
+        let rust = checked
+            .as_ref()
+            .map(|checked| aremc::executable::emit_rust_tests(checked, &source))
+            .transpose()?
+            .unwrap_or_default();
+        ("unit_tests.rs", Some("src/unit_tests.rs"), rust)
+    } else {
+        let checked = checked.as_ref().expect("builds have an entry module");
+        if bundle.is_some() {
+            (
+                "library.rs",
+                Some("src/library.rs"),
+                aremc::executable::emit_rust_check(checked)?,
+            )
+        } else {
+            ("main.rs", None, aremc::executable::emit_rust_bin(checked)?)
         }
     };
 
@@ -124,16 +183,13 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         &cargo_manifest,
         &manifest.package,
         &resolution.rust,
-        testing.then_some("src/unit_tests.rs"),
+        lib,
         &integrations
             .iter()
             .map(|(target, _)| target)
             .collect::<Vec<_>>(),
     )?;
-    atomic_write(
-        &generated_source.join(if testing { "unit_tests.rs" } else { "main.rs" }),
-        &rust,
-    )?;
+    atomic_write(&generated_source.join(file), &rust)?;
     if !integrations.is_empty() {
         make_directory(&generated.join("integration-tests"))?;
         for (target, rust) in &integrations {
@@ -141,13 +197,21 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         }
     }
     let cargo_lock = generated.join("Cargo.lock");
-    cargo::seed_lock(&cargo_lock, &resolution.cargo_lock)?;
     let mut cargo = cargo::command(
         root,
         if command == "run" { "build" } else { command },
         &cargo_manifest,
         &state.join("build"),
     );
+    if bundled_vendor {
+        let lock = stdlib_vendor::configure(&mut cargo, &state)?;
+        cargo::seed_lock(&cargo_lock, &lock)?;
+    } else {
+        if bundle == Some("Std") {
+            cargo.arg("--offline");
+        }
+        cargo::seed_lock(&cargo_lock, &resolution.cargo_lock)?;
+    }
     if testing {
         cargo.arg("--no-run");
     }

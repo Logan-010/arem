@@ -116,126 +116,17 @@ pub struct CoreModule {
 pub(crate) const RESULT_TYPE: &str = "Core.Result.Result";
 pub(crate) const IO_TYPE: &str = "Core.IO.IO";
 
-pub static CORE_MODULES: &[CoreModule] = &[
-    CoreModule {
-        name: &["Core", "Cmp", "PartialEq"],
-        path: "Core/Cmp/PartialEq.arem",
-        source: include_str!("../../../Arem/Core/Cmp/PartialEq.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Function"],
-        path: "Core/Function.arem",
-        source: include_str!("../../../Arem/Core/Function.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Clone"],
-        path: "Core/Clone.arem",
-        source: include_str!("../../../Arem/Core/Clone.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Ops"],
-        path: "Core/Ops.arem",
-        source: include_str!("../../../Arem/Core/Ops.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Cmp", "PartialOrd"],
-        path: "Core/Cmp/PartialOrd.arem",
-        source: include_str!("../../../Arem/Core/Cmp/PartialOrd.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Cmp", "Ord"],
-        path: "Core/Cmp/Ord.arem",
-        source: include_str!("../../../Arem/Core/Cmp/Ord.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Option"],
-        path: "Core/Option.arem",
-        source: include_str!("../../../Arem/Core/Option.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Result"],
-        path: "Core/Result.arem",
-        source: include_str!("../../../Arem/Core/Result.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Monad"],
-        path: "Core/Monad.arem",
-        source: include_str!("../../../Arem/Core/Monad.arem"),
-    },
-    CoreModule {
-        name: &["Core", "IO"],
-        path: "Core/IO.arem",
-        source: include_str!("../../../Arem/Core/IO.arem"),
-    },
-    CoreModule {
-        name: &["Core"],
-        path: "Core/Core.arem",
-        source: include_str!("../../../Arem/Core/Core.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Bool"],
-        path: "Core/Bool.arem",
-        source: include_str!("../../../Arem/Core/Bool.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Cmp"],
-        path: "Core/Cmp.arem",
-        source: include_str!("../../../Arem/Core/Cmp.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Num"],
-        path: "Core/Num.arem",
-        source: include_str!("../../../Arem/Core/Num.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Num", "Convert"],
-        path: "Core/Num/Convert.arem",
-        source: include_str!("../../../Arem/Core/Num/Convert.arem"),
-    },
-    CoreModule {
-        name: &["Core", "Prelude"],
-        path: "Core/Prelude.arem",
-        source: include_str!("../../../Arem/Core/Prelude.arem"),
-    },
-];
+include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
-pub static ALLOC_MODULES: &[CoreModule] = &[
-    CoreModule {
-        name: &["Alloc"],
-        path: "Alloc/Alloc.arem",
-        source: include_str!("../../../Arem/Alloc/Alloc.arem"),
-    },
-    CoreModule {
-        name: &["Alloc", "List"],
-        path: "Alloc/List.arem",
-        source: include_str!("../../../Arem/Alloc/List.arem"),
-    },
-    CoreModule {
-        name: &["Alloc", "String"],
-        path: "Alloc/String.arem",
-        source: include_str!("../../../Arem/Alloc/String.arem"),
-    },
-];
-
-/// Hosted modules are kept separate from the portable catalogs.
-pub static STD_MODULES: &[CoreModule] = &[
-    CoreModule {
-        name: &["Std"],
-        path: "Std/Std.arem",
-        source: include_str!("../../../Arem/Std/Std.arem"),
-    },
-    CoreModule {
-        name: &["Std", "IO"],
-        path: "Std/IO.arem",
-        source: include_str!("../../../Arem/Std/IO.arem"),
-    },
-];
+mod files;
+pub use files::{BUNDLED_TIERS, source_files};
 
 pub fn find(name: &[String]) -> Option<&'static CoreModule> {
     CORE_MODULES
         .iter()
         .chain(ALLOC_MODULES)
         .chain(STD_MODULES)
+        .chain(TEST_MODULES)
         .find(|module| {
             name.iter()
                 .map(String::as_str)
@@ -248,6 +139,7 @@ pub(crate) fn by_path(path: &Path) -> Option<&'static CoreModule> {
         .iter()
         .chain(ALLOC_MODULES)
         .chain(STD_MODULES)
+        .chain(TEST_MODULES)
         .find(|module| path == Path::new(module.path))
 }
 

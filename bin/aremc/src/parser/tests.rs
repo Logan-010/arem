@@ -1,5 +1,28 @@
 use super::*;
 
+#[test]
+fn rust_attributes_reject_unsupported_targets_and_unbalanced_input() {
+    for (source, message) in [
+        (
+            "#[derive(\"Debug\")] foreign type Example = rust \"std::string::String\"",
+            "source-defined type",
+        ),
+        (
+            "#[rust(\"macros::annotate\", \")\")] type Example = { }",
+            "balanced Rust attribute arguments",
+        ),
+        (
+            "type Example = { #[derive(\"Debug\")] value : I32 }",
+            "derive applies to a type",
+        ),
+    ] {
+        assert!(
+            parse(source).unwrap_err().message.contains(message),
+            "{source}"
+        );
+    }
+}
+
 fn binding(source: &str) -> Binding {
     let mut module = parse(source).unwrap();
     assert_eq!(module.items.len(), 1);

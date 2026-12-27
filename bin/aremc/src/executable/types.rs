@@ -1,6 +1,7 @@
 //! Native type generation: type definitions, copies, and callable signatures.
 
 use super::*;
+use crate::codegen::rust_attributes;
 
 impl Generator<'_> {
     pub(super) fn standard(&self, name: &str) -> Result<Symbol, ProjectError> {
@@ -24,9 +25,17 @@ impl Generator<'_> {
             .position(|candidate| candidate == name)
             .expect("checked nominal type")
     }
-    pub(super) fn type_definitions(&mut self) -> Result<String, ProjectError> {
+    pub(super) fn type_definitions(
+        &mut self,
+        mut origins: Option<&mut RustOrigins>,
+    ) -> Result<String, ProjectError> {
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
         let mut output = String::new();
+        let declarations: BTreeMap<_, _> = self
+            .checked
+            .declared_types()
+            .map(|(source, nominal, declaration)| (nominal, (source, declaration)))
+            .collect();
         for (index, (nominal, definition)) in self.checked.entry().types.iter().enumerate() {
             if matches!(
                 nominal.as_str(),
@@ -36,6 +45,9 @@ impl Generator<'_> {
             {
                 continue;
             }
+            let (source, declaration) = declarations[nominal.as_str()];
+            let start = output.len();
+            output.push_str(&rust_attributes(&declaration.rust_attributes));
             // Named record borrows are independent of the backend's implicit
             // environment lifetime used for closures and elided references.
             let names = (0..definition.parameters.len())
@@ -95,8 +107,9 @@ impl Generator<'_> {
             if let Some(fields) = &definition.fields {
                 let mut members = String::new();
                 for (field, definition) in fields.iter().enumerate() {
-                    let module = &self.checked.project.entry;
-                    let span = Span { start: 0, end: 0 };
+                    let member = &declaration.fields.as_ref().unwrap()[field];
+                    let module = &source.path;
+                    let span = member.span;
                     let ty = substitute(&definition.ty, &substitutions);
                     let native = if let Some(lifetime) = &definition.callable_lifetime {
                         let lifetime =
@@ -110,33 +123,39 @@ impl Generator<'_> {
                     } else {
                         native
                     };
+                    members.push_str(&rust_attributes(&member.rust_attributes));
                     members.push_str(&format!("__field{field}: {native},"));
                 }
                 output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic}{outlives} {{ {members} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
-                continue;
-            }
-            let mut variants = String::new();
-            for (variant, constructor) in definition.constructors.iter().enumerate() {
-                let field = if let Some(payload) = &constructor.payload {
-                    let native = self.native(
-                        &self.checked.project.entry,
-                        Span { start: 0, end: 0 },
-                        &substitute(payload, &substitutions),
-                    )?;
-                    let native = if crate::infer::recursive_edge(payload, nominal) {
-                        format!("::alloc::boxed::Box<{native}>")
+            } else {
+                let mut variants = String::new();
+                for (variant, constructor) in definition.constructors.iter().enumerate() {
+                    let member = &declaration.constructors[variant];
+                    variants.push_str(&rust_attributes(&member.rust_attributes));
+                    let field = if let Some(payload) = &constructor.payload {
+                        let native = self.native(
+                            &source.path,
+                            member.span,
+                            &substitute(payload, &substitutions),
+                        )?;
+                        let native = if crate::infer::recursive_edge(payload, nominal) {
+                            format!("::alloc::boxed::Box<{native}>")
+                        } else {
+                            native
+                        };
+                        format!("__payload: {native},")
                     } else {
-                        native
+                        String::new()
                     };
-                    format!("__payload: {native},")
-                } else {
-                    String::new()
-                };
-                variants.push_str(&format!("V{variant} {{ {field} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }},"));
+                    variants.push_str(&format!("V{variant} {{ {field} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }},"));
+                }
+                output.push_str(&format!(
+                    "#[allow(dead_code)]\nenum __AremType{index}{generic}{outlives} {{ {variants} }}\n"
+                ));
             }
-            output.push_str(&format!(
-                "#[allow(dead_code)]\nenum __AremType{index}{generic}{outlives} {{ {variants} }}\n"
-            ));
+            if let Some(origins) = &mut origins {
+                origins.push((start..output.len(), source.path.clone(), declaration.span));
+            }
         }
         self.lifetime = saved_lifetime;
         Ok(output)

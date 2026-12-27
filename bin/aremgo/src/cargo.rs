@@ -76,13 +76,23 @@ pub fn seed_lock(path: &Path, lock: &str) -> Result<()> {
 }
 
 pub fn command(root: &Path, action: &str, manifest: &Path, target: &Path) -> Command {
+    let mut cargo = manifest_command(root, action, manifest);
+    cargo.arg("--target-dir").arg(target);
+    cargo
+}
+
+pub fn vendor(root: &Path, manifest: &Path) -> Command {
+    let mut cargo = manifest_command(root, "vendor", manifest);
+    cargo.args(["--no-delete", "--versioned-dirs", "vendor"]);
+    cargo
+}
+
+fn manifest_command(root: &Path, action: &str, manifest: &Path) -> Command {
     let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo
         .current_dir(root)
         .arg(action)
         .arg("--manifest-path")
-        .arg(manifest)
-        .arg("--target-dir")
-        .arg(target);
+        .arg(manifest);
     cargo
 }

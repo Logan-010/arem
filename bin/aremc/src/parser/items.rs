@@ -1,6 +1,7 @@
 //! Declaration parsing: items, bindings, parameters, and type declarations.
 
 use super::*;
+use crate::syntax::{RustAttribute, RustAttributeKind};
 
 impl Parser<'_> {
     pub(super) fn module(mut self, through: Option<usize>) -> Result<Module, ParseError> {
@@ -13,7 +14,13 @@ impl Parser<'_> {
                 continue;
             }
             let item_start = self.position().start;
+            let rust_attributes = self.rust_attributes(true)?;
             let public = self.eat(&TokenKind::Pub);
+            if !rust_attributes.is_empty()
+                && !matches!(self.peek(), Some(TokenKind::Type | TokenKind::Opaque))
+            {
+                return Err(self.error("Rust attributes require a source-defined type"));
+            }
             let pure_foreign = matches!(self.peek(), Some(TokenKind::Identifier(name)) if name == "pure")
                 && self
                     .tokens
@@ -93,6 +100,7 @@ impl Parser<'_> {
                 let mut declaration = self.type_declaration(false)?;
                 declaration.public = public;
                 declaration.span.start = item_start;
+                declaration.rust_attributes = rust_attributes;
                 items.push(Item::Type(declaration));
             } else if self.peek() == Some(&TokenKind::Foreign) {
                 self.bump()?;
@@ -339,6 +347,58 @@ impl Parser<'_> {
         }
     }
 
+    fn rust_attributes(&mut self, allow_derive: bool) -> Result<Vec<RustAttribute>, ParseError> {
+        let mut attributes = Vec::new();
+        while self.peek() == Some(&TokenKind::Hash) {
+            let start = self.bump()?.span.start;
+            self.expect(&TokenKind::LeftBracket, "[ after #")?;
+            let rust = self.eat(&TokenKind::Rust);
+            if !rust {
+                self.expect(&TokenKind::Identifier("derive".into()), "rust or derive")?;
+                if !allow_derive {
+                    return Err(self.error("derive applies to a type, not its fields or variants"));
+                }
+            }
+            self.expect(&TokenKind::LeftParen, "( before Rust attribute paths")?;
+            let path = self.string_literal()?;
+            let kind = if rust {
+                if path == "derive" {
+                    return Err(self.error("use #[derive(...)] for Rust derives"));
+                }
+                let arguments = if self.eat(&TokenKind::Comma) {
+                    let span = self.position();
+                    let text = self.string_literal()?;
+                    let tokens =
+                        text.parse::<proc_macro2::TokenStream>()
+                            .map_err(|_| ParseError {
+                                span,
+                                message: "expected balanced Rust attribute arguments".into(),
+                            })?;
+                    Some(tokens.to_string())
+                } else {
+                    None
+                };
+                RustAttributeKind::Attribute { path, arguments }
+            } else {
+                let mut paths = vec![path];
+                while self.eat(&TokenKind::Comma) {
+                    paths.push(self.string_literal()?);
+                }
+                RustAttributeKind::Derive(paths)
+            };
+            self.expect(&TokenKind::RightParen, ") after Rust attribute arguments")?;
+            self.expect(&TokenKind::RightBracket, "] after Rust attribute")?;
+            attributes.push(RustAttribute {
+                span: Span {
+                    start,
+                    end: self.previous_end(),
+                },
+                kind,
+            });
+        }
+        Ok(attributes)
+    }
+
     pub(super) fn type_parameters(&mut self) -> Result<Vec<String>, ParseError> {
         let mut parameters = Vec::new();
         if self.eat(&TokenKind::Operator("<".into())) {
@@ -394,6 +454,7 @@ impl Parser<'_> {
             let mut fields = Vec::new();
             while self.peek() != Some(&TokenKind::RightBrace) {
                 let start = self.position().start;
+                let rust_attributes = self.rust_attributes(false)?;
                 let public = self.eat(&TokenKind::Pub);
                 let name = self.identifier()?;
                 self.expect(&TokenKind::Colon, ": after record field")?;
@@ -411,6 +472,7 @@ impl Parser<'_> {
                     None
                 };
                 fields.push(FieldDeclaration {
+                    rust_attributes,
                     public,
                     name,
                     ty,
@@ -440,6 +502,7 @@ impl Parser<'_> {
             let mut constructors = Vec::new();
             loop {
                 let start = self.position().start;
+                let rust_attributes = self.rust_attributes(false)?;
                 let name = self.identifier()?;
                 let payload = if self.eat(&TokenKind::Of) {
                     Some(self.type_expression()?)
@@ -447,6 +510,7 @@ impl Parser<'_> {
                     None
                 };
                 constructors.push(ConstructorDeclaration {
+                    rust_attributes,
                     name,
                     payload,
                     span: Span {
@@ -461,6 +525,7 @@ impl Parser<'_> {
             (constructors, None)
         };
         Ok(TypeDeclaration {
+            rust_attributes: Vec::new(),
             public: false,
             name,
             name_span,

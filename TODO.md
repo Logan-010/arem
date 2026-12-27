@@ -307,6 +307,10 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
   (std/no_std) emission covered by `tests/rust_bridges.rs` and
   `tests/foreign_macros.rs`.
 - [x] Move macro trust into the declaration prefix (`foreign pure/safe/unsafe macro`).
+- [x] Exercise external declarative and function-like proc macros through
+  Aremgo, and lower Rust derives and type attributes in both backends.
+  Runnable examples: [Rust macros](examples/rust-macros) and
+  [Serde derives](examples/serde-derive).
 - [x] Add module-level `test` declarations and emit isolated Rust unit tests for
   `Unit` and `IO<Unit>` bodies in both backends.
 - [x] Extend native lowering to polymorphism, higher-order functions, and partial applications.
@@ -575,6 +579,12 @@ does not enable no_std executable emission.
 - [x] Document the manifest, dependency rules, and commands in [README.md](README.md#executable-programs).
 - [x] Run Arem unit tests and discovered `tests/*.arem` integration targets
   with `aremgo test`, including test filters and failure status.
+- [x] Build Core, Alloc, Std, and Test as separate Aremgo library projects, auto-bundle
+  their modules, and forward bundled Std's Rust dependencies to consumers.
+- [x] Vendor resolved registry and Rust Git dependencies, including Std's, for
+  offline Cargo builds.
+- [x] Ship Std's locked Rust vendor snapshot with installed tools and verify
+  offline use from an empty Cargo cache.
 
 ## 6. Formatter (`aremfmt`)
 

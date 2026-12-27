@@ -13,9 +13,9 @@ const LOCK: &str = "Aremgo.lock";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Lockfile {
+pub(crate) struct Lockfile {
     version: u32,
-    cargo_lock: String,
+    pub(crate) cargo_lock: String,
     git: Vec<Pin>,
 }
 
@@ -114,6 +114,50 @@ impl Resolution {
             return Ok(());
         }
         stack.push(root.into());
+        self.merge_rust(root, manifest, Some(cache))?;
+        let mut imports = BTreeMap::new();
+        for (alias, spec) in &manifest.dependencies {
+            let checkout = self
+                .checkout(spec, cache)
+                .map_err(|error| format!("{}: dependency `{alias}`: {error}", root.display()))?;
+            let dependency_source = source_root(&checkout)?;
+            if !self.imports.contains_key(&dependency_source) {
+                let manifest = Manifest::load(&checkout)?;
+                if manifest.package.bundle.is_some() {
+                    return Err(format!(
+                        "dependency `{alias}` is already provided by the compiler"
+                    )
+                    .into());
+                }
+                self.visit(
+                    &checkout,
+                    dependency_source.clone(),
+                    &manifest,
+                    cache,
+                    stack,
+                )?;
+            }
+            imports.insert(alias.clone(), dependency_source);
+        }
+        stack.pop();
+        self.imports.insert(source, imports);
+        Ok(())
+    }
+
+    /// Whether the bundled directory source covers all declared Rust crates.
+    pub fn include_std(&mut self) -> Result<bool> {
+        let path = Path::new("bundled Std/Aremgo.toml");
+        let manifest = Manifest::parse(aremc::stdlib::STD_MANIFEST, path)?;
+        let std_only = !manifest.rust_dependencies.is_empty()
+            && self
+                .rust
+                .keys()
+                .all(|name| manifest.rust_dependencies.contains_key(name));
+        self.merge_rust(path, &manifest, None)?;
+        Ok(std_only)
+    }
+
+    fn merge_rust(&mut self, root: &Path, manifest: &Manifest, cache: Option<&Path>) -> Result<()> {
         for (name, dependency) in &manifest.rust_dependencies {
             let mut dependency = dependency.clone();
             match &mut dependency {
@@ -124,7 +168,7 @@ impl Resolution {
                             "{}: Rust dependency `{name}` path must be a string", root.display()
                         ))?;
                         let absolute = canonical(&root.join(relative))?;
-                        if root.starts_with(cache) && !absolute.starts_with(root) {
+                        if cache.is_some_and(|cache| root.starts_with(cache)) && !absolute.starts_with(root) {
                             return Err(format!("{}: Rust dependency `{name}` path leaves the Git checkout", root.display()).into());
                         }
                         *path = toml::Value::String(absolute.to_str().ok_or("Rust dependency path must be UTF-8")?.into());
@@ -140,26 +184,6 @@ impl Resolution {
                 self.rust.insert(name.clone(), dependency);
             }
         }
-        let mut imports = BTreeMap::new();
-        for (alias, spec) in &manifest.dependencies {
-            let checkout = self
-                .checkout(spec, cache)
-                .map_err(|error| format!("{}: dependency `{alias}`: {error}", root.display()))?;
-            let dependency_source = source_root(&checkout)?;
-            if !self.imports.contains_key(&dependency_source) {
-                let manifest = Manifest::load(&checkout)?;
-                self.visit(
-                    &checkout,
-                    dependency_source.clone(),
-                    &manifest,
-                    cache,
-                    stack,
-                )?;
-            }
-            imports.insert(alias.clone(), dependency_source);
-        }
-        stack.pop();
-        self.imports.insert(source, imports);
         Ok(())
     }
 

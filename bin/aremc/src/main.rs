@@ -29,9 +29,9 @@ records provide Rust new(...) constructors; only pub fields are public. Recursiv
 layout edges use Box. Higher-order exports, trait-constrained library contracts,
 and callable/borrowed field layouts remain unsupported. The checker supports a
 broader subset.
- Core, Alloc, and Std sources are bundled. Core uses Rust core only; Alloc may
- use Rust alloc, and Std.IO
-provides hosted output/errors. Core.Prelude is opened by default;
+Core, Alloc, Std, and Test sources are bundled. Core uses Rust core only; Alloc
+may use Rust alloc, and Std.IO provides hosted output/errors.
+Core.Prelude is opened by default;
 a leading unopen Core.Prelude opts out. Module APIs require pub declarations.
 No code is executed by the compiler. Executable emission supports deferred,
 consuming source-defined IO, Monad.bind let* sugar, explicit Rust foreign

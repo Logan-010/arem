@@ -111,6 +111,7 @@ fn separated(left: &Piece<'_>, right: &Piece<'_>, gap: &str) -> bool {
         (Some(LeftParen), Some(Operator(op))) if op.starts_with('*') => true,
         (Some(Number(_)), Some(Dot)) | (Some(Dot), Some(Number(_))) => !gap.is_empty(),
         (Some(Semicolon | DoubleSemicolon), Some(Semicolon | DoubleSemicolon)) => true,
+        (Some(Hash), Some(LeftBracket)) => false,
         (_, Some(Comma | Semicolon | DoubleSemicolon | Dot | RightParen | RightBracket))
         | (Some(Dot | LeftParen | LeftBracket), _)
         | (Some(LeftBrace), Some(RightBrace)) => false,

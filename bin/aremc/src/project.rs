@@ -13,6 +13,8 @@ use crate::syntax::{Item, Module};
 #[derive(Debug)]
 pub struct SourceModule {
     pub path: PathBuf,
+    /// Canonical identity shared by an embedded module and its library source.
+    pub bundled_id: Option<PathBuf>,
     pub source: String,
     pub syntax: Module,
     /// Logical imports mapped to canonical filesystem paths or bundled source IDs.
@@ -38,6 +40,17 @@ pub struct Project {
     pub order: Vec<PathBuf>,
 }
 
+impl Project {
+    pub fn uses_std(&self) -> bool {
+        self.modules.values().any(|module| {
+            module
+                .bundled_id
+                .as_ref()
+                .is_some_and(|id| id.starts_with("Std"))
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct CheckedProject {
     pub project: Project,
@@ -48,6 +61,21 @@ pub struct CheckedProject {
 impl CheckedProject {
     pub fn entry(&self) -> &CheckedModule {
         &self.modules[&self.project.entry]
+    }
+
+    pub(crate) fn declared_types(
+        &self,
+    ) -> impl Iterator<Item = (&SourceModule, &str, &crate::syntax::TypeDeclaration)> {
+        self.project.order.iter().flat_map(move |path| {
+            let source = &self.project.modules[path];
+            source.syntax.items.iter().filter_map(move |item| {
+                let Item::Type(declaration) = item else {
+                    return None;
+                };
+                let name = self.modules[path].type_names[&declaration.span].as_str();
+                Some((source, name, declaration))
+            })
+        })
     }
 }
 
@@ -147,6 +175,54 @@ pub struct Sources<'a> {
     pub imports: Option<&'a BTreeMap<PathBuf, BTreeMap<String, PathBuf>>>,
     /// In-memory replacements, keyed by canonical absolute file paths.
     pub overlays: Option<&'a BTreeMap<PathBuf, String>>,
+    /// Load this tier from the given source root instead of the embedded copy.
+    pub bundle: Option<&'a str>,
+}
+
+/// Compile every module belonging to a standard-library project, even when the
+/// namespace root does not re-export it.
+pub fn check_library(root: &Path, tier: &str) -> Result<CheckedProject, ProjectError> {
+    if !crate::stdlib::BUNDLED_TIERS.contains(&tier) {
+        return Err(file_error(root, format!("unknown library tier `{tier}`")));
+    }
+    let root = fs::canonicalize(root)
+        .map_err(|error| file_error(root, format!("cannot resolve source root: {error}")))?;
+    let entry = root.join(format!("{tier}.arem"));
+    if fs::canonicalize(&entry).as_deref().ok() != Some(entry.as_path()) {
+        return Err(file_error(
+            &entry,
+            "expected a library entry file inside src",
+        ));
+    }
+    let files = crate::stdlib::source_files(&root)
+        .map_err(|error| file_error(&root, format!("cannot list library sources: {error}")))?;
+    let mut loader = Loader {
+        sources: Sources {
+            bundle: Some(tier),
+            ..Sources::default()
+        },
+        root: root.clone(),
+        modules: BTreeMap::new(),
+        order: Vec::new(),
+        stack: Vec::new(),
+        in_memory: false,
+    };
+    loader.load_module(&entry)?;
+    for file in files {
+        loader.load_module(&root.join(file))?;
+    }
+    let project = Project {
+        source_root: loader.root,
+        entry,
+        modules: loader.modules,
+        order: loader.order,
+    };
+    let modules = crate::infer::check_project(&project, false)?;
+    Ok(CheckedProject {
+        project,
+        modules,
+        check_main: false,
+    })
 }
 
 /// Check with the ordinary project loader and optional editor buffers.
@@ -187,7 +263,7 @@ pub fn check_core(name: &[String]) -> Result<CheckedProject, ProjectError> {
     check_bundled(name)
 }
 
-/// Check a registered Core, Alloc, or Std module under its canonical identity.
+/// Check a bundled library module under its canonical identity.
 pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
     let core = crate::stdlib::find(name).ok_or_else(|| {
         file_error(
@@ -221,7 +297,7 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
 
 /// Imports are resolved from one fixed source root, never the process working
 /// directory or the directory of each importer. Child imports need no parent file.
-/// Core, Alloc and Std imports resolve to bundled sources instead of this root.
+/// Bundled library imports resolve to bundled sources instead of this root.
 pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, ProjectError> {
     load_sources(
         entry,
@@ -332,6 +408,23 @@ pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> 
 }
 
 impl Loader<'_> {
+    fn resolve_bundled(&self, logical: &[String]) -> Option<PathBuf> {
+        if self.sources.bundle == Some(logical[0].as_str()) {
+            let mut target = self.root.clone();
+            target.extend(if logical.len() == 1 {
+                logical
+            } else {
+                &logical[1..]
+            });
+            let target = target.with_extension("arem");
+            // Embedded sources never consult disk; local library sources stay
+            // inside src just like ordinary package imports.
+            let canonical = self.sources.canonicalize(&target).ok()?;
+            return (canonical == target).then_some(canonical);
+        }
+        crate::stdlib::find(logical).map(|module| PathBuf::from(module.path))
+    }
+
     fn load_module(&mut self, path: &Path) -> Result<(), ProjectError> {
         self.load_module_through(path, None)
     }
@@ -372,7 +465,12 @@ impl Loader<'_> {
         source: String,
         mut syntax: Module,
     ) -> Result<(), ProjectError> {
-        let bundled = crate::stdlib::by_path(path);
+        let bundled_id = crate::stdlib::by_path(path)
+            .map(|module| PathBuf::from(module.path))
+            .or_else(|| {
+                let tier = self.sources.bundle?;
+                Some(Path::new(tier).join(path.strip_prefix(&self.root).ok()?))
+            });
         if !matches!(syntax.items.first(), Some(Item::Unopen { path, selectors: None, .. }) if path == &["Core", "Prelude"])
         {
             syntax.items.insert(
@@ -386,15 +484,36 @@ impl Loader<'_> {
                 },
             );
         }
+        let tier = bundled_id
+            .as_deref()
+            .and_then(|id| id.iter().next()?.to_str())
+            .map(str::to_owned);
         let mut module = SourceModule {
             path: path.into(),
+            bundled_id,
             source,
             syntax,
             dependencies: BTreeMap::new(),
         };
-        let tier = bundled.map(|module| module.name[0]);
+        let tier = tier.as_deref();
         if matches!(tier, Some("Core" | "Alloc")) {
+            let portable = |path: &str| {
+                path.starts_with("core::") || (tier == Some("Alloc") && path.starts_with("alloc::"))
+            };
             for item in &module.syntax.items {
+                if let Item::Type(declaration) = item {
+                    for attribute in declaration.all_rust_attributes() {
+                        if attribute.paths().iter().any(|path| !portable(path)) {
+                            return Err(module.error(Diagnostic {
+                                span: attribute.span,
+                                message: format!(
+                                    "portable {} Rust attributes must use portable Rust paths",
+                                    tier.unwrap()
+                                ),
+                            }));
+                        }
+                    }
+                }
                 let rust = match item {
                     Item::Type(declaration) => declaration.rust.as_deref(),
                     Item::Trait(declaration) => declaration.rust.as_deref(),
@@ -402,18 +521,19 @@ impl Loader<'_> {
                     Item::ForeignMacro(declaration) => Some(declaration.rust.as_str()),
                     _ => None,
                 };
-                if rust.is_some_and(|path| {
-                    !path.starts_with("core::")
-                        && !(tier == Some("Alloc") && path.starts_with("alloc::"))
-                }) {
+                if rust.is_some_and(|path| !portable(path)) {
                     return Err(module.error(Diagnostic { span: item.span(), message: format!("portable {} declarations cannot use hosted Rust paths or unavailable crates", tier.unwrap()) }));
                 }
             }
         }
         self.stack.push(path.into());
         for logical in crate::operators::required_modules(&module.syntax) {
-            let contract = crate::stdlib::find(&logical).expect("registered operator contract");
-            let canonical = PathBuf::from(contract.path);
+            let canonical = self.resolve_bundled(&logical).ok_or_else(|| {
+                module.error(Diagnostic {
+                    span: Span { start: 0, end: 0 },
+                    message: format!("cannot load operator contract `{}`", logical.join(".")),
+                })
+            })?;
             if self.stack.contains(&canonical) {
                 return Err(module.error(Diagnostic {
                     span: Span { start: 0, end: 0 },
@@ -435,10 +555,11 @@ impl Loader<'_> {
             };
             let canonical = if logical_path
                 .first()
-                .is_some_and(|name| matches!(name.as_str(), "Core" | "Alloc" | "Std"))
+                .is_some_and(|name| crate::stdlib::BUNDLED_TIERS.contains(&name.as_str()))
             {
                 if (tier == Some("Core") && logical_path[0] != "Core")
-                    || (tier == Some("Alloc") && logical_path[0] == "Std")
+                    || (tier == Some("Alloc")
+                        && !matches!(logical_path[0].as_str(), "Core" | "Alloc"))
                 {
                     return Err(module.error(Diagnostic {
                         span: *span,
@@ -449,7 +570,7 @@ impl Loader<'_> {
                         ),
                     }));
                 }
-                let core = crate::stdlib::find(logical_path).ok_or_else(|| {
+                self.resolve_bundled(logical_path).ok_or_else(|| {
                     module.error(Diagnostic {
                         span: *span,
                         message: format!(
@@ -458,16 +579,15 @@ impl Loader<'_> {
                             logical_path.join(".")
                         ),
                     })
-                })?;
-                PathBuf::from(core.path)
+                })?
             } else {
                 if self.in_memory {
                     return Err(module.error(Diagnostic { span: *span, message: "module loading requires the file-based checker (project::check_file or aremc --check)".into() }));
                 }
-                if bundled.is_some() {
+                if tier.is_some() {
                     return Err(module.error(Diagnostic {
                         span: *span,
-                        message: "bundled Core modules cannot import project modules".into(),
+                        message: "bundled library modules cannot import project modules".into(),
                     }));
                 }
                 let (root, components, test_root) = self.import_location(path, logical_path);
@@ -587,6 +707,7 @@ mod portability_tests {
         for source in [
             "unopen Core.Prelude\nopen Std.IO",
             "unopen Core.Prelude\nopen Alloc.List",
+            "unopen Core.Prelude\nopen Test",
             "unopen Core.Prelude\nforeign type Text = rust \"alloc::string::String\"",
             "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
             "unopen Core.Prelude\nforeign write : String -> Unit = rust \"__arem::write_line\"",
@@ -614,6 +735,7 @@ mod portability_tests {
     fn alloc_cannot_import_std_or_use_hosted_paths() {
         for source in [
             "unopen Core.Prelude\nopen Std.IO",
+            "unopen Core.Prelude\nopen Test",
             "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
         ] {
             let mut loader = Loader {

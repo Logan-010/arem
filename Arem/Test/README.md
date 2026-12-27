@@ -1,6 +1,8 @@
 # Arem Test
 
-Testing suite for Arem, includes utilities like declaring a list of tests,
-assertions, if tests should fail or not, etc.
+Test is an [Aremgo library project](../README.md). Run `aremgo check`,
+`aremgo build`, or `aremgo test` from this directory.
 
-Currently a stub.
+The compiler bundles `src/Test.arem`, so other projects can `open Test`
+without installing a separate package. The namespace is currently empty;
+assertions and other testing helpers are planned.

@@ -103,6 +103,20 @@ impl Inferencer {
         if let Some(rust) = &declaration.rust {
             validate_rust_path(rust).map_err(|message| self.error(declaration.span, message))?;
         }
+        for attribute in declaration.all_rust_attributes() {
+            if matches!(
+                name.as_str(),
+                crate::stdlib::IO_TYPE | crate::stdlib::RESULT_TYPE
+            ) {
+                return Err(self.error(
+                    attribute.span,
+                    "this type has a compiler-provided Rust representation",
+                ));
+            }
+            for path in attribute.paths() {
+                validate_rust_path(path).map_err(|message| self.error(attribute.span, message))?;
+            }
+        }
         self.type_scope
             .insert(declaration.name.clone(), name.clone());
         self.type_definitions

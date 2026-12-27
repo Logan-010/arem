@@ -45,7 +45,7 @@
 
 ["open" "unopen"] @keyword
 ["=" "->" "+" "-" "*" "/" "<" ">" "<=" ">=" "<>" "&&" "||" "&" "|"] @operator
-["(" ")" "{" "}"] @punctuation.bracket
+["(" ")" "{" "}" "[" "]"] @punctuation.bracket
 ["." "," ";" ";;" ":"] @punctuation.delimiter
 
 (import_declaration module: (path (identifier) @module))
@@ -62,6 +62,7 @@
 (method_signature name: (identifier) @function)
 (foreign_function name: (identifier) @function)
 (foreign_macro name: (identifier) @function)
+(derive_attribute "derive" @keyword)
 (test_declaration name: (identifier) @function)
 (field_expression field: (identifier) @property)
 (field_declaration name: (identifier) @property)

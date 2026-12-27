@@ -5,6 +5,18 @@ entire standard library is not automatically included. Tree shaking allows your
 code to compile to only what's needed rather than the entire massive standard
 library.
 
+Core, Alloc, Std, and Test are separate `aremgo` library projects. Run `aremgo check`,
+`aremgo build`, or `aremgo test` from the library's directory. These commands
+compile every module in that project's `src/`, even if its namespace root
+doesn't open it. Imports within that tier use the local sources; imports of
+other tiers use the installed compiler's bundled sources.
+
+Building `aremc` discovers and embeds each project's `.arem` files under
+`src/`. For example, `Std/src/IO.arem` becomes `Std.IO`, and
+`Core/src/Cmp/Ord.arem` becomes `Core.Cmp.Ord`. `src/<Tier>.arem` is the namespace
+root. Programs import these modules normally without installing separate
+packages or needing this checkout at runtime.
+
 ## Core
 
 Core is a portable library using Rust's core crate. Only
@@ -31,9 +43,14 @@ errors. Crypto, an Async runtime, and encoding utilities remain planned work.
 Most modules in Arem's standard library are Rust crates/standard library ported
 to Arem via Arem's direct Rust FFI.
 
+Add registry or Git crates to `Std/Aremgo.toml` under `[rust-dependencies]`.
+`aremgo` automatically supplies those dependencies when a consumer reaches
+a Std module. The installed tools ship a vendor snapshot so consumers can build
+offline. See [updating the snapshot](Std/README.md#updating-stds-vendored-rust-crates).
+
 Like Rust's `std` crate, the main entry point into the standard library.
 
 ## Test
 
-Test is Arem's testing module and includes utilities for writing unit and
-integration tests.
+`open Test` loads Arem's testing library. The namespace is currently empty;
+utilities for writing unit and integration tests are planned.

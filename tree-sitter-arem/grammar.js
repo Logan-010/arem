@@ -38,19 +38,19 @@ module.exports = grammar({
     _inline_test: ($) => seq("test", $._test_body),
     _test_body: ($) => seq(field("name", $.identifier), "=", field("body", $._expression)),
 
-    type_declaration: ($) => seq(
-      optional("pub"),
-      choice(
-        seq("foreign", "type", field("name", $.identifier), optional($.generic_parameters), "=", "rust", $.string),
-        seq(optional("opaque"), "type", field("name", $.identifier), optional($.generic_parameters), "=",
-          choice($.variant_list, seq($.record_type, optional(";")))),
-      ),
+    type_declaration: ($) => choice(
+      seq(optional("pub"), "foreign", "type", field("name", $.identifier), optional($.generic_parameters), "=", "rust", $.string),
+      seq(repeat(choice($.rust_attribute, $.derive_attribute)), optional("pub"), optional("opaque"),
+        "type", field("name", $.identifier), optional($.generic_parameters), "=",
+        choice($.variant_list, seq($.record_type, optional(";")))),
     ),
+    derive_attribute: ($) => seq("#", "[", "derive", "(", separated($.string, ","), ")", "]"),
+    rust_attribute: ($) => seq("#", "[", "rust", "(", $.string, optional(seq(",", $.string)), ")", "]"),
     variant_list: ($) => seq(optional("|"), separated($.variant, "|")),
-    variant: ($) => seq(field("name", $.identifier), optional(seq("of", field("payload", $._type)))),
+    variant: ($) => seq(repeat($.rust_attribute), field("name", $.identifier), optional(seq("of", field("payload", $._type)))),
     record_type: ($) => seq("{", fields($.field_declaration), "}"),
     field_declaration: ($) => seq(
-      optional("pub"), field("name", $.identifier), ":", field("type", $._type),
+      repeat($.rust_attribute), optional("pub"), field("name", $.identifier), ":", field("type", $._type),
       optional(seq("+", field("environment", $.type_variable))),
     ),
 

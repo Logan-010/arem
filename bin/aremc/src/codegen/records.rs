@@ -73,23 +73,17 @@ impl Record<'_> {
 
 pub(super) fn catalog(checked: &CheckedProject) -> BTreeMap<String, Record<'_>> {
     let mut records = BTreeMap::new();
-    for path in &checked.project.order {
-        let source = &checked.project.modules[path];
-        for item in &source.syntax.items {
-            if let Item::Type(declaration) = item
-                && declaration.rust.is_none()
-            {
-                let nominal = &checked.modules[path].type_names[&declaration.span];
-                records.insert(
-                    nominal.clone(),
-                    Record {
-                        index: records.len(),
-                        definition: &checked.entry().types[nominal],
-                        declaration,
-                        source,
-                    },
-                );
-            }
+    for (source, nominal, declaration) in checked.declared_types() {
+        if declaration.rust.is_none() {
+            records.insert(
+                nominal.to_owned(),
+                Record {
+                    index: records.len(),
+                    definition: &checked.entry().types[nominal],
+                    declaration,
+                    source,
+                },
+            );
         }
     }
     records
@@ -162,6 +156,7 @@ pub(super) fn emit(
             callables: Vec::new(),
         };
         let generated = (|| -> Result<String, Diagnostic> {
+            let attributes = rust_attributes(&record.declaration.rust_attributes);
             let generics = generic_arguments(&parameters);
             let outlives = rust_outlives(&record.definition.outlives, &parameters);
             let phantom = format!(
@@ -179,6 +174,8 @@ pub(super) fn emit(
                 let mut variants = Vec::new();
                 for (index, constructor) in record.definition.constructors.iter().enumerate() {
                     let span = record.declaration.constructors[index].span;
+                    let variant_attributes =
+                        rust_attributes(&record.declaration.constructors[index].rust_attributes);
                     let name = export_name(&constructor.name, span)?;
                     variants.push(if let Some(payload) = &constructor.payload {
                         if elided_borrow(payload) {
@@ -191,9 +188,9 @@ pub(super) fn emit(
                         } else {
                             native
                         };
-                        format!("{name}({native})")
+                        format!("{variant_attributes}{name}({native})")
                     } else {
-                        name
+                        format!("{variant_attributes}{name}")
                     });
                 }
                 if !parameters.is_empty() {
@@ -204,7 +201,7 @@ pub(super) fn emit(
                 }
                 return Ok(if record.definition.opaque {
                     format!(
-                        "pub struct __arem_record_{}{generics}{outlives} {{ pub(crate) __value: __arem_variants_{}{generics} }}\npub(crate) enum __arem_variants_{}{generics}{outlives} {{ {} }}\n",
+                        "{attributes}pub struct __arem_record_{}{generics}{outlives} {{ pub(crate) __value: __arem_variants_{}{generics} }}\npub(crate) enum __arem_variants_{}{generics}{outlives} {{ {} }}\n",
                         record.index,
                         record.index,
                         record.index,
@@ -212,7 +209,7 @@ pub(super) fn emit(
                     )
                 } else {
                     format!(
-                        "pub enum __arem_record_{}{generics}{outlives} {{ {} }}\n",
+                        "{attributes}pub enum __arem_record_{}{generics}{outlives} {{ {} }}\n",
                         record.index,
                         variants.join(", ")
                     )
@@ -229,12 +226,17 @@ pub(super) fn emit(
                 .iter()
                 .enumerate()
             {
-                let span = record.declaration.fields.as_ref().unwrap()[index].span;
+                let field_declaration = &record.declaration.fields.as_ref().unwrap()[index];
+                let span = field_declaration.span;
+                let field_attributes = rust_attributes(&field_declaration.rust_attributes);
                 let action = io::action_result(&field.ty);
                 let callable = field.ty.callable_parts().is_some();
                 let parameter_type = if let Some(result) = action {
-                    if crate::stdlib::by_path(&record.source.path)
-                        .is_some_and(|module| module.name[0] == "Core")
+                    if record
+                        .source
+                        .bundled_id
+                        .as_ref()
+                        .is_some_and(|id| id.starts_with("Core"))
                     {
                         return Err(error(
                             span,
@@ -246,8 +248,11 @@ pub(super) fn emit(
                     generator.uses_alloc = true;
                     format!("super::__arem_io::BoxedIO<{result}>")
                 } else if callable {
-                    if crate::stdlib::by_path(&record.source.path)
-                        .is_some_and(|module| module.name[0] == "Core")
+                    if record
+                        .source
+                        .bundled_id
+                        .as_ref()
+                        .is_some_and(|id| id.starts_with("Core"))
                     {
                         return Err(error(
                             span,
@@ -276,7 +281,7 @@ pub(super) fn emit(
                 };
                 let name = export_name(&field.name, span)?;
                 let visibility = if field.public { "pub" } else { "pub(crate)" };
-                fields.push(format!("{visibility} {name}: {ty}"));
+                fields.push(format!("{field_attributes}{visibility} {name}: {ty}"));
                 parameters.push(format!("__field{index}: {parameter_type}"));
                 values.push(format!(
                     "{name}: {}",
@@ -294,7 +299,7 @@ pub(super) fn emit(
             fields.push(format!("pub(crate) {marker}: {phantom}"));
             values.push(format!("{marker}: ::core::marker::PhantomData"));
             let mut code = format!(
-                "pub struct __arem_record_{}{generics}{outlives} {{ {} }}\n",
+                "{attributes}pub struct __arem_record_{}{generics}{outlives} {{ {} }}\n",
                 record.index,
                 fields.join(", ")
             );

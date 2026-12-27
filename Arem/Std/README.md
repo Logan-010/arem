@@ -15,6 +15,27 @@ Printing is deferred until its IO action runs. Std is bundled but never opened
 implicitly; it is rejected by `--emit-rust --no-std`. See
 [portability and backend limits](../../docs/no-std.md).
 
+Std is an [Aremgo library project](../README.md). Its implemented modules live
+in `src/`. `aremgo check`, `build`, and `test` use Cargo offline in this project.
+Installed tools carry the vendor snapshot, so projects whose only Rust
+dependencies come from Std can build offline without a Cargo cache.
+
+## Updating Std's vendored Rust crates
+
+After editing `[rust-dependencies]` in `Aremgo.toml`, refresh the snapshot from
+`Arem/Std`:
+
+```sh
+aremgo vendor > .cargo/config.toml.new &&
+  mv .cargo/config.toml.new .cargo/config.toml
+aremgo check
+```
+
+Commit `vendor/`, `.cargo/config.toml`, and `Aremgo.lock` together with the
+manifest change.
+Rebuild `aremgo` and `aremlsp` to ship the new snapshot. The vendor command is
+the step that may fetch newly added or updated Rust crates.
+
 The modules below are future plans, not implemented APIs.
 
 ## TO-DO

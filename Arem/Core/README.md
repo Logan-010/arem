@@ -124,9 +124,8 @@ Declaration documentation includes native traits, Rust bridges, associated types
 implementations, and foreign functions. Opaque constructors and private fields of
 opaque records remain hidden. See [documentation behavior](../../docs/documentation.md).
 
-New source modules must be added to `bin/aremc/src/stdlib.rs` to be bundled.
-Only registered modules are exposed; unrecognized `Core` imports never fall back
-to user source directories.
+Add new modules under `src/`; the compiler discovers them when it is rebuilt.
+Unrecognized `Core` imports never fall back to user source directories.
 
 The initial Rust backend emits only functions transitively needed by the entry
 module's public exports. Importing `Core.Prelude` does not force emission of every

@@ -180,9 +180,10 @@ foreign pure macro assert_eq = rust "core::assert_eq"
 - The trust level is required: `pure`, `safe`, or `unsafe`. The compiler
   cannot see inside the expansion, so the declared level is the effect/trust
   boundary; `foreign unsafe macro` invocations expand inside an `unsafe` block.
-- The Rust path must be a `::`-separated identifier path. By design it names
-  an std/core macro; the compiler validates the path shape, not its
-  resolution.
+- The Rust path is a `::`-separated identifier path. It can name a declarative
+  macro or a function-like procedural macro from any Rust dependency declared
+  in `[rust-dependencies]`. Use the Cargo dependency alias in the path. The
+  Arem compiler checks its syntax; Rust resolves and expands the macro.
 - Macros are module-local: they cannot be `pub`, cannot be re-exported, and
   cannot be passed around as values — only annotated invocations are allowed.
 - Every invocation must carry an explicit type annotation on the application,
@@ -194,6 +195,34 @@ foreign pure macro assert_eq = rust "core::assert_eq"
   macro as generated bindings (runtime values, not source tokens). A macro
   that repeats its arguments therefore cannot re-evaluate them, preserving
   Arem's single-evaluation contract.
+
+### Rust derives and attributes
+
+Put `#[derive(...)]` before a source-defined record or variant type to apply
+Rust derives to its generated type. The arguments are quoted Rust paths.
+`#[rust("path")]` and `#[rust("path", "arguments")]` emit Rust attributes,
+including procedural attribute macros and derive helper attributes. The
+optional second string contains the balanced Rust tokens inside the attribute's
+parentheses. Helper attributes can also precede a record field or variant.
+
+```ocaml
+#[derive("serde::Serialize", "serde::Deserialize")]
+pub type Packet = {
+  #[rust("serde", "rename = \"id\"")]
+  pub packet_id : I32
+}
+```
+
+This example requires `serde` with its `derive` feature in `[rust-dependencies]`.
+The Rust compiler expands the macros at build time. They see the generated
+Rust layout, including backend-specific names and marker fields; these
+attributes do not define an Arem serialization format. Arem does not infer
+trait evidence from a Rust expansion. Declare the corresponding `foreign impl`
+when using a derived implementation through an Arem Rust trait bridge.
+Attributes do not apply to Arem bindings or `foreign type` aliases.
+
+See the runnable [Rust macro](../examples/rust-macros) and
+[Serde derive](../examples/serde-derive) projects.
 
 ### Unit tests
 

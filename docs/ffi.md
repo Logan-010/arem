@@ -34,6 +34,11 @@ identifiers, not expressions or macros. Use `Unit` for a nullary Rust function,
 and consuming curry stages where later arguments capture earlier owned ones.
 Rust validates the Rust signature against the declared Arem types.
 
+Use [`foreign macro`](language.md#rust-macro-invocation) for Rust
+expression macros, including those from external crates. Use
+[`#[derive(...)]` or `#[rust(...)]`](language.md#rust-derives-and-attributes)
+to apply derives or attribute macros to generated Rust types.
+
 `Core.Result.Result<T, E>` is the native Rust `core::result::Result<T, E>` in
 both backends. The error is an ordinary owned value. It need not implement
 `Display`, `Any`, or `'static` for exception transport: there is no exception

@@ -3,6 +3,22 @@
 use super::*;
 
 #[test]
+fn bundled_test_is_available_without_a_local_library() {
+    let fixture = Fixture::new(&[
+        ("Main.arem", "open Test\nlet answer = 42"),
+        ("Test.arem", "invalid project file must not be parsed"),
+    ]);
+    let checked = fixture.check().unwrap();
+    assert_eq!(types(&checked), ["I32"]);
+    assert!(
+        checked
+            .project
+            .modules
+            .contains_key(Path::new("Test/Test.arem"))
+    );
+}
+
+#[test]
 fn bundled_std_is_reserved_and_does_not_leak_hosted_names_into_core() {
     let fixture = Fixture::new(&[
         (

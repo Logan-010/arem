@@ -399,11 +399,18 @@ impl Inferencer {
         for path in &project.order {
             let module = &project.modules[path];
             self.module_path = path.clone();
-            let relative = path.strip_prefix(&project.source_root).unwrap_or(path);
+            self.core_module = module
+                .bundled_id
+                .as_ref()
+                .is_some_and(|id| id.starts_with("Core"));
+            let relative = module
+                .bundled_id
+                .as_deref()
+                .unwrap_or_else(|| path.strip_prefix(&project.source_root).unwrap_or(path));
             self.module_name = relative
                 .with_extension("")
                 .to_string_lossy()
-                .replace('/', ".");
+                .replace(['/', std::path::MAIN_SEPARATOR], ".");
             let imports = module
                 .dependencies
                 .iter()
@@ -451,6 +458,7 @@ struct Inferencer {
     projected_numbers: Vec<(Type, u16, Span)>,
     pending_matches: Vec<patterns::PendingMatch>,
     module_path: PathBuf,
+    core_module: bool,
     module_name: String,
     /// Foreign macros of the module being checked: name to declared trust.
     /// Macros never join the value environment; the annotation is the contract.
@@ -539,7 +547,7 @@ impl Inferencer {
     }
 
     fn is_core_module(&self) -> bool {
-        crate::stdlib::by_path(&self.module_path).is_some_and(|module| module.name[0] == "Core")
+        self.core_module
     }
 
     fn unify(&mut self, left: &Type, right: &Type, span: Span) -> Result<(), Diagnostic> {

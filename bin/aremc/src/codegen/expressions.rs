@@ -276,7 +276,15 @@ impl Generator<'_> {
                 };
                 Ok(format!("({left} {operator} {right})"))
             }
-            ExprKind::Annotated { expression, .. } => self.expression(expression, environment),
+            ExprKind::Annotated { expression, .. } => {
+                if expression.value_path().is_some_and(|path| {
+                    matches!(environment.get(&path.join(".")), Some(Symbol::Macro { .. }))
+                }) {
+                    self.application(expression, environment)
+                } else {
+                    self.expression(expression, environment)
+                }
+            }
         }
     }
     pub(super) fn application(

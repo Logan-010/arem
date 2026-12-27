@@ -80,6 +80,7 @@ pub enum TokenKind {
     Colon,
     Pipe,
     Dot,
+    Hash,
     Comma,
     Semicolon,
     DoubleSemicolon,
@@ -206,6 +207,10 @@ impl Lexer<'_> {
                 '.' => {
                     self.bump();
                     TokenKind::Dot
+                }
+                '#' => {
+                    self.bump();
+                    TokenKind::Hash
                 }
                 ';' => {
                     self.bump();

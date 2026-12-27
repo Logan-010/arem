@@ -1,0 +1,5 @@
+[package]
+name = "rust-macros"
+
+[rust-dependencies]
+demo_macros = { package = "example-macros", path = "macros" }
