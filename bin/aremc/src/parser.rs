@@ -39,12 +39,16 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 pub fn parse(source: &str) -> Result<Module, ParseError> {
+    parse_through(source, None)
+}
+
+pub(crate) fn parse_through(source: &str, through: Option<usize>) -> Result<Module, ParseError> {
     Parser {
         tokens: lex(source)?,
         cursor: 0,
         source,
     }
-    .module()
+    .module(through)
 }
 
 struct Parser<'a> {

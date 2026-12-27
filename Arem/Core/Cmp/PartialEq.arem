@@ -5,6 +5,7 @@ pub pure foreign trait PartialEq<'rhs> = rust "core::cmp::PartialEq" {
   let eq : &Self -> &'rhs -> Bool;
   let ne : &Self -> &'rhs -> Bool
 }
+
 foreign impl PartialEq<U64> for U64 {}
 foreign impl PartialEq<U32> for U32 {}
 foreign impl PartialEq<U16> for U16 {}

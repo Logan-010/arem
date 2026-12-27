@@ -1,20 +1,23 @@
+mod completion;
+mod diagnostics;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use aremc::lexer::Span;
-use aremc::project::{CheckedProject, ProjectError};
+use aremc::project::CheckedProject;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{self, Notification as _};
 use lsp_types::request::{self, Request as _};
 use lsp_types::{
-    Diagnostic, DiagnosticSeverity, GotoDefinitionParams, Hover, HoverContents, HoverParams,
-    Location, MarkupContent, MarkupKind, PositionEncodingKind, PublishDiagnosticsParams, Range,
-    ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    CompletionOptions, GotoDefinitionParams, Hover, HoverContents, HoverParams, Location,
+    MarkupContent, MarkupKind, PositionEncodingKind, ServerCapabilities,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, Uri,
 };
 use serde_json::json;
 use url::Url;
@@ -45,10 +48,31 @@ fn run() -> Result<()> {
         )),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
         definition_provider: Some(lsp_types::OneOf::Left(true)),
+        completion_provider: Some(CompletionOptions {
+            trigger_characters: Some(vec![".".into()]),
+            ..CompletionOptions::default()
+        }),
         ..ServerCapabilities::default()
     })?)?;
     let mut server = Server::default();
-    for message in &connection.receiver {
+    let (jobs, results, worker) = diagnostics::worker()?;
+    let mut revision = 0;
+    loop {
+        let message = crossbeam_channel::select! {
+            recv(results) -> result => {
+                let (checked_revision, diagnostics) = result?;
+                if checked_revision == revision {
+                    for diagnostics in server.publish(diagnostics) {
+                        connection.sender.send(Notification::new(
+                            notification::PublishDiagnostics::METHOD.into(), diagnostics,
+                        ).into())?;
+                    }
+                }
+                continue;
+            }
+            recv(connection.receiver) -> message => message,
+        };
+        let Ok(message) = message else { break };
         match message {
             Message::Request(request) => {
                 if connection.handle_shutdown(&request)? {
@@ -61,22 +85,18 @@ fn run() -> Result<()> {
             }
             Message::Notification(note) => {
                 if server.notification(note) {
-                    for diagnostics in server.check() {
-                        connection.sender.send(
-                            Notification::new(
-                                notification::PublishDiagnostics::METHOD.into(),
-                                diagnostics,
-                            )
-                            .into(),
-                        )?;
-                    }
+                    revision += 1;
+                    jobs.send(server.check(revision))?;
                 }
             }
             Message::Response(_) => {}
         }
     }
+    drop(jobs);
+    drop(results);
     drop(connection);
     io.join()?;
+    worker.join().map_err(|_| "Rust check worker panicked")?;
     Ok(())
 }
 
@@ -89,7 +109,7 @@ struct Document {
 #[derive(Default)]
 struct Server {
     documents: BTreeMap<String, Document>,
-    checked: BTreeMap<String, CheckedProject>,
+    checked: BTreeMap<String, Arc<CheckedProject>>,
     published: BTreeSet<String>,
 }
 
@@ -168,73 +188,11 @@ impl Server {
         }
     }
 
-    fn check(&mut self) -> Vec<PublishDiagnosticsParams> {
-        let overlays = self
-            .documents
+    fn overlays(&self) -> BTreeMap<PathBuf, String> {
+        self.documents
             .values()
             .map(|document| (document.path.clone(), document.text.clone()))
-            .collect();
-        let mut diagnostics: BTreeMap<String, Vec<Diagnostic>> = self
-            .documents
-            .keys()
-            .cloned()
-            .map(|uri| (uri, Vec::new()))
-            .collect();
-        self.checked.clear();
-        for (uri, document) in &self.documents {
-            match aremgo::check_document(&document.path, &overlays) {
-                Ok(checked) => {
-                    self.checked.insert(uri.clone(), checked);
-                }
-                Err(error) => {
-                    let (uri, diagnostic) = self.diagnostic(uri, error);
-                    let list = diagnostics.entry(uri).or_default();
-                    if !list.contains(&diagnostic) {
-                        list.push(diagnostic);
-                    }
-                }
-            }
-        }
-        let published = diagnostics.keys().cloned().collect();
-        for uri in self.published.difference(&published) {
-            diagnostics.insert(uri.clone(), Vec::new());
-        }
-        self.published = published;
-        diagnostics
-            .into_iter()
-            .map(|(uri, diagnostics)| {
-                let version = self.documents.get(&uri).map(|document| document.version);
-                PublishDiagnosticsParams::new(
-                    uri.parse().expect("validated URI"),
-                    diagnostics,
-                    version,
-                )
-            })
             .collect()
-    }
-
-    fn diagnostic(&self, fallback: &str, error: ProjectError) -> (String, Diagnostic) {
-        let (uri, range, message) = if let Some(uri) = self.uri(&error.path) {
-            let range = error
-                .source
-                .as_deref()
-                .map_or_else(Range::default, |source| {
-                    text::range(source, error.diagnostic.span)
-                });
-            (uri.as_str().to_owned(), range, error.diagnostic.message)
-        } else {
-            (fallback.to_owned(), Range::default(), error.to_string())
-        };
-        (
-            uri,
-            Diagnostic {
-                range,
-                severity: Some(DiagnosticSeverity::ERROR),
-                source: Some("aremc".into()),
-                message,
-                ..Diagnostic::default()
-            },
-        )
     }
 
     fn request(&self, request: Request) -> Response {
@@ -244,6 +202,10 @@ impl Server {
             request::GotoDefinition::METHOD => {
                 serde_json::from_value::<GotoDefinitionParams>(request.params)
                     .map(|params| json!(self.definition(params.text_document_position_params)))
+            }
+            request::Completion::METHOD => {
+                serde_json::from_value::<lsp_types::CompletionParams>(request.params)
+                    .map(|params| json!(self.complete(params.text_document_position)))
             }
             _ => {
                 return Response::new_err(

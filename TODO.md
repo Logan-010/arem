@@ -590,7 +590,8 @@ does not enable no_std executable emission.
 - [x] Publish compiler diagnostics using UTF-16 editor ranges and unsaved buffers.
 - [x] Add inferred-type hover and go-to-definition using compiler-resolved declarations and Aremgo import scopes.
 - [x] Test protocol exchanges, import resolution, shadowing, and unsaved edits.
-- [ ] Add completion.
+- [x] Complete in-scope names, qualified members, types, and record fields in unsaved buffers.
+- [x] Publish Rust type and borrow errors for unsaved Arem, using Aremgo's cached Git and Rust dependency resolution.
 
 ### Tree-sitter
 

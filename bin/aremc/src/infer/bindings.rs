@@ -211,6 +211,12 @@ impl Inferencer {
                 self.annotation(result, variables)?,
             )),
             TypeKind::Named { path, arguments } => {
+                if path
+                    .last()
+                    .is_some_and(|name| self.at_completion(annotation.span, name))
+                {
+                    return self.complete_type(path, annotation.span);
+                }
                 if self.is_core_module() && path == &["String"] {
                     return Err(self.error(
                         annotation.span,

@@ -10,8 +10,7 @@ use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
 use aremgo::dependencies::{Resolution, source_root};
 use aremgo::manifest::{MANIFEST, Manifest, discover, valid_package_name};
-use aremgo::{Result, atomic_write, canonical, read};
-use serde::Serialize;
+use aremgo::{Result, atomic_write, canonical, cargo, read};
 
 const USAGE: &str =
     "usage: aremgo new <path> | check | build | run [-- <args>...] | test [-- <args>...]";
@@ -118,52 +117,18 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         }
     };
 
-    #[derive(Serialize)]
-    struct CargoManifest<'a> {
-        package: CargoPackage<'a>,
-        dependencies: &'a BTreeMap<String, toml::Value>,
-        workspace: toml::Table,
-        lib: Option<CargoLib>,
-        #[serde(rename = "test", skip_serializing_if = "Vec::is_empty")]
-        tests: Vec<&'a integration_tests::CargoTest>,
-    }
-
-    #[derive(Serialize)]
-    struct CargoPackage<'a> {
-        name: &'a str,
-        version: &'a str,
-        edition: &'static str,
-        publish: bool,
-        autobins: bool,
-    }
-
-    #[derive(Serialize)]
-    struct CargoLib {
-        path: &'static str,
-        doctest: bool,
-    }
-
     let generated = make_directory(&state.join("cargo"))?;
     let generated_source = make_directory(&generated.join("src"))?;
     let cargo_manifest = generated.join("Cargo.toml");
-    atomic_write(
+    cargo::write_manifest(
         &cargo_manifest,
-        &toml::to_string_pretty(&CargoManifest {
-            package: CargoPackage {
-                name: &manifest.package.name,
-                version: &manifest.package.version,
-                edition: "2024",
-                publish: false,
-                autobins: !testing,
-            },
-            dependencies: &resolution.rust,
-            workspace: toml::Table::new(),
-            lib: testing.then_some(CargoLib {
-                path: "src/unit_tests.rs",
-                doctest: false,
-            }),
-            tests: integrations.iter().map(|(target, _)| target).collect(),
-        })?,
+        &manifest.package,
+        &resolution.rust,
+        testing.then_some("src/unit_tests.rs"),
+        &integrations
+            .iter()
+            .map(|(target, _)| target)
+            .collect::<Vec<_>>(),
     )?;
     atomic_write(
         &generated_source.join(if testing { "unit_tests.rs" } else { "main.rs" }),
@@ -176,24 +141,13 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         }
     }
     let cargo_lock = generated.join("Cargo.lock");
-    if resolution.cargo_lock.is_empty() {
-        match fs::remove_file(&cargo_lock) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    } else {
-        atomic_write(&cargo_lock, &resolution.cargo_lock)?;
-    }
-
-    let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    cargo
-        .current_dir(root)
-        .arg(if command == "run" { "build" } else { command })
-        .arg("--manifest-path")
-        .arg(cargo_manifest)
-        .arg("--target-dir")
-        .arg(state.join("build"));
+    cargo::seed_lock(&cargo_lock, &resolution.cargo_lock)?;
+    let mut cargo = cargo::command(
+        root,
+        if command == "run" { "build" } else { command },
+        &cargo_manifest,
+        &state.join("build"),
+    );
     if testing {
         cargo.arg("--no-run");
     }

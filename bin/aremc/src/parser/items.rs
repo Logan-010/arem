@@ -3,9 +3,12 @@
 use super::*;
 
 impl Parser<'_> {
-    pub(super) fn module(mut self) -> Result<Module, ParseError> {
-        let mut items = Vec::new();
+    pub(super) fn module(mut self, through: Option<usize>) -> Result<Module, ParseError> {
+        let mut items: Vec<Item> = Vec::new();
         while self.peek().is_some() {
+            if through.is_some_and(|end| items.last().is_some_and(|item| item.span().end >= end)) {
+                break;
+            }
             if self.eat(&TokenKind::DoubleSemicolon) {
                 continue;
             }

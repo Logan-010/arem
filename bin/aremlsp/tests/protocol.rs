@@ -42,6 +42,10 @@ impl Client {
         assert_eq!(initialize["capabilities"]["textDocumentSync"]["change"], 2);
         assert_eq!(initialize["capabilities"]["hoverProvider"], true);
         assert_eq!(initialize["capabilities"]["definitionProvider"], true);
+        assert_eq!(
+            initialize["capabilities"]["completionProvider"]["triggerCharacters"],
+            json!(["."])
+        );
         client.notify("initialized", json!({}));
         client
     }
@@ -116,6 +120,23 @@ fn uri(path: &Path) -> String {
 
 fn position(uri: &str, line: u32, character: u32) -> Value {
     json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
+}
+
+fn replace(client: &mut Client, uri: &str, version: i32, source: &str) {
+    client.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": uri, "version": version},
+            "contentChanges": [{"text": source}],
+        }),
+    );
+}
+
+fn completion(client: &mut Client, uri: &str, source: &str, before: &str) -> Value {
+    let head = &source[..source.find(before).unwrap() + before.len()];
+    let line = head.lines().count() as u32 - 1;
+    let column = head.lines().last().unwrap().encode_utf16().count() as u32;
+    client.request(20, "textDocument/completion", position(uri, line, column))
 }
 
 #[test]
@@ -216,5 +237,188 @@ fn hover_and_definition_respect_project_imports_and_lexical_shadowing() {
     let goto = client.request(6, "textDocument/definition", position(&main_uri, 1, 21));
     assert_eq!(goto["range"]["start"]["line"], 0);
     assert!(fs::read_to_string(&helper).unwrap().contains("42"));
+    client.close();
+}
+
+#[test]
+fn completion_uses_lexical_scope_and_utf16_replacement_in_incomplete_buffers() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let source = "let item = 42\nlet sibling _ = let item_other = 0 in ()\n\
+                  let use_item (item : Bool) = let item_caption = \"🎵\" in itTAIL\n\
+                  let item_later =\n";
+    let mut client = Client::new();
+    client.open(&uri, source);
+    let diagnostics = client.diagnostics();
+    assert!(!diagnostics["diagnostics"].as_array().unwrap().is_empty());
+    let items = completion(&mut client, &uri, source, "in it");
+    let names: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["label"])
+        .collect();
+    assert_eq!(names, vec!["item", "item_caption"]);
+    assert_eq!(items[0]["detail"], "Bool");
+    let start = source
+        .lines()
+        .nth(2)
+        .unwrap()
+        .split("itTAIL")
+        .next()
+        .unwrap()
+        .encode_utf16()
+        .count();
+    assert_eq!(
+        items[0]["textEdit"],
+        json!({
+            "newText": "item",
+            "range": {
+                "start": {"line": 2, "character": start},
+                "end": {"line": 2, "character": start + 6}
+            }
+        })
+    );
+    let source = "let use_item (item : Bool) = (it";
+    replace(&mut client, &uri, 2, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "= (it");
+    assert_eq!(items[0]["label"], "item");
+    client.close();
+}
+
+#[test]
+fn completion_respects_module_exports_and_record_visibility() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(
+        root.join("Helper.arem"),
+        "pub type Row = { pub name: String; hidden: I32 }\n\
+         pub let data : Row = { name = \"hello\"; hidden = 2 }\n\
+         let internal = true\n",
+    )
+    .unwrap();
+    let uri = uri(&root.join("Scratch.arem"));
+    let mut client = Client::new();
+    let source = "open Helper (Row)\nlet value = Helper.";
+    client.open(&uri, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "Helper.");
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["label"], "data");
+    let source = "open Helper\nlet value = data.";
+    replace(&mut client, &uri, 2, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "data.");
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["label"], "name");
+    let source = "open Helper\nlet value : Helper.R = data";
+    replace(&mut client, &uri, 3, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "Helper.R");
+    assert_eq!(items[0]["label"], "Row");
+    client.close();
+}
+
+#[test]
+fn rustc_reports_borrow_errors_in_unsaved_source_and_clears_them_after_edits() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Scratch.arem");
+    let uri = uri(&path);
+    let source = "type Row = { value: String }\n\
+                  let escape (_ : Unit) : &String = let row = { value = \"local\" } in (&row).value\n\
+                  let borrowed = escape ()";
+    let mut client = Client::new();
+    client.open(&uri, source);
+    let diagnostics = client.diagnostics();
+    let error = diagnostics["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|error| error["code"] == "E0515")
+        .unwrap_or_else(|| panic!("{diagnostics}"));
+    assert_eq!(error["source"], "rustc");
+    assert!(error["range"]["start"]["line"].as_u64().unwrap() > 0);
+    assert!(
+        !client
+            .request(21, "textDocument/hover", position(&uri, 2, 17))
+            .is_null()
+    );
+    replace(&mut client, &uri, 2, "let value = \"fixed\"");
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    assert!(!path.exists());
+    client.close();
+}
+
+#[test]
+fn rustc_checks_arem_test_bodies_without_running_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let source = "pure foreign bad : I32 -> Bool = rust \"i32::abs\"\n\
+                  test bad_signature = let _ = bad 42 in ()";
+    let mut client = Client::new();
+    client.open(&uri, source);
+    let diagnostics = client.diagnostics();
+    let error = &diagnostics["diagnostics"][0];
+    assert_eq!(error["code"], "E0308", "{diagnostics}");
+    assert_eq!(error["range"]["start"]["line"], 1, "{diagnostics}");
+    client.close();
+}
+
+#[test]
+fn rustc_validates_the_generated_entrypoint_consumes_main() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Main.arem"));
+    let mut client = Client::new();
+    client.open(&uri, "open Core.IO\nlet main = pure ()\nlet moved = main");
+    let diagnostics = client.diagnostics();
+    let error = &diagnostics["diagnostics"][0];
+    assert_eq!(error["code"], "E0382", "{diagnostics}");
+    assert_eq!(error["range"]["start"]["line"], 1, "{diagnostics}");
+    client.close();
+}
+
+#[test]
+fn cargo_checks_rust_dependencies_against_the_unsaved_arem_signature() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir_all(root.join("helper/src")).unwrap();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Aremgo.toml"),
+        "[package]\nname = 'app'\n[rust-dependencies]\nhelper = { path = 'helper' }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("helper/Cargo.toml"),
+        "[package]\nname = 'helper'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("helper/src/lib.rs"),
+        "pub fn increment(n: i32) -> i32 { n + 1 }",
+    )
+    .unwrap();
+    let path = root.join("src/Worker.arem");
+    let uri = uri(&path);
+    let mut client = Client::new();
+    client.open(
+        &uri,
+        "pure foreign inc : I32 -> I32 = rust \"helper::increment\"\nlet value = inc 42",
+    );
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    replace(
+        &mut client,
+        &uri,
+        2,
+        "pure foreign inc : I32 -> Bool = rust \"helper::increment\"\nlet value = inc 42",
+    );
+    let diagnostics = client.diagnostics();
+    let error = &diagnostics["diagnostics"][0];
+    assert_eq!(error["code"], "E0308", "{diagnostics}");
+    assert_eq!(error["range"]["start"]["line"], 1, "{diagnostics}");
+    assert!(!root.join("target").exists());
+    assert!(!root.join("Aremgo.lock").exists());
+    assert!(!path.exists());
     client.close();
 }

@@ -370,6 +370,11 @@ fn lifetime_parameter(ty: &Type) -> &Type {
 }
 type Imports = BTreeMap<Vec<String>, Environment>;
 
+mod completion;
+use completion::CompletionQuery;
+pub(crate) use completion::complete_project;
+pub use completion::{COMPLETION_PROBE, Completion, CompletionKind};
+
 pub fn check(module: &Module) -> Result<CheckedModule, Diagnostic> {
     crate::project::check_module(module.clone())
 }
@@ -380,48 +385,59 @@ pub(crate) fn check_project(
 ) -> Result<BTreeMap<PathBuf, CheckedModule>, ProjectError> {
     // A shared allocator prevents type-variable ID collisions between files.
     let mut inferencer = Inferencer::default();
-    let mut exports: BTreeMap<PathBuf, Environment> = BTreeMap::new();
-    let mut checked: BTreeMap<PathBuf, CheckedModule> = BTreeMap::new();
-    for path in &project.order {
-        let module = &project.modules[path];
-        inferencer.module_path = path.clone();
-        let relative = path.strip_prefix(&project.source_root).unwrap_or(path);
-        inferencer.module_name = relative
-            .with_extension("")
-            .to_string_lossy()
-            .replace('/', ".");
-        let imports = module
-            .dependencies
-            .iter()
-            .map(|(name, dependency)| (name.clone(), exports[dependency].clone()))
-            .collect();
-        let type_imports = module
-            .dependencies
-            .iter()
-            .map(|(name, dependency)| (name.clone(), checked[dependency].type_exports.clone()))
-            .collect();
-        let trait_imports = module
-            .dependencies
-            .iter()
-            .map(|(name, dependency)| (name.clone(), checked[dependency].trait_exports.clone()))
-            .collect();
-        let (result, module_exports) = inferencer
-            .module(
-                &module.syntax,
-                &imports,
-                &type_imports,
-                &trait_imports,
-                check_main && path == &project.entry,
-            )
-            .map_err(|diagnostic| module.error(diagnostic))?;
-        exports.insert(path.clone(), module_exports);
-        checked.insert(path.clone(), result);
+    inferencer.project(project, check_main)
+}
+
+impl Inferencer {
+    fn project(
+        &mut self,
+        project: &Project,
+        check_main: bool,
+    ) -> Result<BTreeMap<PathBuf, CheckedModule>, ProjectError> {
+        let mut exports: BTreeMap<PathBuf, Environment> = BTreeMap::new();
+        let mut checked: BTreeMap<PathBuf, CheckedModule> = BTreeMap::new();
+        for path in &project.order {
+            let module = &project.modules[path];
+            self.module_path = path.clone();
+            let relative = path.strip_prefix(&project.source_root).unwrap_or(path);
+            self.module_name = relative
+                .with_extension("")
+                .to_string_lossy()
+                .replace('/', ".");
+            let imports = module
+                .dependencies
+                .iter()
+                .map(|(name, dependency)| (name.clone(), exports[dependency].clone()))
+                .collect();
+            let type_imports = module
+                .dependencies
+                .iter()
+                .map(|(name, dependency)| (name.clone(), checked[dependency].type_exports.clone()))
+                .collect();
+            let trait_imports = module
+                .dependencies
+                .iter()
+                .map(|(name, dependency)| (name.clone(), checked[dependency].trait_exports.clone()))
+                .collect();
+            let (result, module_exports) = self
+                .module(
+                    &module.syntax,
+                    &imports,
+                    &type_imports,
+                    &trait_imports,
+                    check_main && path == &project.entry,
+                )
+                .map_err(|diagnostic| module.error(diagnostic))?;
+            exports.insert(path.clone(), module_exports);
+            checked.insert(path.clone(), result);
+        }
+        Ok(checked)
     }
-    Ok(checked)
 }
 
 #[derive(Default)]
 struct Inferencer {
+    completion: Option<CompletionQuery>,
     next_variable: u32,
     substitutions: BTreeMap<u32, Type>,
     expression_types: BTreeMap<Span, Type>,

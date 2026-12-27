@@ -91,12 +91,16 @@ the program's tokens.
 ### Editor support
 
 Install with `cargo install --path bin/aremlsp --locked` and configure your LSP
-client to run `aremlsp` over standard input/output for `.arem` files. It reports
-compiler diagnostics for unsaved buffers, shows inferred types on hover, and
-jumps to resolved declarations in project and dependency files. It uses
-`Aremgo.toml` to resolve package imports. Run `aremgo check` once to populate
-any Git dependency checkouts; the language server itself does not fetch
-dependencies or run Cargo.
+client to run `aremlsp` over standard input/output for `.arem` files. It
+completes in-scope names, qualified module members, types, and record fields,
+shows inferred types on hover, and jumps to declarations. Diagnostics check
+unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
+
+For Aremgo projects, the server uses `Aremgo.toml` and `Aremgo.lock` and runs
+`cargo check --offline` in scratch space with the project's resolved Rust
+dependencies. Standalone files are checked with `rustc`. Run `aremgo check`
+to populate missing dependency caches. Cargo may run dependency build
+scripts and procedural macros as part of checking a project.
 
 For incremental syntax parsing and highlighting, use
 [`tree-sitter-arem`](tree-sitter-arem/README.md). Its build instructions cover

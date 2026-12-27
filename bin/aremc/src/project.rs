@@ -42,6 +42,7 @@ pub struct Project {
 pub struct CheckedProject {
     pub project: Project,
     pub modules: BTreeMap<PathBuf, CheckedModule>,
+    pub(crate) check_main: bool,
 }
 
 impl CheckedProject {
@@ -157,7 +158,21 @@ pub fn check_sources(
 ) -> Result<CheckedProject, ProjectError> {
     let project = load_sources(entry, sources)?;
     let modules = crate::infer::check_project(&project, check_main)?;
-    Ok(CheckedProject { project, modules })
+    Ok(CheckedProject {
+        project,
+        modules,
+        check_main,
+    })
+}
+
+/// Query the compiler's scope at an editor probe inserted into an overlay.
+pub fn complete_sources(
+    entry: &Path,
+    sources: Sources<'_>,
+    probe: Span,
+) -> Result<Vec<crate::infer::Completion>, ProjectError> {
+    let project = load_sources_through(entry, sources, Some(probe.end))?;
+    Ok(crate::infer::complete_project(&project, probe))
 }
 
 /// Check a bundled Core module and its dependencies under their canonical names,
@@ -197,7 +212,11 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
         order: loader.order,
     };
     let modules = crate::infer::check_project(&project, true)?;
-    Ok(CheckedProject { project, modules })
+    Ok(CheckedProject {
+        project,
+        modules,
+        check_main: true,
+    })
 }
 
 /// Imports are resolved from one fixed source root, never the process working
@@ -214,6 +233,14 @@ pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, Project
 }
 
 fn load_sources(entry: &Path, sources: Sources<'_>) -> Result<Project, ProjectError> {
+    load_sources_through(entry, sources, None)
+}
+
+fn load_sources_through(
+    entry: &Path,
+    sources: Sources<'_>,
+    through: Option<usize>,
+) -> Result<Project, ProjectError> {
     if entry
         .extension()
         .is_none_or(|extension| extension != "arem")
@@ -244,7 +271,7 @@ fn load_sources(entry: &Path, sources: Sources<'_>) -> Result<Project, ProjectEr
         stack: Vec::new(),
         in_memory: false,
     };
-    loader.load_module(&entry_path)?;
+    loader.load_module_through(&entry_path, through)?;
     Ok(Project {
         source_root: loader.root,
         entry: entry_path,
@@ -306,6 +333,14 @@ pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> 
 
 impl Loader<'_> {
     fn load_module(&mut self, path: &Path) -> Result<(), ProjectError> {
+        self.load_module_through(path, None)
+    }
+
+    fn load_module_through(
+        &mut self,
+        path: &Path,
+        through: Option<usize>,
+    ) -> Result<(), ProjectError> {
         if self.modules.contains_key(path) {
             return Ok(());
         }
@@ -322,11 +357,12 @@ impl Loader<'_> {
             fs::read_to_string(path)
                 .map_err(|error| file_error(path, format!("cannot read source: {error}")))?
         };
-        let syntax = crate::parser::parse(&source).map_err(|error| ProjectError {
-            path: path.into(),
-            source: Some(source.clone()),
-            diagnostic: error.into(),
-        })?;
+        let syntax =
+            crate::parser::parse_through(&source, through).map_err(|error| ProjectError {
+                path: path.into(),
+                source: Some(source.clone()),
+                diagnostic: error.into(),
+            })?;
         self.load_parsed(path, source, syntax)
     }
 

@@ -69,6 +69,9 @@ impl Inferencer {
                 span,
             ),
             ExprKind::Field { value, name } => {
+                if self.at_completion(span, name) {
+                    return self.complete_field(environment, expression, value, annotations);
+                }
                 if let Some(path) = expression.value_path()
                     && (environment.contains_key(&path.join("."))
                         || path.split_last().is_some_and(|(_, prefix)| {
@@ -88,6 +91,12 @@ impl Inferencer {
                 self.record_field(&ty, name, span)
             }
             ExprKind::Name(path) => {
+                if path
+                    .last()
+                    .is_some_and(|name| self.at_completion(span, name))
+                {
+                    return self.complete_value(environment, path, span);
+                }
                 let name = path.join(".");
                 if self.macros.contains_key(&name) {
                     return Err(self.error(

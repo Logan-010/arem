@@ -314,7 +314,7 @@ impl Expr {
 
 /// Collect the names this pattern binds, including alias names and every
 /// nested binding. Alternatives bind the same names, so the union is used.
-pub(crate) fn pattern_binding_names(pattern: &Pattern, names: &mut BTreeSet<String>) {
+pub fn pattern_binding_names(pattern: &Pattern, names: &mut BTreeSet<String>) {
     match &pattern.kind {
         PatternKind::Tuple(elements) => {
             for element in elements {

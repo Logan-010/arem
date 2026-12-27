@@ -180,7 +180,8 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
     );
     assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
     let entry = app.join("src/Main.arem").canonicalize().unwrap();
-    let checked = aremgo::check_document(&entry, &Default::default()).unwrap();
+    let editor = aremgo::DocumentProject::load(&entry).unwrap();
+    let checked = editor.check(&Default::default()).unwrap();
     assert!(
         checked
             .entry()
@@ -188,6 +189,23 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
             .iter()
             .any(|binding| binding.name == "main")
     );
+    let rust = aremc::executable::emit_mapped_rust_check(&checked).unwrap();
+    let mut workspace = aremgo::RustWorkspace::default();
+    assert!(workspace.check(&editor, &rust).unwrap().is_empty());
+    let probe = aremc::infer::COMPLETION_PROBE;
+    let buffer = source.replace("message ()", &format!("Middle.Text.{probe} ()"));
+    let start = buffer.find(probe).unwrap();
+    let completions = editor
+        .complete(
+            &[(entry.clone(), buffer)].into(),
+            aremc::lexer::Span {
+                start,
+                end: start + probe.len(),
+            },
+        )
+        .unwrap();
+    assert!(completions.iter().any(|item| item.name == "message"));
+    assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
     write(&app, "src/Main.arem", &format!("open Leaf.Text\n{source}"));
     let error = aremgo(&app, &["check"]);
     assert!(!error.status.success());
