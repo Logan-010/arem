@@ -179,10 +179,46 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
         "{stdout}"
     );
     assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
+    let entry = app.join("src/Main.arem").canonicalize().unwrap();
+    let checked = aremgo::check_document(&entry, &Default::default()).unwrap();
+    assert!(
+        checked
+            .entry()
+            .bindings
+            .iter()
+            .any(|binding| binding.name == "main")
+    );
     write(&app, "src/Main.arem", &format!("open Leaf.Text\n{source}"));
     let error = aremgo(&app, &["check"]);
     assert!(!error.status.success());
     assert!(String::from_utf8_lossy(&error.stderr).contains("cannot load module `Leaf.Text`"));
+}
+
+#[test]
+fn editor_check_reports_uncached_dependencies_without_build_artifacts() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().canonicalize().unwrap();
+    write(
+        &root,
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[dependencies]\nMissing = { git = 'file:///does-not-exist' }\n",
+    );
+    write(
+        &root,
+        "src/Main.arem",
+        "open Missing.Values\nlet answer = 42",
+    );
+    let error =
+        aremgo::check_document(&root.join("src/Main.arem"), &Default::default()).unwrap_err();
+    assert!(
+        error
+            .diagnostic
+            .message
+            .contains("run `aremgo check` first"),
+        "{error}"
+    );
+    assert!(!root.join("target").exists());
+    assert!(!root.join("Aremgo.lock").exists());
 }
 
 #[test]

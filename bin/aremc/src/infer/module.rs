@@ -178,12 +178,8 @@ impl Inferencer {
                             )?;
                         }
                         let runtime_selected = self.runtime_selected_value_binding(binding, &ty);
-                        let scheme = self.generalize_binding(
-                            &environment,
-                            &ty,
-                            binding.span,
-                            runtime_selected,
-                        );
+                        let scheme =
+                            self.generalize_binding(&environment, &ty, binding, runtime_selected);
                         // A runtime-selected callable value has one storage
                         // type too, so it must resolve to a concrete type by
                         // the end of the module.
@@ -257,7 +253,9 @@ impl Inferencer {
                 Item::Foreign(declaration) => {
                     let ty = self.declare_foreign(declaration)?;
                     self.binding_types.insert(declaration.span, ty.clone());
-                    let scheme = self.generalize(&environment, &ty);
+                    let scheme = self
+                        .generalize(&environment, &ty)
+                        .defined_at(self.location(declaration.name_span));
                     bindings.push(CheckedBinding {
                         public: declaration.public,
                         name: declaration.name.clone(),
@@ -399,6 +397,7 @@ impl Inferencer {
                 bindings,
                 expression_types,
                 binding_types,
+                references: std::mem::take(&mut self.references),
                 checked_patterns,
                 types: self.types.clone(),
                 type_exports,

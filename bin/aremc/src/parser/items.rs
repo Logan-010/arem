@@ -138,6 +138,7 @@ impl Parser<'_> {
                     if self.peek() == Some(&TokenKind::Trait) {
                         return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));
                     }
+                    let name_span = self.position();
                     let name = self.identifier()?;
                     let type_parameters = self.binding_type_parameters()?;
                     self.expect(&TokenKind::Colon, ": after foreign name")?;
@@ -149,6 +150,7 @@ impl Parser<'_> {
                         public,
                         pure: pure_foreign,
                         name,
+                        name_span,
                         type_parameters,
                         signature,
                         rust,
@@ -362,6 +364,7 @@ impl Parser<'_> {
         let start = self.position().start;
         let opaque = self.eat(&TokenKind::Opaque) || foreign;
         self.expect(&TokenKind::Type, "type")?;
+        let name_span = self.position();
         let name = self.identifier()?;
         let header = self.binding_type_parameters()?;
         if header.iter().any(|parameter| !parameter.bounds.is_empty()) {
@@ -457,6 +460,7 @@ impl Parser<'_> {
         Ok(TypeDeclaration {
             public: false,
             name,
+            name_span,
             lifetimes,
             parameters,
             outlives,
@@ -589,7 +593,8 @@ impl Parser<'_> {
     /// optional annotation, and value. The leading `let`/`rec` belong to the
     /// chain, not the member.
     fn binding_member(&mut self, recursive: bool) -> Result<Binding, ParseError> {
-        let start = self.position().start;
+        let name_span = self.position();
+        let start = name_span.start;
         let name = self.identifier()?;
         let type_parameters = self.binding_type_parameters()?;
         let outlives = declared_outlives(&type_parameters)?;
@@ -611,6 +616,7 @@ impl Parser<'_> {
         Ok(Binding {
             public: false,
             name,
+            name_span,
             recursive,
             type_parameters,
             outlives,

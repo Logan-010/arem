@@ -152,7 +152,7 @@ impl Inferencer {
                     let ty = self.binding_types[&binding.span].clone();
                     let runtime_selected = self.runtime_selected_value_binding(binding, &ty);
                     let scheme =
-                        self.generalize_binding(environment, &ty, binding.span, runtime_selected);
+                        self.generalize_binding(environment, &ty, binding, runtime_selected);
                     if runtime_selected {
                         selected.push((binding.span, ty));
                     }
@@ -288,6 +288,7 @@ impl Inferencer {
                     ty: instance.bind_type,
                     constructor: None,
                     predicates: Vec::new(),
+                    definition: None,
                 });
                 let expected = Type::function(
                     action_type,

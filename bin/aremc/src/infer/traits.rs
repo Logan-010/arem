@@ -548,6 +548,7 @@ impl Inferencer {
                 ty: expected,
                 constructor: None,
                 predicates: Vec::new(),
+                definition: None,
             });
             let mut variables = BTreeSet::new();
             expected.free_variables(&mut variables);
@@ -556,6 +557,7 @@ impl Inferencer {
                 ty: expected.clone(),
                 constructor: None,
                 predicates: Vec::new(),
+                definition: None,
             });
             if !method.outlives.is_empty() {
                 return Err(self.error(

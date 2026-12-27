@@ -90,9 +90,14 @@ pub fn check_file(
     entry: &Path,
     source_root: Option<&Path>,
 ) -> Result<CheckedProject, ProjectError> {
-    let project = load(entry, source_root)?;
-    let modules = crate::infer::check_project(&project)?;
-    Ok(CheckedProject { project, modules })
+    check_sources(
+        entry,
+        Sources {
+            source_root,
+            ..Sources::default()
+        },
+        true,
+    )
 }
 
 /// Check an executable project with package-local import scopes. Each outer
@@ -103,9 +108,15 @@ pub fn check_package(
     source_root: &Path,
     imports: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 ) -> Result<CheckedProject, ProjectError> {
-    let project = load_with_imports(entry, Some(source_root), imports, None)?;
-    let modules = crate::infer::check_project(&project)?;
-    Ok(CheckedProject { project, modules })
+    check_sources(
+        entry,
+        Sources {
+            source_root: Some(source_root),
+            imports: Some(imports),
+            ..Sources::default()
+        },
+        true,
+    )
 }
 
 /// Check a separate test crate. Its modules may import helpers from the
@@ -116,8 +127,36 @@ pub fn check_integration_test(
     test_root: &Path,
     imports: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
 ) -> Result<CheckedProject, ProjectError> {
-    let project = load_with_imports(entry, Some(source_root), imports, Some(test_root))?;
-    let modules = crate::infer::check_project(&project)?;
+    check_sources(
+        entry,
+        Sources {
+            source_root: Some(source_root),
+            test_root: Some(test_root),
+            imports: Some(imports),
+            ..Sources::default()
+        },
+        true,
+    )
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Sources<'a> {
+    pub source_root: Option<&'a Path>,
+    pub test_root: Option<&'a Path>,
+    pub imports: Option<&'a BTreeMap<PathBuf, BTreeMap<String, PathBuf>>>,
+    /// In-memory replacements, keyed by canonical absolute file paths.
+    pub overlays: Option<&'a BTreeMap<PathBuf, String>>,
+}
+
+/// Check with the ordinary project loader and optional editor buffers.
+/// Only an executable entry point should constrain `main` to `IO<Unit>`.
+pub fn check_sources(
+    entry: &Path,
+    sources: Sources<'_>,
+    check_main: bool,
+) -> Result<CheckedProject, ProjectError> {
+    let project = load_sources(entry, sources)?;
+    let modules = crate::infer::check_project(&project, check_main)?;
     Ok(CheckedProject { project, modules })
 }
 
@@ -143,8 +182,7 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
     })?;
     let entry = PathBuf::from(core.path);
     let mut loader = Loader {
-        imports: &BTreeMap::new(),
-        test_root: None,
+        sources: Sources::default(),
         root: PathBuf::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
@@ -158,7 +196,7 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
         modules: loader.modules,
         order: loader.order,
     };
-    let modules = crate::infer::check_project(&project)?;
+    let modules = crate::infer::check_project(&project, true)?;
     Ok(CheckedProject { project, modules })
 }
 
@@ -166,15 +204,16 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
 /// directory or the directory of each importer. Child imports need no parent file.
 /// Core, Alloc and Std imports resolve to bundled sources instead of this root.
 pub fn load(entry: &Path, source_root: Option<&Path>) -> Result<Project, ProjectError> {
-    load_with_imports(entry, source_root, &BTreeMap::new(), None)
+    load_sources(
+        entry,
+        Sources {
+            source_root,
+            ..Sources::default()
+        },
+    )
 }
 
-fn load_with_imports(
-    entry: &Path,
-    source_root: Option<&Path>,
-    imports: &BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
-    test_root: Option<&Path>,
-) -> Result<Project, ProjectError> {
+fn load_sources(entry: &Path, sources: Sources<'_>) -> Result<Project, ProjectError> {
     if entry
         .extension()
         .is_none_or(|extension| extension != "arem")
@@ -184,9 +223,10 @@ fn load_with_imports(
             "source file must have an .arem extension",
         ));
     }
-    let entry_path = fs::canonicalize(entry)
+    let entry_path = sources
+        .canonicalize(entry)
         .map_err(|error| file_error(entry, format!("cannot read source: {error}")))?;
-    let root = source_root.unwrap_or_else(|| {
+    let root = sources.source_root.unwrap_or_else(|| {
         entry_path
             .parent()
             .expect("a source file has a parent directory")
@@ -197,8 +237,7 @@ fn load_with_imports(
         return Err(file_error(&root, "source root must be a directory"));
     }
     let mut loader = Loader {
-        imports,
-        test_root,
+        sources,
         root,
         modules: BTreeMap::new(),
         order: Vec::new(),
@@ -214,9 +253,24 @@ fn load_with_imports(
     })
 }
 
+impl Sources<'_> {
+    fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
+        match fs::canonicalize(path) {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && self
+                        .overlays
+                        .is_some_and(|overlays| overlays.contains_key(path)) =>
+            {
+                Ok(path.to_owned())
+            }
+            result => result,
+        }
+    }
+}
+
 struct Loader<'a> {
-    imports: &'a BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
-    test_root: Option<&'a Path>,
+    sources: Sources<'a>,
     root: PathBuf,
     modules: BTreeMap<PathBuf, SourceModule>,
     order: Vec<PathBuf>,
@@ -229,8 +283,7 @@ struct Loader<'a> {
 pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> {
     let entry = PathBuf::from("Standalone.arem");
     let mut loader = Loader {
-        imports: &BTreeMap::new(),
-        test_root: None,
+        sources: Sources::default(),
         root: PathBuf::new(),
         modules: BTreeMap::new(),
         order: Vec::new(),
@@ -246,7 +299,8 @@ pub(crate) fn check_module(syntax: Module) -> Result<CheckedModule, Diagnostic> 
         modules: loader.modules,
         order: loader.order,
     };
-    let mut checked = crate::infer::check_project(&project).map_err(|error| error.diagnostic)?;
+    let mut checked =
+        crate::infer::check_project(&project, true).map_err(|error| error.diagnostic)?;
     Ok(checked.remove(&entry).expect("checked standalone module"))
 }
 
@@ -258,6 +312,12 @@ impl Loader<'_> {
         let bundled = crate::stdlib::by_path(path);
         let source = if let Some(module) = bundled {
             module.source.to_owned()
+        } else if let Some(source) = self
+            .sources
+            .overlays
+            .and_then(|overlays| overlays.get(path))
+        {
+            source.clone()
         } else {
             fs::read_to_string(path)
                 .map_err(|error| file_error(path, format!("cannot read source: {error}")))?
@@ -392,9 +452,9 @@ impl Loader<'_> {
                 let mut target = candidate(root);
                 let (root, resolved) = if let Some(test_root) = test_root {
                     let test_target = candidate(test_root);
-                    match fs::canonicalize(&test_target) {
+                    match self.sources.canonicalize(&test_target) {
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                            (root, fs::canonicalize(&target))
+                            (root, self.sources.canonicalize(&target))
                         }
                         resolved => {
                             target = test_target;
@@ -402,7 +462,7 @@ impl Loader<'_> {
                         }
                     }
                 } else {
-                    (root, fs::canonicalize(&target))
+                    (root, self.sources.canonicalize(&target))
                 };
                 let canonical = resolved.map_err(|error| {
                     module.error(Diagnostic {
@@ -452,14 +512,19 @@ impl Loader<'_> {
         importer: &Path,
         logical: &'b [String],
     ) -> (&'a Path, &'b [String], Option<&'a Path>) {
-        let test_root = self.test_root.filter(|root| importer.starts_with(root));
-        let scope = if test_root.is_some() {
-            self.imports.get_key_value(&self.root)
-        } else {
-            importer
-                .ancestors()
-                .find_map(|path| self.imports.get_key_value(path))
-        };
+        let test_root = self
+            .sources
+            .test_root
+            .filter(|root| importer.starts_with(root));
+        let scope = self.sources.imports.and_then(|imports| {
+            if test_root.is_some() {
+                imports.get_key_value(&self.root)
+            } else {
+                importer
+                    .ancestors()
+                    .find_map(|path| imports.get_key_value(path))
+            }
+        });
         if let Some((root, dependencies)) = scope {
             if let Some(dependency) = dependencies.get(&logical[0]) {
                 return (dependency, &logical[1..], None);
@@ -491,8 +556,7 @@ mod portability_tests {
             "unopen Core.Prelude\nforeign write : String -> Unit = rust \"__arem::write_line\"",
         ] {
             let mut loader = Loader {
-                imports: &BTreeMap::new(),
-                test_root: None,
+                sources: Sources::default(),
                 root: PathBuf::new(),
                 modules: BTreeMap::new(),
                 order: Vec::new(),
@@ -517,8 +581,7 @@ mod portability_tests {
             "unopen Core.Prelude\nforeign type Error = rust \"std::io::Error\"",
         ] {
             let mut loader = Loader {
-                imports: &BTreeMap::new(),
-                test_root: None,
+                sources: Sources::default(),
                 root: PathBuf::new(),
                 modules: BTreeMap::new(),
                 order: Vec::new(),

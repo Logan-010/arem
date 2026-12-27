@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::manifest::valid_package_name;
-use crate::{Result, canonical};
+use aremgo::manifest::valid_package_name;
+use aremgo::{Result, canonical};
 
 #[derive(Serialize)]
 pub struct CargoTest {

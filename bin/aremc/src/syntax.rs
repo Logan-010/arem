@@ -75,6 +75,7 @@ pub struct ImportSelector {
 pub struct TypeDeclaration {
     pub public: bool,
     pub name: String,
+    pub name_span: Span,
     pub lifetimes: Vec<String>,
     pub parameters: Vec<String>,
     /// Pairs of parameter indices in declaration order: the first outlives the second.
@@ -158,6 +159,7 @@ pub struct ForeignDeclaration {
     pub public: bool,
     pub pure: bool,
     pub name: String,
+    pub name_span: Span,
     pub type_parameters: Vec<GenericParameter>,
     pub signature: Type,
     pub rust: String,
@@ -245,6 +247,7 @@ pub struct GenericParameter {
 pub struct Binding {
     pub public: bool,
     pub name: String,
+    pub name_span: Span,
     pub recursive: bool,
     pub type_parameters: Vec<GenericParameter>,
     /// Pairs of parameter indices in declaration order: the first outlives the second.

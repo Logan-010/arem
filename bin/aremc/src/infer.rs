@@ -29,7 +29,8 @@ mod records;
 mod tests;
 mod traits;
 pub use declarations::{
-    DefinedField, DefinedType, MethodRef, MonadInstance, RustMethod, TraitDefinition,
+    DefinedField, DefinedType, MethodRef, MonadInstance, RustMethod, SourceLocation,
+    TraitDefinition,
 };
 pub use patterns::CheckedPattern;
 pub use traits::{TraitInstance, TypeAlias, normalize_type};
@@ -299,6 +300,8 @@ pub struct CheckedModule {
     /// Resolved expression and binding types, keyed by source byte spans.
     pub expression_types: BTreeMap<Span, Type>,
     pub binding_types: BTreeMap<Span, Type>,
+    /// Resolved declaration locations for source references (also used by editors).
+    pub references: BTreeMap<Span, SourceLocation>,
     pub checked_patterns: BTreeMap<Span, CheckedPattern>,
     pub types: BTreeMap<String, DefinedType>,
     pub type_exports: BTreeMap<String, String>,
@@ -325,6 +328,7 @@ struct Scheme {
     ty: Type,
     constructor: Option<String>,
     predicates: Vec<Predicate>,
+    definition: Option<SourceLocation>,
 }
 
 impl Scheme {
@@ -334,7 +338,13 @@ impl Scheme {
             ty,
             constructor: None,
             predicates: Vec::new(),
+            definition: None,
         }
+    }
+
+    fn defined_at(mut self, definition: SourceLocation) -> Self {
+        self.definition = Some(definition);
+        self
     }
 }
 
@@ -366,6 +376,7 @@ pub fn check(module: &Module) -> Result<CheckedModule, Diagnostic> {
 
 pub(crate) fn check_project(
     project: &Project,
+    check_main: bool,
 ) -> Result<BTreeMap<PathBuf, CheckedModule>, ProjectError> {
     // A shared allocator prevents type-variable ID collisions between files.
     let mut inferencer = Inferencer::default();
@@ -400,7 +411,7 @@ pub(crate) fn check_project(
                 &imports,
                 &type_imports,
                 &trait_imports,
-                path == &project.entry,
+                check_main && path == &project.entry,
             )
             .map_err(|diagnostic| module.error(diagnostic))?;
         exports.insert(path.clone(), module_exports);
@@ -415,6 +426,8 @@ struct Inferencer {
     substitutions: BTreeMap<u32, Type>,
     expression_types: BTreeMap<Span, Type>,
     binding_types: BTreeMap<Span, Type>,
+    references: BTreeMap<Span, SourceLocation>,
+    type_definitions: BTreeMap<String, SourceLocation>,
     binding_outlives: BTreeMap<Span, Vec<(Type, Type)>>,
     checked_patterns: BTreeMap<Span, CheckedPattern>,
     numeric_constraints: BTreeMap<u32, u16>,
@@ -609,6 +622,7 @@ impl Inferencer {
             ty,
             constructor: None,
             predicates: Vec::new(),
+            definition: None,
         }
     }
 
@@ -616,10 +630,12 @@ impl Inferencer {
         &self,
         environment: &Environment,
         ty: &Type,
-        span: Span,
+        binding: &Binding,
         runtime_selected: bool,
     ) -> Scheme {
-        let mut scheme = self.generalize(environment, ty);
+        let mut scheme = self
+            .generalize(environment, ty)
+            .defined_at(self.location(binding.name_span));
         // A strict value has one storage type. A runtime-selected callable
         // value is likewise one boxed value. Leave unresolved variables
         // shared across its uses instead of instantiating them at each use.
@@ -628,7 +644,7 @@ impl Inferencer {
         }
         scheme.predicates = self
             .binding_predicates
-            .get(&span)
+            .get(&binding.span)
             .cloned()
             .unwrap_or_default();
         scheme
@@ -661,6 +677,9 @@ impl Inferencer {
     }
 
     fn instantiate_at(&mut self, scheme: &Scheme, span: Option<Span>) -> Type {
+        if let (Some(span), Some(definition)) = (span, &scheme.definition) {
+            self.references.insert(span, definition.clone());
+        }
         let replacements: BTreeMap<_, _> = scheme
             .variables
             .iter()
@@ -696,6 +715,13 @@ impl Inferencer {
             });
         }
         self.resolve(&scheme.ty).replace(&replacements)
+    }
+
+    fn location(&self, span: Span) -> SourceLocation {
+        SourceLocation {
+            module: self.module_path.clone(),
+            span,
+        }
     }
 }
 

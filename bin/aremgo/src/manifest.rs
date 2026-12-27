@@ -109,14 +109,19 @@ pub fn valid_package_name(name: &str) -> bool {
 }
 
 pub fn discover(start: &Path) -> Result<PathBuf> {
+    find_project(start)?
+        .ok_or_else(|| format!("no {MANIFEST} found from {}", start.display()).into())
+}
+
+pub(crate) fn find_project(start: &Path) -> Result<Option<PathBuf>> {
     for dir in start.ancestors() {
         let path = dir.join(MANIFEST);
         match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => return Ok(dir.to_owned()),
+            Ok(metadata) if metadata.is_file() => return Ok(Some(dir.to_owned())),
             Ok(_) => return Err(format!("{} is not a file", path.display()).into()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(format!("{}: {error}", path.display()).into()),
         }
     }
-    Err(format!("no {MANIFEST} found from {}", start.display()).into())
+    Ok(None)
 }

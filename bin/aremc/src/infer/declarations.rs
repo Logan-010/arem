@@ -45,10 +45,12 @@ pub struct RustMethod {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct MethodRef {
+pub struct SourceLocation {
     pub module: PathBuf,
     pub span: Span,
 }
+
+pub type MethodRef = SourceLocation;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonadInstance {
@@ -103,6 +105,8 @@ impl Inferencer {
         }
         self.type_scope
             .insert(declaration.name.clone(), name.clone());
+        self.type_definitions
+            .insert(name.clone(), self.location(declaration.name_span));
         self.types.insert(
             name.clone(),
             DefinedType {
@@ -219,7 +223,7 @@ impl Inferencer {
                 })
                 .collect(),
         };
-        for constructor in constructors {
+        for (constructor, syntax) in constructors.into_iter().zip(&declaration.constructors) {
             let ty = constructor.payload.map_or_else(
                 || result.clone(),
                 |payload| Type::function(payload, result.clone()),
@@ -229,6 +233,10 @@ impl Inferencer {
                 ty,
                 constructor: Some(name.clone()),
                 predicates: Vec::new(),
+                definition: Some(self.location(Span {
+                    start: syntax.span.start,
+                    end: syntax.span.start + syntax.name.len(),
+                })),
             };
             environment.insert(constructor.name.clone(), scheme.clone());
             if declaration.public && !declaration.opaque {

@@ -88,6 +88,16 @@ indentation level, normalizes horizontal spacing, and keeps comments and
 literal spellings intact. It checks syntax before writing and does not change
 the program's tokens.
 
+### Editor support
+
+Install with `cargo install --path bin/aremlsp --locked` and configure your LSP
+client to run `aremlsp` over standard input/output for `.arem` files. It reports
+compiler diagnostics for unsaved buffers, shows inferred types on hover, and
+jumps to resolved declarations in project and dependency files. It uses
+`Aremgo.toml` to resolve package imports. Run `aremgo check` once to populate
+any Git dependency checkouts; the language server itself does not fetch
+dependencies or run Cargo.
+
 ### Executable programs
 
 Use `aremgo` to scaffold and build executable projects:

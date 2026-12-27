@@ -30,6 +30,7 @@ struct Pin {
 pub struct Resolution {
     locked: BTreeMap<GitSpec, String>,
     selected: BTreeMap<GitSpec, String>,
+    pub(crate) cached_only: bool,
     pub cargo_lock: String,
     pub imports: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
     pub rust: BTreeMap<String, toml::Value>,
@@ -170,6 +171,13 @@ impl Resolution {
                 self.selected.insert(spec.clone(), commit.clone());
                 return Ok(checkout);
             }
+        }
+        if self.cached_only {
+            return Err(format!(
+                "Git dependency `{}` is not cached; run `aremgo check` first",
+                spec.git
+            )
+            .into());
         }
         let temporary = tempfile::tempdir_in(cache)?;
         let repo = temporary.path().join("checkout");

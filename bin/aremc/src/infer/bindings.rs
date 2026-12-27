@@ -26,7 +26,10 @@ impl Inferencer {
         let mut local = environment.clone();
         let recursive_type = if binding.recursive {
             let ty = self.fresh();
-            local.insert(binding.name.clone(), Scheme::monomorphic(ty.clone()));
+            local.insert(
+                binding.name.clone(),
+                Scheme::monomorphic(ty.clone()).defined_at(self.location(binding.name_span)),
+            );
             Some(ty)
         } else {
             None
@@ -93,7 +96,10 @@ impl Inferencer {
                 ));
             }
             let ty = self.fresh();
-            local.insert(binding.name.clone(), Scheme::monomorphic(ty.clone()));
+            local.insert(
+                binding.name.clone(),
+                Scheme::monomorphic(ty.clone()).defined_at(self.location(binding.name_span)),
+            );
             recursive_types.push(ty);
         }
         for (binding, recursive_type) in bindings.iter().zip(recursive_types) {
@@ -155,7 +161,11 @@ impl Inferencer {
                 self.fresh()
             };
             if parameter.name != "_" {
-                environment.insert(parameter.name.clone(), Scheme::monomorphic(ty.clone()));
+                environment.insert(
+                    parameter.name.clone(),
+                    Scheme::monomorphic(ty.clone()).defined_at(self.location(parameter.span)),
+                );
+                self.binding_types.insert(parameter.span, ty.clone());
             }
             types.push(ty);
         }
@@ -237,6 +247,9 @@ impl Inferencer {
                     ));
                 }
                 let lifetime_count = self.types.get(&name).map_or(0, |ty| ty.lifetime_count);
+                if let Some(definition) = self.type_definitions.get(&name) {
+                    self.references.insert(annotation.span, definition.clone());
+                }
                 let ty = Type::Named {
                     name,
                     arguments: arguments

@@ -466,7 +466,10 @@ impl Inferencer {
                         self.error(pattern.span, format!("duplicate pattern binding `{name}`"))
                     );
                 }
-                local.insert(name.clone(), Scheme::monomorphic(expected.clone()));
+                local.insert(
+                    name.clone(),
+                    Scheme::monomorphic(expected.clone()).defined_at(self.location(pattern.span)),
+                );
                 let checked =
                     self.pattern(environment, local, inner, expected, annotations, names)?;
                 Ok(CheckedPattern::Alias {
@@ -478,6 +481,7 @@ impl Inferencer {
             PatternKind::Alternatives(alternatives) => {
                 let mut checked = Vec::with_capacity(alternatives.len());
                 let mut binding_types = Vec::with_capacity(alternatives.len());
+                let mut definitions = BTreeMap::new();
                 for alternative in alternatives {
                     let mut local_alt = environment.clone();
                     let mut names = BTreeSet::new();
@@ -491,6 +495,11 @@ impl Inferencer {
                     )?;
                     let mut bindings = BTreeMap::new();
                     collect_bindings(&pattern, &mut bindings);
+                    if checked.is_empty() {
+                        for name in bindings.keys() {
+                            definitions.insert(name.clone(), local_alt[name].definition.clone());
+                        }
+                    }
                     binding_types.push(bindings);
                     checked.push(pattern);
                 }
@@ -534,7 +543,9 @@ impl Inferencer {
                     }
                 }
                 for (name, ty) in &binding_types[0] {
-                    local.insert(name.clone(), Scheme::monomorphic(ty.clone()));
+                    let mut scheme = Scheme::monomorphic(ty.clone());
+                    scheme.definition = definitions.remove(name).flatten();
+                    local.insert(name.clone(), scheme);
                 }
                 Ok(CheckedPattern::Alternatives(checked))
             }

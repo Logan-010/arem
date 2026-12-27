@@ -14,6 +14,8 @@ release. The `v0.1` line is the first public compiler release.
   test targets using the same `test` declarations.
 - `aremfmt` formats Arem source without changing comments or literals and
   supports `--check` and `--write`.
+- `aremlsp` serves compiler diagnostics, inferred-type hover, and
+  go-to-definition over stdio, including for unsaved Aremgo project files.
 
 ## [0.1.0] - 2026-12-26
 

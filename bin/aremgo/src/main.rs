@@ -1,20 +1,17 @@
-mod dependencies;
 mod integration_tests;
-mod manifest;
 
 use std::collections::BTreeMap;
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, ErrorKind, Write};
+use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
-use dependencies::{Resolution, source_root};
-use manifest::{MANIFEST, Manifest, discover, valid_package_name};
+use aremgo::dependencies::{Resolution, source_root};
+use aremgo::manifest::{MANIFEST, Manifest, discover, valid_package_name};
+use aremgo::{Result, atomic_write, canonical, read};
 use serde::Serialize;
-
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const USAGE: &str =
     "usage: aremgo new <path> | check | build | run [-- <args>...] | test [-- <args>...]";
@@ -325,24 +322,4 @@ fn make_directory(path: &Path) -> Result<PathBuf> {
         Err(error) => return Err(format!("{}: {error}", path.display()).into()),
     }
     Ok(path.to_owned())
-}
-
-pub(crate) fn canonical(path: &Path) -> Result<PathBuf> {
-    fs::canonicalize(path).map_err(|error| format!("{}: {error}", path.display()).into())
-}
-
-pub(crate) fn read(path: &Path) -> Result<String> {
-    fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()).into())
-}
-
-pub(crate) fn atomic_write(path: &Path, contents: &str) -> Result<()> {
-    // Preserve timestamps for Cargo's incremental builds.
-    if fs::read_to_string(path).ok().as_deref() == Some(contents) {
-        return Ok(());
-    }
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().expect("output has a parent"))?;
-    file.write_all(contents.as_bytes())?;
-    file.persist(path)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(())
 }

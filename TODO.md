@@ -586,10 +586,11 @@ does not enable no_std executable emission.
 
 ## 7. Language server (`aremlsp`)
 
-- [ ] Implement LSP initialization, shutdown, and document synchronization.
-- [ ] Publish compiler diagnostics with correct source ranges.
-- [ ] Add hover, navigation, and completion incrementally.
-- [ ] Test protocol exchanges and document updates.
+- [x] Implement stdio LSP initialization, shutdown, and incremental buffer synchronization.
+- [x] Publish compiler diagnostics using UTF-16 editor ranges and unsaved buffers.
+- [x] Add inferred-type hover and go-to-definition using compiler-resolved declarations and Aremgo import scopes.
+- [x] Test protocol exchanges, import resolution, shadowing, and unsaved edits.
+- [ ] Add completion.
 
 ## 8. Documentation generator (`aremdoc`)
 
