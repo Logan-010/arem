@@ -1,0 +1,15 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.Async (Runtime, Task)
+open Std.IO (IoError)
+
+(** Start reading a whole file in a task. *)
+pub foreign read_bytes : &Runtime -> String -> IO<Task<Result<Vec<U8>, IoError>>> =
+  rust "__arem::read_bytes"
+
+(** Start writing a file in a task. The write is not atomic. *)
+pub foreign write_bytes : &Runtime -> String -> FnOnce<Vec<U8>, IO<Task<Result<Unit, IoError>>>> =
+  rust "__arem::write_bytes"

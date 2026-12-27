@@ -19,7 +19,9 @@ test doubles_an_integer =
 - `assert_eq` and `assert_ne` borrow their actual and expected operands and use
   `Core.Cmp.PartialEq` evidence. They require neither `Clone` nor Rust `Debug`.
   Open `Alloc.String` for owned String equality.
+- `assert_some` and `assert_ok` consume an `Option` or `Result` and return its
+  payload. They panic on `None` or `Err` and require no `Debug` evidence.
 
-Assertions return `Unit` on success and panic on failure, which fails the
-test in the Rust harness. They do not print operand values. Use them in
+Boolean and equality assertions return `Unit` on success. Any assertion panic
+fails the test in the Rust harness. Assertions do not print operand values. Use them in
 [`test` declarations](../../docs/language.md#unit-tests) in `src/` or `tests/`.

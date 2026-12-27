@@ -15,7 +15,7 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core.Cmp` | Generic consuming `min`, `max` through Rust Ord (no floats) |
 | `Core.Num` | `Signed`, generic `abs` and `signum` for signed integers and floats |
 | `Core.Num.Convert` | Lossless `convert` and checked `try_convert` for primitive numeric types |
-| `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `unsafe_perform_io` |
+| `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `map`, `unsafe_perform_io` |
 | `Core.Clone` | Explicit cloning through Rust Clone evidence |
 | `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
 | `Core.Cmp.PartialOrd` | Borrowed partial comparisons, including floats |
@@ -55,7 +55,9 @@ remains spelled `--core`, with PascalCase module names as its argument.
 Compiler-known primitive/effect type constructors remain available without
 opening the value prelude. Their arities and initial native Rust mappings live
 in the compiler's shared standard-library catalog. IO values are constructed
-through `Core.IO`; `IOVar` and `MVar` still have no operations.
+through `Core.IO`; `IOVar` and `MVar` still have no operations. `Core.IO.map`
+consumes an action and a callable, running the callable once on the action's
+result. Constructing or dropping the mapped action does neither.
 
 These modules are checked through the ordinary compiler pipeline. Core.IO's
 Arem functions are ordinary source definitions using opaque types and matching.

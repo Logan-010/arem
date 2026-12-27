@@ -420,9 +420,13 @@ exclusive compiler privileges or treat general let operators as a goal.
   time, regex, Base64, JSON, TOML, CBOR, zlib, PNG/JPEG, BLAKE3, and Ed25519 verification.
 - [x] Supply Serde derives through Std and add typed Postcard, JSON, TOML, and CBOR codecs.
 - [x] Run native IO continuations inside the scopes of their borrowed locals in both backends.
-- [ ] Extend Std to archives, async/HTTP, logging, and the
-  remaining [crypto bridges](Arem/Std/README.md#planned-bridges) as Rust interop
-  supports their APIs.
+- [x] Add deferred `Core.IO.map`, native buffer constructors in `Alloc.Bytes`,
+  and payload assertions in `Test`.
+- [x] Bridge all six SHA-2 digest variants and Ed25519 signing and raw signature
+  export through already-vendored crates.
+- [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
+  Argon2id, and AEAD bridges. Validate the package tests, generated Rust libraries,
+  and an offline consumer using HTTP and async filesystem IO.
 
 ### Callable signature cleanup and function combinators
 

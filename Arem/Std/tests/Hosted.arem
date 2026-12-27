@@ -1,0 +1,90 @@
+open Alloc.Bytes
+open Alloc.String
+open Core.IO (IO, pure)
+open Core.Result (Result, Result (Ok))
+open Std.Archive.Tar
+open Std.Archive.Zip
+open Std.Async
+open Std.Async.Fs
+open Std.Async.HTTP
+open Std.Log.Tracing
+open Std.Log.TracingSubscriber
+open Std.IO (IoError)
+open Test
+
+let check_archive
+    (create : String -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>>) =
+  fun once (read : Vec<U8> -> FnOnce<String, FnOnce<U32, IO<Result<Vec<U8>, IoError>>>>) ->
+    let* bytes = from_utf8_text "Arem" in
+    let* created = create "docs/file" bytes in
+    let* decoded = read (assert_ok created) "docs/file" 4u32 in
+    let* text = into_utf8_text (assert_ok decoded) in
+    let _ = assert_true (assert_ok text = "Arem") in
+    let* bytes = from_utf8_text "Arem" in
+    let* created = create "docs/file" bytes in
+    let* limited = read (assert_ok created) "docs/file" 3u32 in
+    let _ = assert_true (Core.Result.is_err (&limited)) in
+    let* bytes = from_utf8_text "" in
+    let* invalid = create "../outside" bytes in
+    pure (assert_true (Core.Result.is_err (&invalid)))
+
+test tar_reads_only_the_named_bounded_entry =
+  check_archive Std.Archive.Tar.create_entry Std.Archive.Tar.read_entry
+
+test zip_reads_only_the_named_bounded_entry =
+  check_archive Std.Archive.Zip.create_entry Std.Archive.Zip.read_entry
+
+test tokio_starts_tasks_and_joins_them =
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let* task = sleep rt_ref 1u64 in
+  let* completed = join rt_ref task in
+  pure (assert_ok completed)
+
+test tokio_joins_a_cancelled_task_as_an_error =
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let* task = sleep rt_ref 60000u64 in
+  let* aborted = abort task in
+  let* completed = join rt_ref aborted in
+  pure (assert_true (Core.Result.is_err (&completed)))
+
+test tokio_sends_an_owned_value_once =
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let* (sender, receiver) = channel () in
+  let* sent = send sender "Arem" in
+  let _ = assert_ok sent in
+  let* received = receive (&rt) receiver in
+  pure (assert_true (assert_ok received = "Arem"))
+
+test tokio_file_read_returns_io_errors =
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let* task = Std.Async.Fs.read_bytes rt_ref "" in
+  let* result = join rt_ref task in
+  let read = assert_ok result in
+  pure (assert_true (Core.Result.is_err (&read)))
+
+test http_rejects_bad_urls_and_zero_timeouts =
+  let* invalid = client 0u64 in
+  let _ = assert_true (Core.Result.is_err (&invalid)) in
+  let* configured = client 500u64 in
+  let http = assert_ok configured in
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let* task = get rt_ref (&http) "not a URL" 100u32 in
+  let* result = join rt_ref task in
+  let response = assert_ok result in
+  pure (assert_true (Core.Result.is_err (&response)))
+
+test tracing_installs_and_rejects_duplicate_global_initialization =
+  let* initialized = init () in
+  let _ = assert_ok initialized in
+  let* _ = info "Arem tracing test" in
+  let* duplicate = init () in
+  pure (assert_true (Core.Result.is_err (&duplicate)))

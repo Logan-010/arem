@@ -1,0 +1,2 @@
+(** In-memory archive bridges. Open Std.Archive.Tar or Std.Archive.Zip. *)
+unopen Core.Prelude

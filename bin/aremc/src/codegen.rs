@@ -193,7 +193,43 @@ pub(crate) fn bundled_foreign_call(
     path: &str,
     inputs: &str,
 ) -> Option<String> {
-    match (module.and_then(std::path::Path::to_str), path) {
+    let module = module.and_then(std::path::Path::to_str);
+    let source = match module {
+        Some("Std/Archive/Tar.arem") => Some(include_str!("../../../Arem/Std/ffi/tar.rs")),
+        Some("Std/Archive/Zip.arem") => Some(include_str!("../../../Arem/Std/ffi/zip.rs")),
+        Some("Std/Async.arem") => Some(include_str!("../../../Arem/Std/ffi/async_runtime.rs")),
+        Some("Std/Async/Fs.arem") => Some(include_str!("../../../Arem/Std/ffi/async_fs.rs")),
+        Some("Std/Async/HTTP.arem") => Some(include_str!("../../../Arem/Std/ffi/http.rs")),
+        Some(
+            "Std/Crypto/Aead/AES/GCM.arem"
+            | "Std/Crypto/Aead/AES/GCMSIV.arem"
+            | "Std/Crypto/Aead/ChaCha.arem",
+        ) => Some(include_str!("../../../Arem/Std/ffi/aead.rs")),
+        Some("Std/Crypto/Ecc/X25519.arem") => Some(include_str!("../../../Arem/Std/ffi/x25519.rs")),
+        Some("Std/Crypto/Kem/MlKem.arem") => Some(include_str!("../../../Arem/Std/ffi/ml_kem.rs")),
+        Some("Std/Crypto/PwHash/Argon2.arem") => {
+            Some(include_str!("../../../Arem/Std/ffi/argon2.rs"))
+        }
+        Some("Std/Log/Tracing.arem") => Some(include_str!("../../../Arem/Std/ffi/tracing.rs")),
+        Some("Std/Log/TracingSubscriber.arem") => {
+            Some(include_str!("../../../Arem/Std/ffi/tracing_subscriber.rs"))
+        }
+        _ => None,
+    };
+    if let (Some(source), Some(function)) = (source, path.strip_prefix("__arem::")) {
+        let shared = if matches!(
+            module,
+            Some("Std/Archive/Tar.arem" | "Std/Archive/Zip.arem")
+        ) {
+            include_str!("../../../Arem/Std/ffi/archive.rs")
+        } else {
+            ""
+        };
+        return Some(format!(
+            "{{ #[allow(dead_code)] mod __bridge {{ {shared}\n{source}\n }} __bridge::{function}({inputs}) }}"
+        ));
+    }
+    match (module, path) {
         (Some("Std/Encoding/Base64.arem"), "__arem::base64_encode") => Some(format!(
             "::base64::Engine::encode(&::base64::engine::general_purpose::STANDARD, {inputs})"
         )),

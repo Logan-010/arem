@@ -24,3 +24,15 @@ test utf8_conversion_round_trips =
   match converted with
   | Ok text -> pure (assert (text = "café") : Unit)
   | Err _ -> pure (assert false : Unit)
+
+test empty_buffer_decodes_to_empty_text =
+  let* bytes = Alloc.Bytes.empty () in
+  let* converted = into_utf8_text bytes in
+  match converted with
+  | Ok text -> pure (assert (text = "") : Unit)
+  | Err _ -> pure (assert false : Unit)
+
+test singleton_buffer_preserves_a_non_utf8_byte =
+  let* bytes = Alloc.Bytes.singleton 255u8 in
+  let* converted = into_utf8_text bytes in
+  pure (assert (Core.Result.is_err (&converted)) : Unit)

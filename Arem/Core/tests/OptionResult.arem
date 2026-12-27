@@ -1,4 +1,5 @@
 open Core.Option (Option, Option (Some, None))
+open Core.IO
 open Core.Result (Result, Result (Ok, Err))
 
 foreign pure macro assert = rust "core::assert"
@@ -21,3 +22,8 @@ test result_recovery_uses_the_error =
   let recovered = Core.Result.or_else (Err 41) (fun once error -> (Ok (error + 1) : Result<I32, Unit>)) in
   let value = Core.Result.unwrap_or_else recovered (fun once _ -> (panic : I32)) in
   (assert (value = 42) : Unit)
+
+test io_map_transforms_a_consuming_action =
+  let _ = map (defer (fun once _ -> (panic : I32))) (fun once value -> value) in
+  let action = map (pure 41) (fun once value -> value + 1) in
+  (assert (unsafe_perform_io action = 42) : Unit)

@@ -1,10 +1,11 @@
 open Alloc.Bytes
 open Alloc.String
-open Core.IO (pure)
+open Core.IO (IO, pure)
 open Core.Result (Result (Ok, Err))
 open Std.Compress
 open Std.Crypto.Ecc.Ed25519
 open Std.Crypto.Hash.Blake3
+open Std.Crypto.Hash.Sha2
 open Std.Encoding.Base64
 open Std.Encoding.Cbor
 open Std.Encoding.Json
@@ -63,6 +64,30 @@ test blake3_empty_digest_matches_the_standard_value =
   let* text = Std.Crypto.Hash.Blake3.to_hex digest in
   pure (assert (text = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262") : Unit)
 
+let check_sha2 (hash : Vec<U8> -> IO<Vec<U8>>) = fun once (expected : String) ->
+  let* message = from_utf8_text "abc" in
+  let* digest = hash message in
+  let* text = Std.Encoding.Base64.encode digest in
+  pure (assert (text = expected) : Unit)
+
+test sha224_abc =
+  check_sha2 sha224 "Iwl9IjQF2CKGQqR3vaJVsyqtvOS9oLP342ydpw=="
+
+test sha256_abc =
+  check_sha2 sha256 "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
+
+test sha384_abc =
+  check_sha2 sha384 "ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn"
+
+test sha512_abc =
+  check_sha2 sha512 "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="
+
+test sha512_224_abc =
+  check_sha2 sha512_224 "RjQnD3B7alTarnUwRghC4g437SZc7umkPokkqg=="
+
+test sha512_256_abc =
+  check_sha2 sha512_256 "UwSOJoGUHvmbLim3a0x9q+TC0MY0/G1G4OLxMQfnryM="
+
 let check_ed25519_vector (message : String) =
   let* key = verifying_key_from_pem
     "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n" in
@@ -83,6 +108,26 @@ test ed25519_accepts_the_rfc8032_vector_and_rejects_a_changed_message =
   let* valid = check_ed25519_vector "" in
   let* invalid = check_ed25519_vector "changed" in
   pure (assert (valid && (not invalid)) : Unit)
+
+test ed25519_signs_and_exports_the_rfc8032_vector =
+  let* parsed = signing_key_from_pem
+    "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n" in
+  match parsed with
+  | Err _ -> pure (assert false : Unit)
+  | Ok key ->
+    let* message = from_utf8_text "" in
+    let* signed = sign key message in
+    (match signed with
+    | Err _ -> pure (assert false : Unit)
+    | Ok signature ->
+      let* raw = signature_to_bytes (&signature) in
+      let* encoded = Std.Encoding.Base64.encode raw in
+      pure (assert (encoded =
+        "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUFDjnoQCw==") : Unit))
+
+test ed25519_rejects_non_pem_signing_key =
+  let* parsed = signing_key_from_pem "not an Ed25519 key" in
+  pure (assert (Core.Result.is_err (&parsed)) : Unit)
 
 test wall_timestamp_round_trips_negative_seconds =
   let* timestamp = from_unix_seconds (- 42i64) in

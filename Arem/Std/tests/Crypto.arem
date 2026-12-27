@@ -1,0 +1,122 @@
+open Alloc.Bytes
+open Alloc.String
+open Core.Clone (clone)
+open Core.IO (pure)
+open Core.Result (is_err)
+open Std.Crypto.Aead.AES.GCM
+open Std.Crypto.Aead.AES.GCMSIV
+open Std.Crypto.Aead.ChaCha
+open Std.Crypto.Ecc.X25519
+open Std.Crypto.Kem.MlKem
+open Std.Crypto.PwHash.Argon2
+open Std.Encoding.Base64
+open Test
+
+test aes_gcm_authenticates_associated_data =
+  let* generated = Std.Crypto.Aead.AES.GCM.generate_key () in
+  let key = assert_ok generated in
+  let key_ref = &key in
+  let* message = from_utf8_text "Arem" in
+  let* aad = from_utf8_text "header" in
+  let* packet = Std.Crypto.Aead.AES.GCM.encrypt key_ref message aad in
+  let* aad = from_utf8_text "header" in
+  let* decrypted = Std.Crypto.Aead.AES.GCM.decrypt key_ref (assert_ok packet) aad in
+  let* text = into_utf8_text (assert_ok decrypted) in
+  let _ = assert_true (assert_ok text = "Arem") in
+  let* message = from_utf8_text "Arem" in
+  let* aad = from_utf8_text "header" in
+  let* packet = Std.Crypto.Aead.AES.GCM.encrypt key_ref message aad in
+  let* wrong_aad = from_utf8_text "changed header" in
+  let* rejected = Std.Crypto.Aead.AES.GCM.decrypt key_ref (assert_ok packet) wrong_aad in
+  pure (assert_true (Core.Result.is_err (&rejected)))
+
+test aes_gcm_siv_round_trips_using_imported_key =
+  let* raw = from_utf8_text "0123456789abcdef0123456789abcdef" in
+  let* imported = Std.Crypto.Aead.AES.GCMSIV.key_from_bytes raw in
+  let key = assert_ok imported in
+  let key_ref = &key in
+  let* message = from_utf8_text "Arem" in
+  let* aad = from_utf8_text "header" in
+  let* packet = Std.Crypto.Aead.AES.GCMSIV.encrypt key_ref message aad in
+  let* aad = from_utf8_text "header" in
+  let* decrypted = Std.Crypto.Aead.AES.GCMSIV.decrypt key_ref (assert_ok packet) aad in
+  let* text = into_utf8_text (assert_ok decrypted) in
+  pure (assert_true (assert_ok text = "Arem"))
+
+test chacha20poly1305_round_trips_with_empty_associated_data =
+  let* generated = Std.Crypto.Aead.ChaCha.generate_key () in
+  let key = assert_ok generated in
+  let key_ref = &key in
+  let* message = from_utf8_text "Arem" in
+  let* aad = from_utf8_text "" in
+  let* packet = Std.Crypto.Aead.ChaCha.encrypt key_ref message aad in
+  let* aad = from_utf8_text "" in
+  let* decrypted = Std.Crypto.Aead.ChaCha.decrypt key_ref (assert_ok packet) aad in
+  let* text = into_utf8_text (assert_ok decrypted) in
+  pure (assert_true (assert_ok text = "Arem"))
+
+test aead_rejects_short_keys =
+  let* bytes = from_utf8_text "invalid length" in
+  let* key = Std.Crypto.Aead.AES.GCM.key_from_bytes bytes in
+  pure (assert_true (Core.Result.is_err (&key)))
+
+test argon2id_checks_passwords_and_rejects_excessive_cost =
+  let* password = from_utf8_text "correct password" in
+  let* hashed = Std.Crypto.PwHash.Argon2.hash password in
+  let encoded = assert_ok hashed in
+  let wrong_copy = clone (&encoded) in
+  let* password = from_utf8_text "correct password" in
+  let* correct = Std.Crypto.PwHash.Argon2.verify password encoded in
+  let _ = assert_true (assert_ok correct) in
+  let* password = from_utf8_text "wrong password" in
+  let* wrong = Std.Crypto.PwHash.Argon2.verify password wrong_copy in
+  let _ = assert_false (assert_ok wrong) in
+  let* password = from_utf8_text "correct password" in
+  let* over_budget = Std.Crypto.PwHash.Argon2.verify password
+    "$argon2id$v=19$m=65537,t=2,p=1$aaaaaaaaaaaaaaaaaaaaaa$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" in
+  pure (assert_true (Core.Result.is_err (&over_budget)))
+
+test x25519_agrees_and_rejects_a_noncontributory_peer =
+  let* first = Std.Crypto.Ecc.X25519.generate () in
+  let* second = Std.Crypto.Ecc.X25519.generate () in
+  let alice = assert_ok first in
+  let bob = assert_ok second in
+  let alice_ref = &alice in
+  let bob_ref = &bob in
+  let* alice_public = Std.Crypto.Ecc.X25519.public_key alice_ref in
+  let* bob_public = Std.Crypto.Ecc.X25519.public_key bob_ref in
+  let* encoded = Std.Crypto.Ecc.X25519.public_key_bytes (&bob_public) in
+  let* parsed = Std.Crypto.Ecc.X25519.public_key_from_bytes encoded in
+  let peer = assert_ok parsed in
+  let* first = agree alice_ref (&peer) in
+  let* second = agree bob_ref (&alice_public) in
+  let* first = Std.Crypto.Ecc.X25519.shared_secret_bytes (assert_ok first) in
+  let* second = Std.Crypto.Ecc.X25519.shared_secret_bytes (assert_ok second) in
+  let* expected = encode first in
+  let* actual = encode second in
+  let _ = assert_true (actual = expected) in
+  let* zero_bytes = decode "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" in
+  let* zero_public = Std.Crypto.Ecc.X25519.public_key_from_bytes (assert_ok zero_bytes) in
+  let zero_peer = assert_ok zero_public in
+  let* invalid = agree alice_ref (&zero_peer) in
+  pure (assert_true (Core.Result.is_err (&invalid)))
+
+test ml_kem_768_encapsulates_and_rejects_incorrect_length =
+  let* generated = Std.Crypto.Kem.MlKem.generate () in
+  let key = assert_ok generated in
+  let key_ref = &key in
+  let* encapsulation_key = Std.Crypto.Kem.MlKem.public_key key_ref in
+  let* bytes = Std.Crypto.Kem.MlKem.public_key_bytes (&encapsulation_key) in
+  let* parsed = Std.Crypto.Kem.MlKem.public_key_from_bytes bytes in
+  let peer = assert_ok parsed in
+  let* encapsulated = encapsulate (&peer) in
+  let (ciphertext, expected) = assert_ok encapsulated in
+  let* decapsulated = decapsulate key_ref ciphertext in
+  let* actual = Std.Crypto.Kem.MlKem.shared_secret_bytes (assert_ok decapsulated) in
+  let* expected = Std.Crypto.Kem.MlKem.shared_secret_bytes expected in
+  let* actual = encode actual in
+  let* expected = encode expected in
+  let _ = assert_true (actual = expected) in
+  let* short = from_utf8_text "short ciphertext" in
+  let* invalid = decapsulate key_ref short in
+  pure (assert_true (Core.Result.is_err (&invalid)))

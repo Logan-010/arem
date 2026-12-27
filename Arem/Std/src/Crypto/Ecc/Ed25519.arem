@@ -5,8 +5,10 @@ open Core.IO (IO, defer, unsafe_perform_io)
 open Core.Result (Result)
 
 pub foreign type VerifyingKey = rust "ed25519_dalek::VerifyingKey"
+pub foreign type SigningKey = rust "ed25519_dalek::SigningKey"
 pub foreign type Signature = rust "ed25519_dalek::Signature"
 pub foreign type KeyError = rust "ed25519_dalek::pkcs8::spki::Error"
+pub foreign type SigningKeyError = rust "ed25519_dalek::pkcs8::Error"
 pub foreign type SignatureError = rust "ed25519_dalek::SignatureError"
 
 foreign read_pem : &String -> IO<Result<VerifyingKey, KeyError>> =
@@ -14,6 +16,12 @@ foreign read_pem : &String -> IO<Result<VerifyingKey, KeyError>> =
 
 foreign read_signature : &Vec<U8> -> IO<Result<Signature, SignatureError>> =
   rust "ed25519_dalek::Signature::from_slice"
+
+foreign read_signing_pem : &String -> IO<Result<SigningKey, SigningKeyError>> =
+  rust "ed25519_dalek::pkcs8::DecodePrivateKey::from_pkcs8_pem"
+
+foreign sign_ref : &SigningKey -> &Vec<U8> -> IO<Result<Signature, SignatureError>> =
+  rust "ed25519_dalek::Signer::try_sign"
 
 foreign verify_ref : &VerifyingKey -> &Vec<U8> -> &Signature -> IO<Result<Unit, SignatureError>> =
   rust "ed25519_dalek::VerifyingKey::verify_strict"
@@ -25,6 +33,22 @@ pub let verifying_key_from_pem (pem : String) : IO<Result<VerifyingKey, KeyError
 (** Parse a raw 64-byte signature. Signature validity is checked by verify. *)
 pub let signature_from_bytes (bytes : Vec<U8>) : IO<Result<Signature, SignatureError>> =
   defer (fun once _ -> unsafe_perform_io (read_signature (&bytes)))
+
+(** Parse an unencrypted Ed25519 PKCS#8 private key from PEM. *)
+pub let signing_key_from_pem (pem : String) : IO<Result<SigningKey, SigningKeyError>> =
+  defer (fun once _ -> unsafe_perform_io (read_signing_pem (&pem)))
+
+(** Derive the public verifying key without moving the private key. *)
+pub foreign verifying_key : &SigningKey -> IO<VerifyingKey> =
+  rust "ed25519_dalek::SigningKey::verifying_key"
+
+(** Sign the exact message bytes with Ed25519, consuming the signing key. *)
+pub let sign (key : SigningKey) = fun once (message : Vec<U8>) ->
+  defer (fun once _ -> unsafe_perform_io (sign_ref (&key) (&message)))
+
+(** Export a raw 64-byte signature without consuming it. *)
+pub foreign signature_to_bytes : &Signature -> IO<Vec<U8>> =
+  rust "ed25519_dalek::Signature::to_vec"
 
 (** Strictly verify an Ed25519 signature against the exact message bytes. *)
 pub let verify (key : VerifyingKey) = fun once (message : Vec<U8>) (signature : Signature) ->

@@ -1,0 +1,2 @@
+(** Open Std.Crypto.Hash.Blake3 or Std.Crypto.Hash.Sha2. *)
+unopen Core.Prelude

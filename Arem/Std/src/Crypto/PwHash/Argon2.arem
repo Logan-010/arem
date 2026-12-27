@@ -1,0 +1,14 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+(** Hash a password with Argon2id and a fresh random salt; return a PHC string. *)
+pub foreign hash : Vec<U8> -> IO<Result<String, IoError>> = rust "__arem::hash"
+
+(** Check a password against an Argon2id PHC string. Malformed or over-budget
+    hashes return Err; a password mismatch returns Ok false. *)
+pub foreign verify : Vec<U8> -> FnOnce<String, IO<Result<Bool, IoError>>> =
+  rust "__arem::verify"

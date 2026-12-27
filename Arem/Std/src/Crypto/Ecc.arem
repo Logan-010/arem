@@ -1,0 +1,2 @@
+(** Open Std.Crypto.Ecc.Ed25519 or Std.Crypto.Ecc.X25519. *)
+unopen Core.Prelude

@@ -1,0 +1,17 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.Async (Runtime, Task)
+open Std.IO (IoError)
+
+pub foreign type Client = rust "reqwest::Client"
+
+(** Construct a reusable HTTP(S) client with a nonzero overall timeout in milliseconds. *)
+pub foreign client : U64 -> IO<Result<Client, IoError>> = rust "__arem::client"
+
+(** Start a GET. Join the task to obtain the body of a successful HTTP response.
+    The last argument limits the returned body in bytes. *)
+pub foreign get : &Runtime -> &Client -> String -> FnOnce<U32, IO<Task<Result<Vec<U8>, IoError>>>> =
+  rust "__arem::get"

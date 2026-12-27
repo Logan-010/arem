@@ -133,6 +133,12 @@ Core uses Rust `core` only. Alloc may additionally use Rust `alloc`; it contains
 both and the hosted Rust ecosystem. Project consumers can supply external crate
 linkage.
 
+Some [bundled Std bridges](../Arem/Std/README.md) use internal Rust adapters for
+mutable Rust receivers, fixed-size arrays, or native futures. These details
+stay behind the foreign declarations. Arem applications call the exposed
+functions as ordinary deferred `IO`; the adapters do not extend the foreign
+syntax available to applications.
+
 Emit the portable Core.IO Rust API with:
 
 ```sh

@@ -19,8 +19,18 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Encoding.Serde` | `Serialize` and `DeserializeOwned` bounds for generic functions | `serde` |
 | `Std.Compress` | `compress_zlib`, `decompress_zlib` with a caller-supplied maximum output size | `miniz_oxide` |
 | `Std.Image` | `decode`, `dimensions`, `save` for PNG and JPEG | `image` |
+| `Std.Archive.Tar`, `Std.Archive.Zip` | Create an archive with one regular file, or read one named entry with a byte limit | `tar`, `zip` |
+| `Std.Async` | Tokio runtime, timer tasks, `join`, cancellation, and one-shot channels | `tokio` |
+| `Std.Async.Fs` | Start a task to read or write file bytes | `tokio` |
+| `Std.Async.HTTP` | Timed HTTP(S) client, bounded GET response tasks | `reqwest`, `tokio` |
+| `Std.Log.Tracing`, `Std.Log.TracingSubscriber` | Levelled message events and a process-wide stderr subscriber | `tracing`, `tracing-subscriber` |
 | `Std.Crypto.Hash.Blake3` | Unkeyed `hash` and lowercase `to_hex` | `blake3` |
-| `Std.Crypto.Ecc.Ed25519` | `verifying_key_from_pem`, `signature_from_bytes`, strict `verify` | `ed25519-dalek` |
+| `Std.Crypto.Hash.Sha2` | `sha224`, `sha256`, `sha384`, `sha512`, `sha512_224`, `sha512_256`, returning raw digest bytes | `sha2` |
+| `Std.Crypto.Ecc.Ed25519` | PEM key import, public key derivation, `sign`, strict `verify`, and raw signature import/export | `ed25519-dalek` |
+| `Std.Crypto.Ecc.X25519` | Key generation, wire public keys, and shared-secret agreement | `x25519-dalek` |
+| `Std.Crypto.Kem.MlKem` | ML-KEM-768 key generation, wire public keys, encapsulation, and decapsulation | `ml-kem` |
+| `Std.Crypto.PwHash.Argon2` | Argon2id PHC password hashing and verification | `argon2` |
+| `Std.Crypto.Aead.AES.GCM`, `Std.Crypto.Aead.AES.GCMSIV`, `Std.Crypto.Aead.ChaCha` | Key generation/import and authenticated encryption with AES-256-GCM, AES-256-GCM-SIV, or ChaCha20-Poly1305 | RustCrypto AEAD crates |
 
 Open `Core.IO` to sequence the deferred actions. Fallible calls return `Result`
 with native errors or a documented Arem error type. Binary inputs use
@@ -78,10 +88,72 @@ Postcard puts no schema in the message. The sender and receiver must agree on
 the field order, variant order, and types. Its decoder reads one value and can
 ignore trailing bytes. CBOR's `decode_as` likewise reads the first item.
 
+## Archives, tasks, and logging
+
+Archive operations take in-memory bytes. Entry names are exact, relative
+forward-slash paths such as `docs/readme.txt`. Both readers return only regular
+file contents and reject entries exceeding the caller's byte limit. They never
+write files. Use `Std.Fs.write_bytes` if you want to save the result under a
+path chosen by the application. TAR support is for uncompressed TAR; ZIP
+supports stored and deflated entries.
+
+Start a Tokio `runtime` with a positive worker count and keep it alive until
+its tasks finish. Running a `get`, `sleep`, or async file action starts a task;
+`join` waits for it and returns task failures as `IoError`. For HTTP and file
+tasks, the joined value is itself a `Result` for the operation. `abort` requests
+cancellation and returns the handle; joining it observes the outcome. `channel` transfers one owned
+value. `join` and `receive` are blocking boundaries for hosted Arem code.
+The HTTP client timeout is in milliseconds and includes reading the body.
+`get` requires a successful status and enforces its byte limit while reading.
+There is no general Arem-to-Tokio `Future` or task callback ABI yet.
+
+`Std.Log.TracingSubscriber.init ()` installs a process-wide stderr subscriber
+that records INFO, WARN, and ERROR events. A second global installation returns
+`Err`. `Std.Log.Tracing` also offers DEBUG and TRACE events for applications
+using a more verbose Rust subscriber.
+
+## Cryptography
+
+SHA-2 actions consume `Vec<U8>` and return the raw digest bytes. Use
+`Std.Encoding.Base64.encode` when a text representation is needed.
+
+Ed25519 imports unencrypted PKCS#8 private keys with `signing_key_from_pem`
+and SubjectPublicKeyInfo public keys with `verifying_key_from_pem`.
+`verifying_key` borrows a signing key to derive its public counterpart.
+`sign` consumes the signing key and message, and `signature_to_bytes` borrows
+the signature to export its raw 64 bytes. The signing key is zeroized on
+drop; the PEM input is an ordinary `String`.
+
+The AEAD modules generate 256-bit keys from the host RNG or import exactly
+32 key bytes. Call `encrypt` with the key, plaintext, and associated data,
+in that order. The returned packet is a 12-byte random nonce followed by the
+ciphertext and 16-byte tag. Call `decrypt` with the same key and associated
+data. It returns `Err` on failed authentication. Keep algorithm and key
+selection in the enclosing protocol, and rotate randomly nonced keys before
+2³² encryptions.
+
+X25519 uses 32-byte wire public keys and rejects noncontributory peer keys.
+Authenticate peer keys and pass the agreed secret through the protocol's key
+derivation function before using it for encryption. ML-KEM uses the 768
+parameter set. Its `encapsulate` returns `(ciphertext, secret)`; decapsulation
+rejects a wrong wire length and uses ML-KEM's implicit rejection for
+correctly sized invalid ciphertexts. Exported shared-secret bytes are ordinary
+buffers.
+
+Argon2id `hash` returns a salted PHC string. `verify` returns `Ok false` for a
+mismatch and `Err` for malformed or unsupported hashes. It accepts version 19
+and caps verification at 64 MiB, six iterations, and four lanes.
+
+## Building the library
+
 Std is an [Aremgo library project](../README.md). Its implemented modules live
 in `src/`. `aremgo check`, `build`, and `test` use Cargo offline in this project.
 Installed tools carry the vendor snapshot, so projects whose only Rust
 dependencies come from Std can build offline without a Cargo cache.
+
+The Rust sources in `ffi/` adapt APIs that need Rust-only types, native futures,
+or mutable local buffers. The compiler embeds them only for matching bundled
+foreign calls. Arem applications import the modules above normally.
 
 ## Updating Std's vendored Rust crates
 
@@ -98,15 +170,3 @@ Commit `vendor/`, `.cargo/config.toml`, and `Aremgo.lock` together with the
 manifest change.
 Rebuild `aremgo` and `aremlsp` to ship the new snapshot. The vendor command is
 the step that may fetch newly added or updated Rust crates.
-
-## Planned bridges
-
-- Archive: ZIP via `zip` and TAR via `tar`; their reader and extraction APIs
-  use mutable receivers.
-- Async: a Tokio runtime, async IO and HTTP, tasks, and synchronization.
-  This needs a usable boundary for native Rust futures.
-- Logging: `tracing` and `tracing-subscriber`. Arem's module-local macro calls
-  pass values and cannot supply tracing's structured field tokens.
-- Crypto: SHA-2, Argon2, X25519, ML-KEM, signing, and RustCrypto AEADs
-  (ChaCha20Poly1305, AES-GCM, AES-GCM-SIV). These need additional interop for
-  Rust traits, fixed-size byte arrays, mutable state, or typed key material.

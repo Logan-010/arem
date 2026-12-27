@@ -1,0 +1,9 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+
+pub foreign type InitError = rust "tracing_subscriber::util::TryInitError"
+
+(** Install a process-wide INFO subscriber writing to stderr. A second install returns Err. *)
+pub foreign init : Unit -> IO<Result<Unit, InitError>> = rust "__arem::init"

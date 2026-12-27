@@ -1,0 +1,22 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+pub foreign type Key = rust "aes_gcm_siv::Aes256GcmSiv"
+
+(** Generate an AES-256-GCM-SIV key using the host's secure RNG. *)
+pub foreign generate_key : Unit -> IO<Result<Key, IoError>> = rust "__arem::generate_key"
+
+(** Import exactly 32 raw key bytes. *)
+pub foreign key_from_bytes : Vec<U8> -> IO<Result<Key, IoError>> = rust "__arem::key_from_bytes"
+
+(** Encrypt plaintext with associated data; return nonce, ciphertext, and tag in that order. *)
+pub foreign encrypt : &Key -> Vec<U8> -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
+  rust "__arem::encrypt"
+
+(** Verify and decrypt the packet using the same associated data. *)
+pub foreign decrypt : &Key -> Vec<U8> -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
+  rust "__arem::decrypt"

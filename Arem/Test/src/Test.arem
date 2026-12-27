@@ -1,8 +1,11 @@
 unopen Core.Prelude
 
 open Core.Cmp.PartialEq (PartialEq)
+open Core.Option (Option, Option (Some, None))
+open Core.Result (Result, Result (Ok, Err))
 
 foreign pure macro assert_condition = rust "core::assert"
+foreign pure macro panic = rust "core::panic"
 
 (** Fail the current Rust-backed test if condition is false. *)
 pub let assert_true (condition : Bool) : Unit =
@@ -19,3 +22,15 @@ pub let assert_eq<'a : PartialEq<'b>, 'b> (actual : &'a) (expected : &'b) : Unit
 (** Assert borrowed PartialEq inequality. Neither operand is consumed. *)
 pub let assert_ne<'a : PartialEq<'b>, 'b> (actual : &'a) (expected : &'b) : Unit =
   assert_false (PartialEq.eq actual expected)
+
+(** Return the present value or fail the test. The option is consumed. *)
+pub let assert_some (option : Option<'a>) : 'a =
+  match option with
+  | Some value -> value
+  | None -> (panic : 'a)
+
+(** Return the successful value or fail the test. No Debug bound on the error. *)
+pub let assert_ok (result : Result<'a, 'e>) : 'a =
+  match result with
+  | Ok value -> value
+  | Err _ -> (panic : 'a)

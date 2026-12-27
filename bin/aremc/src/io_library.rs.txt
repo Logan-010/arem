@@ -29,6 +29,15 @@ where
     defer(move |()| unsafe_perform_io(continuation(unsafe_perform_io(action))))
 }
 
+/// Transform the result of a deferred action without running the action.
+pub fn map<A, B, F, G>(action: IO<F>, transform: G) -> IO<impl FnOnce(()) -> B>
+where
+    F: FnOnce(()) -> A,
+    G: FnOnce(A) -> B,
+{
+    defer(move |()| transform(unsafe_perform_io(action)))
+}
+
 /// A thunk that returns another action without executing it.
 #[doc(hidden)]
 pub trait Nested: FnOnce(()) -> IO<Self::Next> {

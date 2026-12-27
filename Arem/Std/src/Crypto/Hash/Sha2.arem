@@ -1,0 +1,57 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+
+pure foreign trait Digest = rust "sha2::Digest" {}
+
+foreign type Sha224 = rust "sha2::Sha224"
+foreign type Sha256 = rust "sha2::Sha256"
+foreign type Sha384 = rust "sha2::Sha384"
+foreign type Sha512 = rust "sha2::Sha512"
+foreign type Sha512_224 = rust "sha2::Sha512_224"
+foreign type Sha512_256 = rust "sha2::Sha512_256"
+foreign type Output<'a> = rust "sha2::digest::Output"
+
+foreign impl Digest for Sha224 {}
+foreign impl Digest for Sha256 {}
+foreign impl Digest for Sha384 {}
+foreign impl Digest for Sha512 {}
+foreign impl Digest for Sha512_224 {}
+foreign impl Digest for Sha512_256 {}
+
+foreign start<'a : Digest> : Unit -> IO<'a> = rust "sha2::Digest::new"
+foreign update<'a : Digest> : 'a -> FnOnce<Vec<U8>, IO<'a>> = rust "sha2::Digest::chain_update"
+foreign finish<'a : Digest> : 'a -> IO<Output<'a>> = rust "sha2::Digest::finalize"
+foreign to_bytes<'a : Digest> : Output<'a> -> IO<Vec<U8>> =
+  rust "core::iter::FromIterator::from_iter"
+
+let digest<'a : Digest> (initial : IO<'a>) = fun once (bytes : Vec<U8>) ->
+  let* state = initial in
+  let* updated = update state bytes in
+  let* result = finish updated in
+  to_bytes result
+
+(** Return the raw 28-byte SHA-224 digest. *)
+pub let sha224 (bytes : Vec<U8>) : IO<Vec<U8>> =
+  digest (start () : IO<Sha224>) bytes
+
+(** Return the raw 32-byte SHA-256 digest. *)
+pub let sha256 (bytes : Vec<U8>) : IO<Vec<U8>> =
+  digest (start () : IO<Sha256>) bytes
+
+(** Return the raw 48-byte SHA-384 digest. *)
+pub let sha384 (bytes : Vec<U8>) : IO<Vec<U8>> =
+  digest (start () : IO<Sha384>) bytes
+
+(** Return the raw 64-byte SHA-512 digest. *)
+pub let sha512 (bytes : Vec<U8>) : IO<Vec<U8>> =
+  digest (start () : IO<Sha512>) bytes
+
+(** Return the raw 28-byte SHA-512/224 digest. *)
+pub let sha512_224 (bytes : Vec<U8>) : IO<Vec<U8>> =
+  digest (start () : IO<Sha512_224>) bytes
+
+(** Return the raw 32-byte SHA-512/256 digest. *)
+pub let sha512_256 (bytes : Vec<U8>) : IO<Vec<U8>> =
+  digest (start () : IO<Sha512_256>) bytes

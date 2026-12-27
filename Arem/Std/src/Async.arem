@@ -1,0 +1,35 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+pub foreign type Runtime = rust "tokio::runtime::Runtime"
+pub foreign type Task<'a> = rust "tokio::task::JoinHandle"
+pub foreign type Sender<'a> = rust "tokio::sync::oneshot::Sender"
+pub foreign type Receiver<'a> = rust "tokio::sync::oneshot::Receiver"
+
+(** Start a Tokio runtime with IO, timers, and the given positive worker count. *)
+pub foreign runtime : U32 -> IO<Result<Runtime, IoError>> = rust "__arem::runtime"
+
+(** Start a timer task. Join it to wait for the delay. *)
+pub foreign sleep : &Runtime -> U64 -> IO<Task<Unit>> = rust "__arem::sleep"
+
+(** Wait for a task. A cancellation or task panic returns an IoError. *)
+pub foreign join<'a> : &Runtime -> FnOnce<Task<'a>, IO<Result<'a, IoError>>> =
+  rust "__arem::join"
+
+(** Request cancellation and return the handle so the caller can join it. *)
+pub foreign abort<'a> : Task<'a> -> IO<Task<'a>> = rust "__arem::abort"
+
+(** Construct a channel carrying a single owned value. *)
+pub foreign channel<'a> : Unit -> IO<Sender<'a> * Receiver<'a>> =
+  rust "tokio::sync::oneshot::channel"
+
+(** Send a value, returning it in Err if the receiver was dropped. *)
+pub foreign send<'a> : Sender<'a> -> FnOnce<'a, IO<Result<Unit, 'a>>> =
+  rust "tokio::sync::oneshot::Sender::send"
+
+(** Wait for the channel's value. A dropped sender returns an IoError. *)
+pub foreign receive<'a> : &Runtime -> FnOnce<Receiver<'a>, IO<Result<'a, IoError>>> =
+  rust "__arem::receive"

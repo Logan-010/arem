@@ -22,6 +22,11 @@ pub let bind (action : IO<'a>) : FnOnce<FnOnce<'a, IO<'b>>, IO<'b>> =
   fun once (continuation : FnOnce<'a, IO<'b>>) -> IO (fun once _ ->
     unsafe_perform_io (continuation (unsafe_perform_io action)))
 
+(** Transform the result after the action runs. The transform is called once. *)
+pub let map (action : IO<'a>) : FnOnce<FnOnce<'a, 'b>, IO<'b>> =
+  fun once (transform : FnOnce<'a, 'b>) ->
+    defer (fun once _ -> transform (unsafe_perform_io action))
+
 impl<'a> Monad for IO<'a> {
   type Action<'a> = IO<'a>;
   let pure value = pure value;

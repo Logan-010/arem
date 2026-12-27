@@ -1,0 +1,10 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+
+(** Emit a tracing event with the given message at TRACE level. *)
+pub foreign trace : String -> IO<Unit> = rust "__arem::trace"
+pub foreign debug : String -> IO<Unit> = rust "__arem::debug"
+pub foreign info : String -> IO<Unit> = rust "__arem::info"
+pub foreign warn : String -> IO<Unit> = rust "__arem::warn"
+pub foreign error : String -> IO<Unit> = rust "__arem::error"

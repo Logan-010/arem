@@ -1,0 +1,24 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+pub foreign type SecretKey = rust "x25519_dalek::StaticSecret"
+pub foreign type PublicKey = rust "x25519_dalek::PublicKey"
+pub foreign type SharedSecret = rust "x25519_dalek::SharedSecret"
+
+(** Generate a fresh private key using the host's secure RNG. *)
+pub foreign generate : Unit -> IO<Result<SecretKey, IoError>> = rust "__arem::generate"
+pub foreign public_key : &SecretKey -> IO<PublicKey> = rust "__arem::public_key"
+pub foreign public_key_from_bytes : Vec<U8> -> IO<Result<PublicKey, IoError>> =
+  rust "__arem::public_key_from_bytes"
+pub foreign public_key_bytes : &PublicKey -> IO<Vec<U8>> = rust "__arem::public_key_bytes"
+
+(** Agree on a shared secret with a peer. Noncontributory public keys return Err. *)
+pub foreign agree : &SecretKey -> &PublicKey -> IO<Result<SharedSecret, IoError>> =
+  rust "__arem::agree"
+
+(** Export the raw shared secret for use with a key derivation function. *)
+pub foreign shared_secret_bytes : SharedSecret -> IO<Vec<U8>> = rust "__arem::shared_secret_bytes"
