@@ -45,6 +45,7 @@ impl Generator<'_> {
             .iter()
             .enumerate()
             .map(|(index, field)| {
+                let member = self.field_member(name, index);
                 let value = values
                     .get(&field.name)
                     .cloned()
@@ -57,18 +58,18 @@ impl Generator<'_> {
                     })
                     .unwrap_or_else(|| {
                         format!(
-                            "{}.__field{index}",
+                            "{}.{member}",
                             base.as_ref().expect("checked complete record")
                         )
                     });
-                format!("__field{index}: {value}")
+                format!("{member}: {value}")
             })
             .collect::<Vec<_>>()
             .join(", ");
         let native = self.native(module, expression.span, &ty)?;
         let result = self.fresh();
         Ok(format!(
-            "{{ {statements} let {result}: {native} = __AremType{index} {{ {members} {} __marker: ::std::marker::PhantomData }}; {result} }}",
+            "{{ {statements} let {result}: {native} = __AremType{index} {{ {members} {} __arem_marker: ::std::marker::PhantomData }}; {result} }}",
             if members.is_empty() { "" } else { "," }
         ))
     }

@@ -647,7 +647,7 @@ pub(super) fn supports_function_result(ty: &Type) -> bool {
     exported_single_callable(ty).is_some() || two_stage_callable(ty).is_some()
 }
 
-fn match_types(template: &Type, actual: &Type, replacements: &mut BTreeMap<u32, Type>) {
+pub(super) fn match_types(template: &Type, actual: &Type, replacements: &mut BTreeMap<u32, Type>) {
     match (template, actual) {
         (Type::Variable(id), actual) => {
             replacements.insert(*id, actual.clone());

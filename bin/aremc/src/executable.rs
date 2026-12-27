@@ -454,8 +454,9 @@ fn emit(
     let recursive_definitions = generator.recursive_definitions.join("\n");
     let bounded_definitions = generator.bounded_definitions.join("\n");
     let mut rust = format!(
-        "#[allow(dead_code)] mod __arem {{\npub type Function<'env, A, B> = ::alloc::boxed::Box<dyn Fn(A) -> B + 'env>;\npub type Once<'env, A, B> = ::alloc::boxed::Box<dyn FnOnce(A) -> B + 'env>;\n{}\n{}\n}}\n#[allow(dead_code)] struct __AremOnce;\n",
+        "#[allow(dead_code)] mod __arem {{\npub type Function<'env, A, B> = ::alloc::boxed::Box<dyn Fn(A) -> B + 'env>;\npub type Once<'env, A, B> = ::alloc::boxed::Box<dyn FnOnce(A) -> B + 'env>;\n{}\n{}\n{}\n}}\n#[allow(dead_code)] struct __AremOnce;\n",
         include_str!("io_type.rs.txt"),
+        include_str!("io_executable.rs.txt"),
         include_str!("io_runtime.rs.txt")
     );
     let declarations_start = rust.len();

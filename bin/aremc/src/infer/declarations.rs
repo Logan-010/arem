@@ -37,6 +37,16 @@ pub struct TraitDefinition {
     pub methods: BTreeMap<String, Type>,
 }
 
+impl TraitDefinition {
+    /// A foreign bound with no operators or projections is proved by rustc.
+    pub(crate) fn rust_checked_bound(&self) -> bool {
+        self.rust.is_some()
+            && self.methods.is_empty()
+            && self.associated.is_empty()
+            && self.parameters.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustMethod {
     pub name: String,
@@ -265,7 +275,7 @@ impl Inferencer {
     pub(super) fn declare_foreign(
         &mut self,
         declaration: &syntax::ForeignDeclaration,
-    ) -> Result<Type, Diagnostic> {
+    ) -> Result<(Type, Vec<Predicate>), Diagnostic> {
         validate_rust_path(&declaration.rust)
             .map_err(|message| self.error(declaration.span, message))?;
         if declaration.pure && !declaration.type_parameters.is_empty() {
@@ -277,10 +287,10 @@ impl Inferencer {
         let mut variables = AnnotationVariables::new();
         let mut declared = BTreeSet::new();
         for parameter in &declaration.type_parameters {
-            if !parameter.bounds.is_empty() || !parameter.outlives.is_empty() {
+            if !parameter.outlives.is_empty() {
                 return Err(self.error(
                     parameter.span,
-                    "foreign generic parameters cannot have trait or outlives bounds",
+                    "foreign generic parameters cannot have outlives bounds",
                 ));
             }
             let name = if parameter.lifetime {
@@ -292,6 +302,34 @@ impl Inferencer {
             declared.insert(name);
         }
         let ty = self.annotation(&declaration.signature, &mut variables)?;
+        let mut predicates = Vec::new();
+        for parameter in &declaration.type_parameters {
+            for bound in &parameter.bounds {
+                let spelling = bound.path.join(".");
+                let trait_name = self.trait_scope.get(&spelling).ok_or_else(|| {
+                    self.error(bound.span, format!("unknown trait bound `{spelling}`"))
+                })?;
+                if !self.traits[trait_name].rust_checked_bound()
+                    || !bound.arguments.is_empty()
+                    || !bound.associated.is_empty()
+                {
+                    return Err(self.error(
+                        bound.span,
+                        "foreign generic trait bounds require a Rust trait bridge with no type parameters, methods, or associated types",
+                    ));
+                }
+                let predicate = Predicate {
+                    trait_name: trait_name.clone(),
+                    arguments: Vec::new(),
+                    self_type: variables[&parameter.name].clone(),
+                    associated: BTreeMap::new(),
+                };
+                if predicates.contains(&predicate) {
+                    return Err(self.error(bound.span, "duplicate resolved trait bound"));
+                }
+                predicates.push(predicate);
+            }
+        }
         if !declared.is_empty() {
             let mut used = BTreeSet::new();
             ty.free_variables(&mut used);
@@ -333,7 +371,7 @@ impl Inferencer {
             if crate::infer::pure_scalar_signature(&ty).is_none() {
                 return Err(self.error(declaration.signature.span, "pure foreign functions currently require one concrete scalar argument and a concrete scalar result (use Unit for nullary calls)"));
             }
-            return Ok(ty);
+            return Ok((ty, predicates));
         }
         let mut result = &ty;
         while let Some((_, following, _)) = result.callable_parts() {
@@ -349,7 +387,7 @@ impl Inferencer {
         if ty.callable_parts().is_none() {
             return Err(self.error(declaration.span, "foreign declarations currently require at least one argument (use Unit for nullary Rust calls)"));
         }
-        Ok(ty)
+        Ok((ty, predicates))
     }
 
     pub(super) fn declare_family_implementation(

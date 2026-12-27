@@ -876,11 +876,11 @@ fn foreign_generic_headers_reject_unresolved_or_bounded_parameters() {
         ),
         (
             "foreign identity<'a: Copy> : 'a -> IO<'a> = rust \"core::convert::identity\"",
-            "cannot have trait or outlives bounds",
+            "unknown trait bound `Copy`",
         ),
         (
             "foreign is_empty<lifetime 'long: 'short, lifetime 'short> : &'long String -> IO<Bool> = rust \"std::string::String::is_empty\"",
-            "cannot have trait or outlives bounds",
+            "cannot have outlives bounds",
         ),
         (
             "pure foreign identity<'a> : 'a -> 'a = rust \"core::convert::identity\"",
@@ -892,6 +892,31 @@ fn foreign_generic_headers_reject_unresolved_or_bounded_parameters() {
         let error = fixture.emit().unwrap_err();
         assert!(error.contains(message), "{source}\n{error}");
     }
+}
+
+#[test]
+fn io_continuations_run_actions_before_local_owners_are_dropped() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Option (Option (Some, None))
+open Std.IO (print_line_or_panic)
+foreign is_empty : &String -> IO<Bool> = rust "std::string::String::is_empty"
+
+let check (text : String) =
+  let* value = pure text in
+  match Some value with
+  | Some local ->
+      let label = local in
+      if true then is_empty (&label) else pure true
+  | None -> pure true
+
+let main =
+  let* empty = check "borrowed" in
+  print_line_or_panic (if empty then "unexpected" else "borrowed")
+"#,
+    )
+    .stdout("borrowed\n");
 }
 
 #[test]

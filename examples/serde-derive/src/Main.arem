@@ -1,6 +1,7 @@
 open Core.IO
 open Core.Result
 open Std.IO (print_line_or_panic)
+open Std.Encoding.Json (encode, decode, JsonError)
 
 #[derive ("core::default::Default", "serde::Serialize", "serde::Deserialize")]
 #[rust ("serde", "default")]
@@ -9,22 +10,19 @@ type Packet = {
   packet_id : I32
 }
 
-foreign type JsonError = rust "serde_json::Error"
-foreign encode : &Packet -> IO<Result<String, JsonError>> = rust "serde_json::to_string"
-foreign decode : &String -> IO<Result<Packet, JsonError>> = rust "serde_json::from_str"
 foreign pure macro assert_eq = rust "core::assert_eq"
 
 let input = "{\"id\":42}"
 let packet : Packet = { packet_id = 42 }
 
 let main =
-  let* result = encode &packet in
+  let* result = encode packet in
   match result with
   | Ok json -> print_line_or_panic json
   | Err _ -> print_line_or_panic "encoding failed"
 
 test decodes_a_renamed_field =
-  let* result = decode &input in
+  let* result = (decode input : IO<Result<Packet, JsonError>>) in
   let id = (match result with
     | Ok decoded -> decoded.packet_id
     | Err _ -> - 1

@@ -88,10 +88,18 @@ positionally as the first argument. With a header, the declared names must
 exactly match the signature's free variables: a declared parameter that is not
 used, or a signature variable that is not declared, is an error. A declaration
 without a header keeps the historical behavior of implicitly generalizing over
-its free variables. Trait and outlives bounds in a foreign header are rejected;
-Rust validates the actual borrowing and lifetime relationships of the mapped
-signature, and Arem adds no weaker check. `pure foreign` declarations cannot
-have generic parameters.
+its free variables. Foreign headers accept Rust trait bounds declared without
+methods, associated types, or trait parameters, such as
+`Std.Encoding.Serde.DeserializeOwned`. `aremc --check` tracks the bound on
+generic calls; rustc validates whether a concrete native type satisfies it.
+Foreign headers do not accept outlives bounds. Rust validates the borrowing
+and lifetime relationships of the mapped signature. `pure foreign` declarations
+cannot have generic parameters.
+
+An ordinary `let*` over `Core.IO` runs its continuation's action while its
+local bindings are in scope, so that action may borrow those bindings for the
+duration of the call. A separately constructed deferred action still cannot
+escape the owner of any data it borrows.
 
 ## Generic Rust types
 
@@ -121,8 +129,9 @@ borrowed slice. Const parameters are outside this syntax.
 ## Allocation boundaries
 
 Core uses Rust `core` only. Alloc may additionally use Rust `alloc`; it contains
-`Alloc.List` and opt-in `Alloc.String` trait evidence. Std may use both and the
-hosted Rust ecosystem. Project consumers can supply external crate linkage.
+`Alloc.List`, `Alloc.Bytes`, and opt-in `Alloc.String` trait evidence. Std may use
+both and the hosted Rust ecosystem. Project consumers can supply external crate
+linkage.
 
 Emit the portable Core.IO Rust API with:
 

@@ -13,6 +13,7 @@ impl Generator<'_> {
         arms: &[MatchArm],
         environment: &Environment,
         selection: Option<(selection::Selection<'_>, Span)>,
+        run_action: bool,
     ) -> Result<String, Diagnostic> {
         let borrowed = matches!(&self.expression_types[&value.span], Type::Named { name, .. } if name == "@ref");
         let value = self.expression(value, environment)?;
@@ -65,8 +66,15 @@ impl Generator<'_> {
                     &used,
                 )?;
                 let guard = format!(" if {{ {guard} }}");
-                let body =
-                    self.box_body(&boxes, &local, &arm.body, borrowed, arm.pattern.span, &used)?;
+                let body = self.box_body(
+                    &boxes,
+                    &local,
+                    &arm.body,
+                    borrowed,
+                    arm.pattern.span,
+                    &used,
+                    run_action,
+                )?;
                 let body = if let Some((selection, _)) = selection {
                     selection.branch(format!("{{ {body} }}"), branches.len(), total)
                 } else {
@@ -308,6 +316,7 @@ impl Generator<'_> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn box_body(
         &mut self,
         boxes: &[(String, CheckedPattern)],
@@ -316,9 +325,10 @@ impl Generator<'_> {
         borrowed: bool,
         span: Span,
         used: &BTreeSet<String>,
+        run_action: bool,
     ) -> Result<String, Diagnostic> {
         let Some(((runtime, pattern), rest)) = boxes.split_first() else {
-            return self.expression(body, environment);
+            return self.expression_with(body, environment, run_action);
         };
         let mut local = environment.clone();
         let mut conditions = Vec::new();
@@ -333,7 +343,7 @@ impl Generator<'_> {
             false,
         )?;
         nested.extend_from_slice(rest);
-        let body = self.box_body(&nested, &local, body, borrowed, span, used)?;
+        let body = self.box_body(&nested, &local, body, borrowed, span, used, run_action)?;
         let guard = if conditions.is_empty() {
             String::new()
         } else {

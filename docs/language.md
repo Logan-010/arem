@@ -213,12 +213,13 @@ pub type Packet = {
 }
 ```
 
-This example requires `serde` with its `derive` feature in `[rust-dependencies]`.
-The Rust compiler expands the macros at build time. They see the generated
-Rust layout, including backend-specific names and marker fields; these
-attributes do not define an Arem serialization format. Arem does not infer
-trait evidence from a Rust expansion. Declare the corresponding `foreign impl`
-when using a derived implementation through an Arem Rust trait bridge.
+`aremgo` supplies Serde and its derive feature when a program imports `Std`
+or one of its child modules. Use the [typed Std codecs](../Arem/Std/README.md#typed-serialization)
+with the derived types. The supported Serde derives omit compiler-generated
+marker fields and variants; the encoding still follows the chosen format and
+Serde attributes. Other Rust macros see the generated Rust layout.
+Rust validates methodless Rust trait bounds against the generated type.
+For Rust trait-method dispatch, declare `foreign impl` evidence as usual.
 Attributes do not apply to Arem bindings or `foreign type` aliases.
 
 See the runnable [Rust macro](../examples/rust-macros) and

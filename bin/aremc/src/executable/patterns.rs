@@ -14,6 +14,7 @@ impl Generator<'_> {
         arms: &[MatchArm],
         environment: &Environment,
         substitutions: &Substitutions,
+        run_action: bool,
     ) -> Result<String, ProjectError> {
         let borrowed = matches!(self.ty(module, value.span, substitutions), Type::Named { name, .. } if name == "@ref");
         let value = self.expression(module, value, environment, substitutions)?;
@@ -56,14 +57,22 @@ impl Generator<'_> {
                     &used,
                 )?;
                 let guard = format!(" if {{ {guard} }}");
-                let body = self.box_body(
+                let body = self.boxed_rest(
                     module,
                     &boxes,
                     &local,
-                    &arm.body,
-                    borrowed,
                     substitutions,
                     &used,
+                    borrowed,
+                    |generator, local| {
+                        generator.expression_with(
+                            module,
+                            &arm.body,
+                            local,
+                            substitutions,
+                            run_action,
+                        )
+                    },
                 )?;
                 branches.push_str(&format!("{pattern}{guard} => {{ {body} }},"));
             }
@@ -140,7 +149,7 @@ impl Generator<'_> {
                                 guard_mode,
                             )
                         };
-                        format!("__field{index}: {field}")
+                        format!("{}: {field}", self.field_member(nominal, index))
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -244,10 +253,16 @@ impl Generator<'_> {
                             &self.checked.entry().types[nominal].constructors[*variant].name;
                         format!("::core::result::Result::{variant}({payload})")
                     } else {
-                        format!("__AremType{index}::V{variant} {{ __payload: {payload}, .. }}")
+                        format!(
+                            "__AremType{index}::{}({payload})",
+                            self.variant_member(nominal, *variant)
+                        )
                     }
                 } else {
-                    format!("__AremType{index}::V{variant} {{ .. }}")
+                    format!(
+                        "__AremType{index}::{}",
+                        self.variant_member(nominal, *variant)
+                    )
                 }
             }
             CheckedPattern::Literal(literal) => match literal {
@@ -335,28 +350,6 @@ impl Generator<'_> {
         } else {
             format!("({}) && ({tail})", conditions.join(" && "))
         })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn box_body(
-        &mut self,
-        module: &PathBuf,
-        boxes: &[(String, CheckedPattern)],
-        environment: &Environment,
-        body: &Expr,
-        borrowed: bool,
-        substitutions: &Substitutions,
-        used: &BTreeSet<String>,
-    ) -> Result<String, ProjectError> {
-        self.boxed_rest(
-            module,
-            boxes,
-            environment,
-            substitutions,
-            used,
-            borrowed,
-            |generator, local| generator.expression(module, body, local, substitutions),
-        )
     }
 
     /// Re-match each boxed recursive payload in turn; `render` produces the

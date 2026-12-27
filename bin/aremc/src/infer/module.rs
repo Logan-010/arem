@@ -251,16 +251,17 @@ impl Inferencer {
                         })?;
                 }
                 Item::Foreign(declaration) => {
-                    let ty = self.declare_foreign(declaration)?;
+                    let (ty, predicates) = self.declare_foreign(declaration)?;
                     self.binding_types.insert(declaration.span, ty.clone());
-                    let scheme = self
+                    let mut scheme = self
                         .generalize(&environment, &ty)
                         .defined_at(self.location(declaration.name_span));
+                    scheme.predicates = predicates.clone();
                     bindings.push(CheckedBinding {
                         public: declaration.public,
                         name: declaration.name.clone(),
                         ty,
-                        predicates: Vec::new(),
+                        predicates,
                         outlives: Vec::new(),
                         span: declaration.span,
                     });

@@ -194,19 +194,38 @@ impl Generator<'_> {
             }
         };
         let continuation_type = Type::once(input.clone(), body_type.clone());
-        let mut instance = None;
-        let bind = if matches!(dispatch, BindTarget::Concrete(method) if method.module == std::path::Path::new("Core/IO.arem"))
+        if matches!(dispatch, BindTarget::Concrete(method)
+            if self.checked.project.modules[&method.module].bundled_id.as_deref()
+                == Some(std::path::Path::new("Core/IO.arem")))
         {
             self.io_support.inline = true;
-            "super::__arem_io::bind".into()
-        } else {
-            instance = self.trait_instance_argument("Core.Monad.Monad", "bind");
-            let target = self.native_type(target, span)?;
-            let monad = self.trait_path("Core.Monad.Monad", &[], span)?;
-            let input = self.native_type(input, span)?;
-            let output = self.native_type(output, span)?;
-            format!("<{target} as {monad}>::bind::<{input}, {output}, _>")
-        };
+            let action = self.expression(action, environment)?;
+            let pending = self.local();
+            let value = self.local();
+            let pattern = self.checked_patterns[&parameter.span].clone();
+            let borrowed = matches!(input, Type::Named { name, .. } if name == "@ref");
+            let continuation = self.parameter_match(
+                &pattern,
+                &value,
+                environment,
+                body,
+                borrowed,
+                parameter.span,
+                |generator, local| generator.expression_with(body, local, true),
+            )?;
+            return Ok(format!(
+                "{{ let {pending} = {action}; super::__arem_io::defer(move |()| {{
+                    let {value} = super::__arem_io::unsafe_perform_io({pending});
+                    {continuation}
+                }}) }}"
+            ));
+        }
+        let instance = self.trait_instance_argument("Core.Monad.Monad", "bind");
+        let target = self.native_type(target, span)?;
+        let monad = self.trait_path("Core.Monad.Monad", &[], span)?;
+        let input = self.native_type(input, span)?;
+        let output = self.native_type(output, span)?;
+        let bind = format!("<{target} as {monad}>::bind::<{input}, {output}, _>");
         let action = self.expression(action, environment)?;
         let continuation = self.closure(
             std::slice::from_ref(parameter),
@@ -271,8 +290,26 @@ impl Generator<'_> {
             inputs.push(input);
         }
         let body = self.foreign_thunk(rust, declaration, signature, action, &inputs, span)?;
+        let mut bounds = Vec::new();
+        if let Some(binding) = self
+            .module
+            .bindings
+            .iter()
+            .find(|binding| binding.span == span)
+        {
+            for predicate in &binding.predicates {
+                let ty = self.native_type(&predicate.self_type, span)?;
+                let bound = self.trait_bound_path(predicate, span)?;
+                bounds.push(format!("{ty}: {bound}"));
+            }
+        }
+        let bounds = if bounds.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", bounds.join(", "))
+        };
         Ok(format!(
-            "pub fn {name}{generics}({}) -> {output} {{ {body} }}\n",
+            "pub fn {name}{generics}({}) -> {output}{bounds} {{ {body} }}\n",
             parameters.join(", ")
         ))
     }
@@ -294,6 +331,26 @@ impl Generator<'_> {
             .into_iter()
             .map(|(ty, once)| Ok((self.local(), self.native_type(ty, span)?, once)))
             .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let mut checks = String::new();
+        let foreign = &self.checked.modules[&declaration.module];
+        if let Some(binding) = foreign
+            .bindings
+            .iter()
+            .find(|binding| binding.span == declaration.span)
+            && !binding.predicates.is_empty()
+        {
+            let mut replacements = BTreeMap::new();
+            callables::match_types(&binding.ty, signature, &mut replacements);
+            for predicate in &binding.predicates {
+                let ty = predicate.self_type.replace(&replacements);
+                let ty = self.native_type(&ty, span)?;
+                let path = self.checked.entry().traits[&predicate.trait_name]
+                    .rust
+                    .as_deref()
+                    .unwrap();
+                checks.push_str(&rust_bound_check(path, &ty));
+            }
+        }
         let inputs = stages
             .iter()
             .map(|(name, _, _)| name.clone())
@@ -304,7 +361,7 @@ impl Generator<'_> {
         let (name, native, _) = first;
         let (argument, remaining) = arguments.split_last().expect("foreign argument");
         let argument = self.expression(argument, environment)?;
-        let code = format!("{{ let {name}: {native} = {argument}; {code} }}");
+        let code = format!("{{ {checks} let {name}: {native} = {argument}; {code} }}");
         self.callback_application(&code, remaining, environment, None)
     }
 
@@ -325,7 +382,10 @@ impl Generator<'_> {
         } else {
             inputs.join(", ")
         };
-        let target = if declaration.module == std::path::Path::new("Std/IO.arem")
+        let module = self.checked.project.modules[&declaration.module]
+            .bundled_id
+            .as_deref();
+        let target = if module == Some(std::path::Path::new("Std/IO.arem"))
             && let Some(helper) = rust.strip_prefix("__arem::")
         {
             self.uses_hosted_io = true;
@@ -335,9 +395,11 @@ impl Generator<'_> {
         };
         let result = action_result(action).expect("checked effectful foreign signature");
         let result = self.native_type(result, span)?;
+        let call = bundled_foreign_call(module, rust, &inputs)
+            .unwrap_or_else(|| format!("{target}({inputs})"));
         self.io_support.inline = true;
         Ok(format!(
-            "super::__arem_io::defer(move |()| -> {result} {{ {target}({inputs}) }})"
+            "super::__arem_io::defer(move |()| -> {result} {{ {call} }})"
         ))
     }
 }

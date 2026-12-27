@@ -217,8 +217,13 @@ impl Inferencer {
             }
             declarations::validate_rust_path(path)
                 .map_err(|message| self.error(declaration.span, message))?;
-            if !path.starts_with("core::") && !path.starts_with("std::") {
-                return Err(self.error(declaration.span, "Rust trait bridges currently support only std/core paths; external dependencies belong to aremgo"));
+            if !(path.starts_with("core::")
+                || path.starts_with("std::")
+                || (declaration.methods.is_empty()
+                    && declaration.associated.is_empty()
+                    && declaration.parameters.is_empty()))
+            {
+                return Err(self.error(declaration.span, "external Rust trait bridges can currently be used only as bounds, without methods, type parameters, or associated types"));
             }
         }
         let self_name = format!("{name}.Self");

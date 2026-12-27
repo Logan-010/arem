@@ -268,7 +268,8 @@ impl Inferencer {
         span: Span,
     ) -> Result<bool, Diagnostic> {
         let ty = self.resolve(&predicate.self_type);
-        if matches!(ty, Type::Function(..)) {
+        let rust_checked = self.traits[&predicate.trait_name].rust_checked_bound();
+        if matches!(ty, Type::Function(..)) && !rust_checked {
             return Err(self.error(span, "trait method dispatch requires a named Self type; function targets are not supported"));
         }
         let mut variables = BTreeSet::new();
@@ -278,6 +279,9 @@ impl Inferencer {
         }
         if !variables.is_empty() {
             return Ok(false);
+        }
+        if rust_checked {
+            return Ok(true);
         }
         if let Type::Named { name, arguments } = &ty {
             if !supported_trait_target(&predicate.trait_name, arguments) {

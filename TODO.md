@@ -411,6 +411,19 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 ## 3. Standard library (`Core`)
 
+### Bundled library APIs
+
+- [x] Add lazy recovery and conversion helpers to Core.Option and Core.Result.
+- [x] Add consuming list traversal and portable UTF-8 buffer conversion to Alloc.
+- [x] Add boolean and borrowed equality assertions to Test.
+- [x] Add and vendor the first Std bridges for filesystem, environment, printing,
+  time, regex, Base64, JSON, TOML, CBOR, zlib, PNG/JPEG, BLAKE3, and Ed25519 verification.
+- [x] Supply Serde derives through Std and add typed Postcard, JSON, TOML, and CBOR codecs.
+- [x] Run native IO continuations inside the scopes of their borrowed locals in both backends.
+- [ ] Extend Std to archives, async/HTTP, logging, and the
+  remaining [crypto bridges](Arem/Std/README.md#planned-bridges) as Rust interop
+  supports their APIs.
+
 ### Callable signature cleanup and function combinators
 
 - [x] Audit nested FnOnce annotations in .arem files; change Callables.run to an outer arrow while retaining required consuming IO/Monad, operator, ordering, and foreign-call stages.

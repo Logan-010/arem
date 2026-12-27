@@ -165,6 +165,49 @@ pub(crate) fn rust_attributes(attributes: &[RustAttribute]) -> String {
     output
 }
 
+pub(crate) fn serde_derive(attributes: &[RustAttribute]) -> bool {
+    serde_derives(attributes).next().is_some()
+}
+
+fn serde_derives(attributes: &[RustAttribute]) -> impl Iterator<Item = &str> {
+    attributes.iter().flat_map(|attribute| {
+        let paths = match &attribute.kind {
+            RustAttributeKind::Derive(paths) => &paths[..],
+            RustAttributeKind::Attribute { .. } => &[],
+        };
+        paths
+            .iter()
+            .map(String::as_str)
+            .filter(|path| matches!(*path, "serde::Serialize" | "serde::Deserialize"))
+    })
+}
+
+pub(crate) fn rust_bound_check(path: &str, ty: &str) -> String {
+    format!("{{ fn __arem_require<T: ::{path}>() {{}} __arem_require::<{ty}>(); }}")
+}
+
+/// Rust calls that need a constant receiver or a local mutable buffer stay
+/// behind the bundled module's foreign boundary.
+pub(crate) fn bundled_foreign_call(
+    module: Option<&std::path::Path>,
+    path: &str,
+    inputs: &str,
+) -> Option<String> {
+    match (module.and_then(std::path::Path::to_str), path) {
+        (Some("Std/Encoding/Base64.arem"), "__arem::base64_encode") => Some(format!(
+            "::base64::Engine::encode(&::base64::engine::general_purpose::STANDARD, {inputs})"
+        )),
+        (Some("Std/Encoding/Base64.arem"), "__arem::base64_decode") => Some(format!(
+            "::base64::Engine::decode(&::base64::engine::general_purpose::STANDARD, {inputs})"
+        )),
+        (Some("Std/Encoding/Cbor.arem"), "__arem::cbor_encode") => Some(format!(
+            "{{ let mut bytes = ::alloc::vec::Vec::new(); \
+             ::ciborium::ser::into_writer({inputs}, &mut bytes).map(|()| bytes) }}"
+        )),
+        _ => None,
+    }
+}
+
 fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
     // Core.IO's Rust-facing ABI exposes the thunk's concrete type so a host
     // can compose actions without the hosted backend's callable type erasure.

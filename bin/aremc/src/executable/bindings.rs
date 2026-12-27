@@ -3,6 +3,34 @@
 use super::*;
 
 impl Generator<'_> {
+    fn check_native_bounds(
+        &self,
+        module: &PathBuf,
+        span: Span,
+        substitutions: &Substitutions,
+    ) -> Result<String, ProjectError> {
+        let Some(binding) = self.checked.modules[module]
+            .bindings
+            .iter()
+            .find(|binding| binding.span == span)
+        else {
+            return Ok(String::new());
+        };
+        let mut checks = String::new();
+        for predicate in &binding.predicates {
+            let definition = &self.checked.entry().traits[&predicate.trait_name];
+            if definition.rust_checked_bound() {
+                let ty = substitute(&predicate.self_type, substitutions);
+                let native = self.native(module, span, &ty)?;
+                checks.push_str(&crate::codegen::rust_bound_check(
+                    definition.rust.as_deref().unwrap(),
+                    &native,
+                ));
+            }
+        }
+        Ok(checks)
+    }
+
     pub(super) fn foreign_closure(
         &mut self,
         definition: &ForeignDefinition,
@@ -52,7 +80,13 @@ impl Generator<'_> {
             unreachable!()
         };
         let result = &result[0];
-        let call = format!("{}({args})", definition.declaration.rust);
+        let path = &definition.declaration.rust;
+        let call = crate::codegen::bundled_foreign_call(
+            self.checked.project.modules[module].bundled_id.as_deref(),
+            path,
+            &args,
+        )
+        .unwrap_or_else(|| format!("{path}({args})"));
         let thunk_type = Type::once(
             Type::Named {
                 name: "Unit".into(),
@@ -235,15 +269,30 @@ impl Generator<'_> {
                         "__payload"
                     };
                     Ok(format!(
-                        "{{ let __constructor: {native} = ::std::boxed::Box::new(|__payload: {argument}| __AremType{index}::V{variant} {{ __payload: {payload}, __marker: ::std::marker::PhantomData }}); __constructor }}"
+                        "{{ let __constructor: {native} = ::std::boxed::Box::new(|__payload: {argument}| __AremType{index}::{}({payload})); __constructor }}",
+                        self.variant_member(name, *variant)
                     ))
                 } else {
                     Ok(format!(
-                        "__AremType{index}::V{variant} {{ __marker: ::std::marker::PhantomData }}"
+                        "__AremType{index}::{}",
+                        self.variant_member(name, *variant)
                     ))
                 }
             }
-            Symbol::Foreign(definition) => self.foreign_closure(definition, ty, &[]),
+            Symbol::Foreign(definition) => {
+                let declared = definition.declaration.span;
+                let signature = &self.checked.modules[&definition.module].binding_types[&declared];
+                let mut substitutions = Substitutions::new();
+                specialize(signature, ty, &mut substitutions);
+                let bounds =
+                    self.check_native_bounds(&definition.module, declared, &substitutions)?;
+                let code = self.foreign_closure(definition, ty, &[])?;
+                Ok(if bounds.is_empty() {
+                    code
+                } else {
+                    format!("{{ {bounds} {code} }}")
+                })
+            }
             Symbol::Macro { .. } => Err(self.error(
                 module,
                 span,
@@ -288,6 +337,11 @@ impl Generator<'_> {
                         break;
                     }
                 }
+                let bounds = self.check_native_bounds(
+                    &definition.module,
+                    definition.binding.span,
+                    &substitutions,
+                )?;
                 self.depth += 1;
                 let saved_aliases = self.value_aliases.clone();
                 let mut captures = Vec::new();
@@ -349,7 +403,7 @@ impl Generator<'_> {
                         .filter(|(alias, _)| names.contains(alias.as_str()))
                         .map(|(_, declaration)| declaration)
                         .collect::<String>();
-                    format!("{{ {captures} {code} }}")
+                    format!("{{ {bounds} {captures} {code} }}")
                 })
             }
         }

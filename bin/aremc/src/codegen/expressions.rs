@@ -8,7 +8,29 @@ impl Generator<'_> {
         expression: &Expr,
         environment: &Environment,
     ) -> Result<String, Diagnostic> {
+        self.expression_with(expression, environment, false)
+    }
+
+    pub(super) fn expression_with(
+        &mut self,
+        expression: &Expr,
+        environment: &Environment,
+        run_action: bool,
+    ) -> Result<String, Diagnostic> {
         let span = expression.span;
+        if run_action
+            && !matches!(
+                expression.kind,
+                ExprKind::Let { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::LetPattern { .. }
+                    | ExprKind::Annotated { .. }
+            )
+        {
+            let action = self.expression(expression, environment)?;
+            return Ok(format!("super::__arem_io::unsafe_perform_io({action})"));
+        }
         if self.module.generic_trait_methods.contains_key(&span)
             || self.module.trait_methods.contains_key(&span)
         {
@@ -153,12 +175,17 @@ impl Generator<'_> {
                 ))
             }
             ExprKind::Match { value, arms } => {
-                let selection = self.selection(span)?.filter(|_| arms.len() > 1);
+                let selection = if run_action {
+                    None
+                } else {
+                    self.selection(span)?.filter(|_| arms.len() > 1)
+                };
                 self.match_expression(
                     value,
                     arms,
                     environment,
                     selection.map(|selection| (selection, span)),
+                    run_action,
                 )
             }
             ExprKind::LetBind {
@@ -179,7 +206,13 @@ impl Generator<'_> {
                     span: body.span,
                     body: body.as_ref().clone(),
                 };
-                self.match_expression(value, std::slice::from_ref(&arm), environment, None)
+                self.match_expression(
+                    value,
+                    std::slice::from_ref(&arm),
+                    environment,
+                    None,
+                    run_action,
+                )
             }
             ExprKind::Function {
                 parameters, body, ..
@@ -211,7 +244,7 @@ impl Generator<'_> {
                     statements.push(format!("let {name} = {value};"));
                     local.insert(binding.name.clone(), Symbol::Local(name.clone()));
                 }
-                let body = self.expression(body, &local)?;
+                let body = self.expression_with(body, &local, run_action)?;
                 Ok(format!("{{ {} {body} }}", statements.join(" ")))
             }
             ExprKind::If {
@@ -220,9 +253,9 @@ impl Generator<'_> {
                 else_branch,
             } => {
                 let condition = self.expression(condition, environment)?;
-                let then_branch = self.expression(then_branch, environment)?;
-                let else_branch = self.expression(else_branch, environment)?;
-                if let Some(selection) = self.selection(span)? {
+                let then_branch = self.expression_with(then_branch, environment, run_action)?;
+                let else_branch = self.expression_with(else_branch, environment, run_action)?;
+                if !run_action && let Some(selection) = self.selection(span)? {
                     let then_branch = selection.branch(then_branch, 0, 2);
                     let else_branch = selection.branch(else_branch, 1, 2);
                     return self.selected(
@@ -280,9 +313,14 @@ impl Generator<'_> {
                 if expression.value_path().is_some_and(|path| {
                     matches!(environment.get(&path.join(".")), Some(Symbol::Macro { .. }))
                 }) {
-                    self.application(expression, environment)
+                    let expansion = self.application(expression, environment)?;
+                    if run_action {
+                        Ok(format!("super::__arem_io::unsafe_perform_io({expansion})"))
+                    } else {
+                        Ok(expansion)
+                    }
                 } else {
-                    self.expression(expression, environment)
+                    self.expression_with(expression, environment, run_action)
                 }
             }
         }

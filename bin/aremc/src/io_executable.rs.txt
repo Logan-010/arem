@@ -1,0 +1,13 @@
+pub fn run<F, T>(action: IO<F>) -> T
+where
+    F: FnOnce(()) -> T,
+{
+    action.0(())
+}
+
+pub fn bind_run<'env, A: 'env, B: 'env>(
+    action: IO<Once<'env, (), A>>,
+    continuation: Once<'env, A, B>,
+) -> IO<Once<'env, (), B>> {
+    IO(::alloc::boxed::Box::new(move |()| continuation(run(action))))
+}

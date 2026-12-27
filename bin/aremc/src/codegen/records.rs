@@ -157,6 +157,11 @@ pub(super) fn emit(
         };
         let generated = (|| -> Result<String, Diagnostic> {
             let attributes = rust_attributes(&record.declaration.rust_attributes);
+            let skip_marker = if serde_derive(&record.declaration.rust_attributes) {
+                "#[serde(skip)] "
+            } else {
+                ""
+            };
             let generics = generic_arguments(&parameters);
             let outlives = rust_outlives(&record.definition.outlives, &parameters);
             let phantom = format!(
@@ -195,13 +200,33 @@ pub(super) fn emit(
                 }
                 if !parameters.is_empty() {
                     variants.push(format!(
-                        "{}(::core::convert::Infallible, {phantom})",
+                        "{skip_marker}{}(::core::convert::Infallible, {phantom})",
                         record.marker()
                     ));
                 }
+                let (attributes, inner_attributes) =
+                    if record.definition.opaque && !skip_marker.is_empty() {
+                        let (serde_options, remaining): (Vec<_>, Vec<_>) = record
+                            .declaration
+                            .rust_attributes
+                            .iter()
+                            .cloned()
+                            .partition(|attribute| {
+                                matches!(&attribute.kind,
+                                    RustAttributeKind::Attribute { path, .. } if path == "serde"
+                                )
+                            });
+                        let derives = serde_derives(&remaining).collect::<Vec<_>>().join(", ");
+                        (
+                            format!("{}#[serde(transparent)]\n", rust_attributes(&remaining)),
+                            format!("#[derive({derives})]\n{}", rust_attributes(&serde_options)),
+                        )
+                    } else {
+                        (attributes, String::new())
+                    };
                 return Ok(if record.definition.opaque {
                     format!(
-                        "{attributes}pub struct __arem_record_{}{generics}{outlives} {{ pub(crate) __value: __arem_variants_{}{generics} }}\npub(crate) enum __arem_variants_{}{generics}{outlives} {{ {} }}\n",
+                        "{attributes}pub struct __arem_record_{}{generics}{outlives} {{ pub(crate) __value: __arem_variants_{}{generics} }}\n{inner_attributes}pub(crate) enum __arem_variants_{}{generics}{outlives} {{ {} }}\n",
                         record.index,
                         record.index,
                         record.index,
@@ -296,7 +321,7 @@ pub(super) fn emit(
                 ));
             }
             let marker = record.marker();
-            fields.push(format!("pub(crate) {marker}: {phantom}"));
+            fields.push(format!("{skip_marker}pub(crate) {marker}: {phantom}"));
             values.push(format!("{marker}: ::core::marker::PhantomData"));
             let mut code = format!(
                 "{attributes}pub struct __arem_record_{}{generics}{outlives} {{ {} }}\n",

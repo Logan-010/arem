@@ -3,6 +3,49 @@
 use super::*;
 
 #[test]
+fn library_io_runs_actions_before_continuation_locals_are_dropped() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+open Core.Option (Option (Some, None))
+foreign is_empty : &String -> IO<Bool> = rust "alloc::string::String::is_empty"
+pub let check (text : String) =
+  let* value = pure text in
+  match Some value with
+  | Some local -> let label = local in is_empty (&label)
+  | None -> pure true
+"#,
+    )]);
+    fixture.write("generated.rs", &fixture.emit().unwrap());
+    fixture.rustc(
+        "generated.rs",
+        &["--crate-type=rlib", "--crate-name=actions"],
+        "libactions.rlib",
+    );
+    fixture.write(
+        "consumer.rs",
+        r#"
+fn main() {
+    let run = actions::__arem_io::unsafe_perform_io;
+    assert!(!run(actions::check(String::from("borrowed"))));
+    assert!(run(actions::check(String::new())));
+}
+"#,
+    );
+    fixture.rustc(
+        "consumer.rs",
+        &["--extern", "actions=libactions.rlib"],
+        "consumer",
+    );
+    succeeds(
+        Command::new(fixture.root.join("consumer"))
+            .output()
+            .unwrap(),
+    );
+}
+
+#[test]
 fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
     for (source, assertions, allocated) in [
         (

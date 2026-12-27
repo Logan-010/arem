@@ -1,6 +1,2 @@
 [package]
 name = "serde-derive-example"
-
-[rust-dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"

@@ -212,12 +212,12 @@ To update the snapshot shipped with the tools, see
   `42`. It has no registry or Git dependencies.
 - [`examples/serde-derive`](examples/serde-derive) uses Serde's `Serialize` and
   `Deserialize` derives, including a helper attribute that renames a field to
-  `"id"`. The JSON reflects the generated Rust layout, including its marker
-  field.
+  `"id"`, and the typed JSON codec from `Std.Encoding.Json`.
 
-Run `aremgo run` or `aremgo test` from either directory. The Serde example uses
-crates.io dependencies; see [vendoring](#vendoring-rust-dependencies) to prepare
-it for an offline build.
+Run `aremgo run` or `aremgo test` from either directory. The Serde example
+uses the dependencies bundled with Std and builds offline. See the
+[typed serialization guide](Arem/Std/README.md#typed-serialization) for Postcard,
+JSON, TOML, and CBOR.
 
 #### Compiling a standalone source file
 

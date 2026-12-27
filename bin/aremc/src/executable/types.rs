@@ -1,9 +1,27 @@
 //! Native type generation: type definitions, copies, and callable signatures.
 
 use super::*;
-use crate::codegen::rust_attributes;
+use crate::codegen::{rust_attributes, serde_derive};
 
 impl Generator<'_> {
+    fn data_member(name: &str) -> String {
+        if matches!(name, "Self" | "self" | "super" | "crate" | "_") || name.starts_with("__arem_")
+        {
+            format!("__arem_member_{name}")
+        } else {
+            format!("r#{name}")
+        }
+    }
+
+    pub(super) fn field_member(&self, nominal: &str, index: usize) -> String {
+        let field = &self.checked.entry().types[nominal].fields.as_ref().unwrap()[index];
+        Self::data_member(&field.name)
+    }
+
+    pub(super) fn variant_member(&self, nominal: &str, index: usize) -> String {
+        Self::data_member(&self.checked.entry().types[nominal].constructors[index].name)
+    }
+
     pub(super) fn standard(&self, name: &str) -> Result<Symbol, ProjectError> {
         self.exports
             .get(&PathBuf::from("Core/IO.arem"))
@@ -48,6 +66,11 @@ impl Generator<'_> {
             let (source, declaration) = declarations[nominal.as_str()];
             let start = output.len();
             output.push_str(&rust_attributes(&declaration.rust_attributes));
+            let skip_marker = if serde_derive(&declaration.rust_attributes) {
+                "#[serde(skip)] "
+            } else {
+                ""
+            };
             // Named record borrows are independent of the backend's implicit
             // environment lifetime used for closures and elided references.
             let names = (0..definition.parameters.len())
@@ -124,14 +147,18 @@ impl Generator<'_> {
                         native
                     };
                     members.push_str(&rust_attributes(&member.rust_attributes));
-                    members.push_str(&format!("__field{field}: {native},"));
+                    members.push_str(&format!(
+                        "{}: {native},",
+                        Self::data_member(&definition.name)
+                    ));
                 }
-                output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic}{outlives} {{ {members} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
+                output.push_str(&format!("#[allow(dead_code)]\nstruct __AremType{index}{generic}{outlives} {{ {members} {skip_marker}__arem_marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }}\n"));
             } else {
                 let mut variants = String::new();
                 for (variant, constructor) in definition.constructors.iter().enumerate() {
                     let member = &declaration.constructors[variant];
                     variants.push_str(&rust_attributes(&member.rust_attributes));
+                    let name = Self::data_member(&constructor.name);
                     let field = if let Some(payload) = &constructor.payload {
                         let native = self.native(
                             &source.path,
@@ -143,14 +170,15 @@ impl Generator<'_> {
                         } else {
                             native
                         };
-                        format!("__payload: {native},")
+                        format!("({native})")
                     } else {
                         String::new()
                     };
-                    variants.push_str(&format!("V{variant} {{ {field} __marker: ::std::marker::PhantomData<(&'env (), ({tuple}))> }},"));
+                    variants.push_str(&format!("{name}{field},"));
                 }
+                variants.push_str(&format!("{skip_marker}__arem_marker(::core::convert::Infallible, ::core::marker::PhantomData<(&'env (), ({tuple}))>),"));
                 output.push_str(&format!(
-                    "#[allow(dead_code)]\nenum __AremType{index}{generic}{outlives} {{ {variants} }}\n"
+                    "#[allow(dead_code, non_camel_case_types)]\nenum __AremType{index}{generic}{outlives} {{ {variants} }}\n"
                 ));
             }
             if let Some(origins) = &mut origins {

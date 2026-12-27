@@ -23,8 +23,30 @@ impl Generator<'_> {
         substitutions: &Substitutions,
         ty: &Type,
     ) -> Result<String, ProjectError> {
+        self.closure_with(
+            module,
+            parameters,
+            body,
+            environment,
+            substitutions,
+            ty,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn closure_with(
+        &mut self,
+        module: &PathBuf,
+        parameters: &[Pattern],
+        body: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+        ty: &Type,
+        run_action: bool,
+    ) -> Result<String, ProjectError> {
         if parameters.is_empty() {
-            return self.expression(module, body, environment, substitutions);
+            return self.expression_with(module, body, environment, substitutions, run_action);
         }
         let Some((argument, result, _)) = ty.callable_parts() else {
             unreachable!()
@@ -75,13 +97,14 @@ impl Generator<'_> {
                         },
                     );
                 }
-                self.closure(
+                self.closure_with(
                     module,
                     &parameters[1..],
                     body,
                     &local,
                     substitutions,
                     result,
+                    run_action,
                 )
             }
             // A richer pattern re-matches the argument so the body sees only
@@ -94,7 +117,15 @@ impl Generator<'_> {
                 body,
                 substitutions,
                 |generator, local| {
-                    generator.closure(module, &parameters[1..], body, local, substitutions, result)
+                    generator.closure_with(
+                        module,
+                        &parameters[1..],
+                        body,
+                        local,
+                        substitutions,
+                        result,
+                        run_action,
+                    )
                 },
             ),
         }?;
@@ -192,7 +223,33 @@ impl Generator<'_> {
         environment: &Environment,
         substitutions: &Substitutions,
     ) -> Result<String, ProjectError> {
+        self.expression_with(module, expression, environment, substitutions, false)
+    }
+
+    pub(super) fn expression_with(
+        &mut self,
+        module: &PathBuf,
+        expression: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+        run_action: bool,
+    ) -> Result<String, ProjectError> {
         let span = expression.span;
+        // Run the continuation's action inside its lexical scopes. Returning a
+        // boxed action first would let a borrow escape a local let or match arm.
+        if run_action
+            && !matches!(
+                expression.kind,
+                ExprKind::Let { .. }
+                    | ExprKind::If { .. }
+                    | ExprKind::Match { .. }
+                    | ExprKind::LetPattern { .. }
+                    | ExprKind::Annotated { .. }
+            )
+        {
+            let action = self.expression(module, expression, environment, substitutions)?;
+            return Ok(format!("__arem::run({action})"));
+        }
         match &expression.kind {
             ExprKind::Tuple(elements) => Ok(format!(
                 "({})",
@@ -275,9 +332,10 @@ impl Generator<'_> {
                 );
                 let value = self.expression(module, value, environment, substitutions)?;
                 Ok(format!(
-                    "{}{}({value}).__field{field}",
+                    "{}{}({value}).{}",
                     if borrowed { "&" } else { "" },
-                    if recursive { "*" } else { "" }
+                    if recursive { "*" } else { "" },
+                    self.field_member(&nominal, field)
                 ))
             }
             ExprKind::Name(path) => {
@@ -443,7 +501,8 @@ impl Generator<'_> {
                     for (binding, function) in bindings.iter().zip(functions) {
                         local.insert(binding.name.clone(), Symbol::Recursive(function));
                     }
-                    let body = self.expression(module, body, &local, substitutions)?;
+                    let body =
+                        self.expression_with(module, body, &local, substitutions, run_action)?;
                     return Ok(format!("{{ {body} }}"));
                 }
                 let binding = &bindings[0];
@@ -452,7 +511,7 @@ impl Generator<'_> {
                     self.binding(module, binding, environment, substitutions, &mut statements)?;
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), symbol);
-                let body = self.expression(module, body, &local, substitutions)?;
+                let body = self.expression_with(module, body, &local, substitutions, run_action)?;
                 Ok(format!("{{ {statements} {body} }}"))
             }
             ExprKind::LetBind {
@@ -489,6 +548,31 @@ impl Generator<'_> {
                             &instance.methods["bind"]
                         }
                     };
+                if name == crate::stdlib::IO_TYPE
+                    && self.checked.project.modules[&method.module]
+                        .bundled_id
+                        .as_deref()
+                        == Some(std::path::Path::new("Core/IO.arem"))
+                {
+                    let action = self.expression(module, action, environment, substitutions)?;
+                    let Type::Named {
+                        arguments: output, ..
+                    } = self.ty(module, body.span, substitutions)
+                    else {
+                        unreachable!("checked IO bind continuation")
+                    };
+                    let continuation_ty = Type::once(arguments[0].clone(), output[0].clone());
+                    let continuation = self.closure_with(
+                        module,
+                        std::slice::from_ref(parameter),
+                        body,
+                        environment,
+                        substitutions,
+                        &continuation_ty,
+                        true,
+                    )?;
+                    return Ok(format!("__arem::bind_run({action}, {continuation})"));
+                }
                 let continuation_ty = Type::once(
                     arguments[0].clone(),
                     self.ty(module, body.span, substitutions),
@@ -524,7 +608,7 @@ impl Generator<'_> {
                 ))
             }
             ExprKind::Match { value, arms } => {
-                self.match_expression(module, value, arms, environment, substitutions)
+                self.match_expression(module, value, arms, environment, substitutions, run_action)
             }
             ExprKind::LetPattern {
                 pattern,
@@ -545,6 +629,7 @@ impl Generator<'_> {
                     std::slice::from_ref(&arm),
                     environment,
                     substitutions,
+                    run_action,
                 )
             }
             ExprKind::If {
@@ -553,8 +638,20 @@ impl Generator<'_> {
                 else_branch,
             } => {
                 let condition = self.expression(module, condition, environment, substitutions)?;
-                let yes = self.expression(module, then_branch, environment, substitutions)?;
-                let no = self.expression(module, else_branch, environment, substitutions)?;
+                let yes = self.expression_with(
+                    module,
+                    then_branch,
+                    environment,
+                    substitutions,
+                    run_action,
+                )?;
+                let no = self.expression_with(
+                    module,
+                    else_branch,
+                    environment,
+                    substitutions,
+                    run_action,
+                )?;
                 let temporary = self.fresh();
                 Ok(format!(
                     "{{ let {temporary} = {condition}; if {temporary} {{ {yes} }} else {{ {no} }} }}"
@@ -615,9 +712,13 @@ impl Generator<'_> {
                     } else {
                         expansion
                     };
-                    return Ok(format!("{{ {statements}{expansion} }}"));
+                    return Ok(if run_action {
+                        format!("{{ {statements}__arem::run({expansion}) }}")
+                    } else {
+                        format!("{{ {statements}{expansion} }}")
+                    });
                 }
-                self.expression(module, expression, environment, substitutions)
+                self.expression_with(module, expression, environment, substitutions, run_action)
             }
         }
     }
