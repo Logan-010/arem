@@ -1,0 +1,36 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO, defer, pure, unsafe_perform_io)
+open Core.Num.Convert (TryFromIntError)
+open Core.Result (Result, Result (Ok, Err))
+
+foreign type Size = rust "core::primitive::usize"
+pub foreign type InflateError = rust "miniz_oxide::inflate::DecompressError"
+
+pub type DecompressError = LimitOutOfRange | InflateFailed of InflateError
+
+foreign to_size : U32 -> IO<Result<Size, TryFromIntError>> =
+  rust "core::convert::TryFrom::try_from"
+
+foreign deflate : &Vec<U8> -> U8 -> IO<Vec<U8>> =
+  rust "miniz_oxide::deflate::compress_to_vec_zlib"
+
+foreign inflate : &Vec<U8> -> Size -> IO<Result<Vec<U8>, InflateError>> =
+  rust "miniz_oxide::inflate::decompress_to_vec_zlib_with_limit"
+
+(** Compress bytes as a zlib stream using the default compression level. *)
+pub let compress_zlib (bytes : Vec<U8>) : IO<Vec<U8>> =
+  defer (fun once _ -> unsafe_perform_io (deflate (&bytes) 6u8))
+
+(** Decompress a zlib stream without producing more than max_output bytes.
+    An invalid stream or exceeded output limit returns InflateFailed. *)
+pub let decompress_zlib (bytes : Vec<U8>) = fun once (max_output : U32) ->
+  let* limit = to_size max_output in
+  match limit with
+  | Err _ -> pure (Err LimitOutOfRange)
+  | Ok size ->
+    let* result = inflate (&bytes) size in
+    match result with
+    | Ok output -> pure (Ok output)
+    | Err error -> pure (Err (InflateFailed error))

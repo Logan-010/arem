@@ -1,0 +1,36 @@
+unopen Core.Prelude
+
+open Core.IO (IO, defer, unsafe_perform_io)
+open Core.Result (Result)
+open Std.Encoding.Serde (Serialize, DeserializeOwned)
+
+pub foreign type Value = rust "serde_json::Value"
+pub foreign type JsonError = rust "serde_json::Error"
+
+foreign parse_ref<'a : DeserializeOwned> : &String -> IO<Result<'a, JsonError>> = rust "serde_json::from_str"
+foreign stringify_ref<'a : Serialize> : &'a -> IO<Result<String, JsonError>> = rust "serde_json::to_string"
+foreign stringify_pretty_ref<'a : Serialize> : &'a -> IO<Result<String, JsonError>> = rust "serde_json::to_string_pretty"
+
+(** Decode a complete JSON text into the requested owned type. *)
+pub let decode<'a : DeserializeOwned> (text : String) : IO<Result<'a, JsonError>> =
+  defer (fun once _ -> unsafe_perform_io (parse_ref (&text)))
+
+(** Encode an owned value as compact JSON. *)
+pub let encode<'a : Serialize> (value : 'a) : IO<Result<String, JsonError>> =
+  defer (fun once _ -> unsafe_perform_io (stringify_ref (&value)))
+
+(** Encode an owned value as human-readable JSON. *)
+pub let encode_pretty<'a : Serialize> (value : 'a) : IO<Result<String, JsonError>> =
+  defer (fun once _ -> unsafe_perform_io (stringify_pretty_ref (&value)))
+
+(** Parse a complete JSON text into a native JSON value. *)
+pub let parse (text : String) : IO<Result<Value, JsonError>> =
+  decode text
+
+(** Encode a value as compact JSON. *)
+pub let stringify (value : Value) : IO<Result<String, JsonError>> =
+  encode value
+
+(** Encode a value as human-readable JSON. *)
+pub let stringify_pretty (value : Value) : IO<Result<String, JsonError>> =
+  encode_pretty value

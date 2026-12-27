@@ -1,0 +1,23 @@
+open Core.Option (Option, Option (Some, None))
+open Core.Result (Result, Result (Ok, Err))
+
+foreign pure macro assert = rust "core::assert"
+foreign pure macro panic = rust "core::panic"
+
+test option_preserves_presence =
+  let value = Core.Option.unwrap_or_else (Some 42) (fun once _ -> (panic : I32)) in
+  let pair = Core.Option.zip (Some value) (Some true) in
+  match pair with
+  | Some (42, true) -> ()
+  | _ -> (assert false : Unit)
+
+test absent_option_becomes_an_error =
+  let result = Core.Option.ok_or_else (None : Option<Unit>) (fun once _ -> 42) in
+  match result with
+  | Err 42 -> ()
+  | _ -> (assert false : Unit)
+
+test result_recovery_uses_the_error =
+  let recovered = Core.Result.or_else (Err 41) (fun once error -> (Ok (error + 1) : Result<I32, Unit>)) in
+  let value = Core.Result.unwrap_or_else recovered (fun once _ -> (panic : I32)) in
+  (assert (value = 42) : Unit)

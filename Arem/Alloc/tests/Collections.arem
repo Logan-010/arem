@@ -1,0 +1,26 @@
+open Alloc.Bytes
+open Alloc.List (List, List (Nil, Cons), fold_left, map, uncons)
+open Alloc.String
+open Core.IO (pure)
+open Core.Option (Option (None, Some))
+open Core.Result (Result (Ok, Err))
+
+foreign pure macro assert = rust "core::assert"
+
+test list_map_and_fold_preserve_order =
+  let input = Cons (1, Cons (2, Cons (3, Nil))) in
+  let mapped = map (fun value -> value + 1) input in
+  let digits = fold_left (fun (acc, digit) -> acc * 10 + digit) (0, mapped) in
+  (assert (digits = 234) : Unit)
+
+test uncons_moves_the_element_and_tail =
+  match uncons (Cons ("first", Nil)) with
+  | Some (head, Nil) -> (assert (head = "first") : Unit)
+  | _ -> (assert false : Unit)
+
+test utf8_conversion_round_trips =
+  let* bytes = from_utf8_text "café" in
+  let* converted = into_utf8_text bytes in
+  match converted with
+  | Ok text -> pure (assert (text = "café") : Unit)
+  | Err _ -> pure (assert false : Unit)

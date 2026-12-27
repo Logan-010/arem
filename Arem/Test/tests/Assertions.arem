@@ -1,0 +1,13 @@
+open Test
+open Alloc.String
+
+test boolean_assertions =
+  let _ = assert_true true in
+  assert_false false
+
+test borrowed_assertions_leave_owned_operands_available =
+  let value = "Arem" in
+  let expected = "Arem" in
+  let different = "Rust" in
+  let _ = assert_eq (&value) (&expected) in
+  assert_ne (&value) (&different)

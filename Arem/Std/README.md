@@ -1,19 +1,82 @@
 # Arem Std
 
-Standard library for Arem designed to be full. Includes a number of utilities
-mainly linking external Rust crates into Arem via direct Rust FFI.
+Std bridges Arem to Rust's hosted standard library and external crates. Open
+each module explicitly; `open Std` does not import its children.
 
-Currently implemented:
+| Import | Available operations | Rust backing |
+| --- | --- | --- |
+| `Std.IO` | `print_line`, `print_line_or_panic`, and `IoError` | `std` |
+| `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
+| `Std.Env` | `var`, reading an environment variable as Unicode text | `std::env` |
+| `Std.Fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
+| `Std.Time` | Monotonic `now`, `elapsed`, `duration_parts`; wall-clock `wall_now`, `from_unix_seconds`, `unix_seconds` | `std::time`, `jiff` |
+| `Std.Regexp` | `compile`, `is_match`; clone a compiled regex explicitly to reuse it | `regex` |
+| `Std.Encoding.Base64` | `encode` and `decode`, using the standard padded alphabet | `base64` |
+| `Std.Encoding.Json` | Typed `encode`, `encode_pretty`, `decode`; dynamic `parse`, `stringify`, `stringify_pretty` | `serde_json` |
+| `Std.Encoding.Toml` | Typed `encode`, `decode`; dynamic `parse`, `stringify` | `toml` |
+| `Std.Encoding.Cbor` | Typed `encode`, `decode_as`, `read_as`, `write_as`; dynamic `decode`, `read`, `write` | `ciborium` |
+| `Std.Encoding.Postcard` | Typed `encode` to an owned byte buffer and `decode` from it | `postcard` |
+| `Std.Encoding.Serde` | `Serialize` and `DeserializeOwned` bounds for generic functions | `serde` |
+| `Std.Compress` | `compress_zlib`, `decompress_zlib` with a caller-supplied maximum output size | `miniz_oxide` |
+| `Std.Image` | `decode`, `dimensions`, `save` for PNG and JPEG | `image` |
+| `Std.Crypto.Hash.Blake3` | Unkeyed `hash` and lowercase `to_hex` | `blake3` |
+| `Std.Crypto.Ecc.Ed25519` | `verifying_key_from_pem`, `signature_from_bytes`, strict `verify` | `ed25519-dalek` |
 
-| Import | Available bindings |
-| --- | --- |
-| `Std` | Empty hosted namespace root |
-| `Std.IO` | `print_line`, `IoError` (Rust `std::io::Error`) |
-
-Open `Core.IO` for portable IO types/combinators and `Std.IO` for hosted output.
-Printing is deferred until its IO action runs. Std is bundled but never opened
-implicitly; it is rejected by `--emit-rust --no-std`. See
+Open `Core.IO` to sequence the deferred actions. Fallible calls return `Result`
+with native errors or a documented Arem error type. Binary inputs use
+`Alloc.Bytes.Vec<U8>`; use `Alloc.Bytes` to convert between buffers and UTF-8
+text. Operations generally take ownership of their inputs so they can run
+after the action is built. Std is rejected by `--emit-rust --no-std`; see
 [portability and backend limits](../../docs/no-std.md).
+
+Rebuild the tools after changing any bundled source or dependency.
+
+```ocaml
+open Core.IO (IO, pure)
+open Core.Result (Result (Ok, Err))
+open Std.Regexp (compile, is_match)
+open Std.Print (line_or_panic)
+
+let main : IO<Unit> =
+  let* pattern = compile "^[a-z]+$" in
+  match pattern with
+  | Err _ -> line_or_panic "Invalid pattern"
+  | Ok regex ->
+      let* matched = is_match regex "arem" in
+      if matched then line_or_panic "Matched" else pure ()
+```
+
+## Typed serialization
+
+Import `Std` or a child module and use the bundled Serde derives with
+`aremgo`. Your project does not need to add `serde` or a codec to its
+`[rust-dependencies]`. Annotate the decoder's result if the requested type
+is not otherwise known.
+
+```ocaml
+open Core.IO (IO, pure)
+open Core.Result (Result, Result (Ok, Err))
+open Std.Encoding.Postcard (PostcardError, encode, decode)
+
+#[derive ("serde::Serialize", "serde::Deserialize")]
+type Packet = { id : U32; label : String }
+
+let round_trip (packet : Packet) : IO<Result<Packet, PostcardError>> =
+  let* encoded = encode packet in
+  match encoded with
+  | Ok bytes -> decode bytes
+  | Err error -> pure (Err error)
+```
+
+Serde helpers use `#[rust ("serde", "...")]`. For example, put
+`#[rust ("serde", "rename = \"packetId\"")]` on a record field to rename it
+in a format with field names. Rust validates the derives and trait bounds
+when running `aremgo check`, `build`, or `test`. Typed decoders produce owned
+values; decoding a value that borrows its input is outside this API.
+
+Postcard puts no schema in the message. The sender and receiver must agree on
+the field order, variant order, and types. Its decoder reads one value and can
+ignore trailing bytes. CBOR's `decode_as` likewise reads the first item.
 
 Std is an [Aremgo library project](../README.md). Its implemented modules live
 in `src/`. `aremgo check`, `build`, and `test` use Cargo offline in this project.
@@ -36,73 +99,14 @@ manifest change.
 Rebuild `aremgo` and `aremlsp` to ship the new snapshot. The vendor command is
 the step that may fetch newly added or updated Rust crates.
 
-The modules below are future plans, not implemented APIs.
+## Planned bridges
 
-## TO-DO
-
-Extend hosted Rust standard-library integrations beyond `Std.IO`.
-
-## Modules
-
-### Archive
-
-The Std.Archive module is containers for archive formats. Uses Rust zip crate
-for zip archives and tar for tar archives.
-
-### Async
-
-Async primitives and runtime using the Tokio runtime as a backend.
-
-Green threads, async IO, tasks, synchronization, etc.
-
-### Crypto
-
-A comprehensive crypto suite for hashing, encryption, etc.
-
-Crypto.Aead contains authenticated encryption primitives like
-(X)ChaCha20Poly1305, AesGcm, AesGcmSiv, etc. Backed by RustCrypto crates.
-
-Crypto.Hash contains hashing primitives such as Blake3 via the Blake3 crate,
-and Sha256/512 via sha2.
-
-Crypto.PwHash contains secure password hashing like Argon2 backed by the argon2
-crate.
-
-Crypto.Ecc contains asymetric cryptography primitives like ed25519 and x25519
-again backed by RustCrypto crates.
-
-Finally, for now, Crypto.Kem contains MlKem and post quantum crypto primitives
-(AGAIN backed by RustCrypto).
-
-### Compress
-
-Compress module contains utilities for file compression, specifically the
-Deflate family.
-
-### Log
-
-Logging utilities based off of the tracing and tracing-subscriber crate.
-
-### Encoding
-
-Encoding formats. Base64 backed by the `base64` crate, and json, cbor, toml, and
-postcard serialization backed by Rust's serde derive traits and serde-jsom,
-ciborium, toml, and postcard crates.
-
-### Time
-
-Module for handling time backed by `jiff`.
-
-### Print
-
-Printing utilities. Backed by Rust standard library.
-
-### Regexp
-
-Regex backed by the `regex` crate.
-
-### Image
-
-Image en/decoding backed by the image crate. Many formats supported, but worth
-noting is that only those used are actually compiled into your program, so
-importing Image alone does not bloat your application/library.
+- Archive: ZIP via `zip` and TAR via `tar`; their reader and extraction APIs
+  use mutable receivers.
+- Async: a Tokio runtime, async IO and HTTP, tasks, and synchronization.
+  This needs a usable boundary for native Rust futures.
+- Logging: `tracing` and `tracing-subscriber`. Arem's module-local macro calls
+  pass values and cannot supply tracing's structured field tokens.
+- Crypto: SHA-2, Argon2, X25519, ML-KEM, signing, and RustCrypto AEADs
+  (ChaCha20Poly1305, AES-GCM, AES-GCM-SIV). These need additional interop for
+  Rust traits, fixed-size byte arrays, mutable state, or typed key material.

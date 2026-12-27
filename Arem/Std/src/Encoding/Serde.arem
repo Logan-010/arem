@@ -1,0 +1,7 @@
+unopen Core.Prelude
+
+(** Rust Serde serialization bound, checked by rustc. *)
+pub pure foreign trait Serialize = rust "serde::Serialize" {}
+
+(** Rust Serde deserialization bound for values that do not borrow the input. *)
+pub pure foreign trait DeserializeOwned = rust "serde::de::DeserializeOwned" {}

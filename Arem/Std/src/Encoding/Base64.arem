@@ -1,0 +1,13 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Alloc.Bytes (Vec)
+
+pub foreign type DecodeError = rust "base64::DecodeError"
+
+(** Encode bytes using the standard padded Base64 alphabet. *)
+pub foreign encode : Vec<U8> -> IO<String> = rust "__arem::base64_encode"
+
+(** Decode standard padded Base64; malformed input returns the native error. *)
+pub foreign decode : String -> IO<Result<Vec<U8>, DecodeError>> = rust "__arem::base64_decode"

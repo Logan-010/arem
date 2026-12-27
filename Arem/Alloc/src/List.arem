@@ -1,5 +1,7 @@
 unopen Core.Prelude
 
+open Core.Option (Option, Option (None, Some))
+
 (** Immutable singly linked list. Recursive constructor payloads are allocated
     with alloc::boxed::Box by native lowering, without implicit cloning. *)
 pub type List<'a> = Nil | Cons of 'a * List<'a>
@@ -30,3 +32,27 @@ let rec reverse_into (state : List<'a> * List<'a>) : List<'a> =
 (** Consume a list and reverse its links, moving every element without Clone. *)
 pub let reverse (list : List<'a>) : List<'a> =
   reverse_into (list, Nil)
+
+(** Remove the first element, returning it and the remaining list. *)
+pub let uncons (list : List<'a>) : Option<'a * List<'a>> =
+  match list with
+  | Nil -> None
+  | Cons pair -> Some pair
+
+(** Consume a list from left to right, calling step with the accumulator and element. *)
+pub let rec fold_left (step : 'acc * 'item -> 'acc) =
+  fun once (state : 'acc * List<'item>) ->
+    match state with
+    | (acc, Nil) -> acc
+    | (acc, Cons (head, tail)) ->
+      let next = step (acc, head) in
+      fold_left step (next, tail)
+
+(** Transform elements from left to right, preserving their order. *)
+pub let rec map (transform : 'a -> 'b) =
+  fun once (list : List<'a>) ->
+    match list with
+    | Nil -> Nil
+    | Cons (head, tail) ->
+      let value = transform head in
+      Cons (value, map transform tail)

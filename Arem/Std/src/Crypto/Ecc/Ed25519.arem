@@ -1,0 +1,31 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO, defer, unsafe_perform_io)
+open Core.Result (Result)
+
+pub foreign type VerifyingKey = rust "ed25519_dalek::VerifyingKey"
+pub foreign type Signature = rust "ed25519_dalek::Signature"
+pub foreign type KeyError = rust "ed25519_dalek::pkcs8::spki::Error"
+pub foreign type SignatureError = rust "ed25519_dalek::SignatureError"
+
+foreign read_pem : &String -> IO<Result<VerifyingKey, KeyError>> =
+  rust "ed25519_dalek::pkcs8::DecodePublicKey::from_public_key_pem"
+
+foreign read_signature : &Vec<U8> -> IO<Result<Signature, SignatureError>> =
+  rust "ed25519_dalek::Signature::from_slice"
+
+foreign verify_ref : &VerifyingKey -> &Vec<U8> -> &Signature -> IO<Result<Unit, SignatureError>> =
+  rust "ed25519_dalek::VerifyingKey::verify_strict"
+
+(** Parse an Ed25519 SubjectPublicKeyInfo public key from PEM. *)
+pub let verifying_key_from_pem (pem : String) : IO<Result<VerifyingKey, KeyError>> =
+  defer (fun once _ -> unsafe_perform_io (read_pem (&pem)))
+
+(** Parse a raw 64-byte signature. Signature validity is checked by verify. *)
+pub let signature_from_bytes (bytes : Vec<U8>) : IO<Result<Signature, SignatureError>> =
+  defer (fun once _ -> unsafe_perform_io (read_signature (&bytes)))
+
+(** Strictly verify an Ed25519 signature against the exact message bytes. *)
+pub let verify (key : VerifyingKey) = fun once (message : Vec<U8>) (signature : Signature) ->
+  defer (fun once _ -> unsafe_perform_io (verify_ref (&key) (&message) (&signature)))

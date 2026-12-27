@@ -1,0 +1,23 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO, defer, unsafe_perform_io)
+open Core.Result (Result)
+open Std.Encoding.Serde (Serialize, DeserializeOwned)
+
+pub foreign type PostcardError = rust "postcard::Error"
+
+foreign encode_ref<'a : Serialize> : &'a -> IO<Result<Vec<U8>, PostcardError>> =
+  rust "postcard::to_allocvec"
+
+foreign decode_ref<'a : DeserializeOwned> : &Vec<U8> -> IO<Result<'a, PostcardError>> =
+  rust "postcard::from_bytes"
+
+(** Serialize an owned value to a Postcard byte buffer. *)
+pub let encode<'a : Serialize> (value : 'a) : IO<Result<Vec<U8>, PostcardError>> =
+  defer (fun once _ -> unsafe_perform_io (encode_ref (&value)))
+
+(** Read a value from a Postcard message. The result type selects the schema.
+    Postcard's from_bytes does not reject trailing bytes. *)
+pub let decode<'a : DeserializeOwned> (bytes : Vec<U8>) : IO<Result<'a, PostcardError>> =
+  defer (fun once _ -> unsafe_perform_io (decode_ref (&bytes)))

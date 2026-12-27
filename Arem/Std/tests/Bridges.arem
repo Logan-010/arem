@@ -1,0 +1,140 @@
+open Alloc.Bytes
+open Alloc.String
+open Core.IO (pure)
+open Core.Result (Result (Ok, Err))
+open Std.Compress
+open Std.Crypto.Ecc.Ed25519
+open Std.Crypto.Hash.Blake3
+open Std.Encoding.Base64
+open Std.Encoding.Cbor
+open Std.Encoding.Json
+open Std.Encoding.Toml
+open Std.Env
+open Std.Fs
+open Std.Image
+open Std.Regexp
+open Std.Time
+
+foreign pure macro assert = rust "core::assert"
+
+test regex_matches_and_rejects_invalid_patterns =
+  let pattern = "^[a-z]+$" in
+  let invalid = "[" in
+  let input = "arem" in
+  let* compiled = Std.Regexp.compile pattern in
+  let* rejected = Std.Regexp.compile invalid in
+  match (compiled, rejected) with
+  | (Ok regex, Err _) ->
+    let* matched = Std.Regexp.is_match regex input in
+    pure (assert matched : Unit)
+  | _ -> pure (assert false : Unit)
+
+test base64_round_trips_bytes =
+  let* bytes = from_utf8_text "Arem" in
+  let* encoded = Std.Encoding.Base64.encode bytes in
+  let _ = (assert (encoded = "QXJlbQ==") : Unit) in
+  let* decoded = Std.Encoding.Base64.decode encoded in
+  match decoded with
+  | Err _ -> pure (assert false : Unit)
+  | Ok bytes ->
+    let* text = into_utf8_text bytes in
+    match text with
+    | Ok value -> pure (assert (value = "Arem") : Unit)
+    | Err _ -> pure (assert false : Unit)
+
+test json_and_toml_round_trip =
+  let json = "{\"answer\":42}" in
+  let toml = "answer = 42\n" in
+  let* json_value = Std.Encoding.Json.parse json in
+  let* toml_value = Std.Encoding.Toml.parse toml in
+  match (json_value, toml_value) with
+  | (Ok json_value, Ok toml_value) ->
+    let* json_encoded = Std.Encoding.Json.stringify json_value in
+    let* toml_encoded = Std.Encoding.Toml.stringify toml_value in
+    (match (json_encoded, toml_encoded) with
+    | (Ok json_text, Ok toml_text) ->
+      pure (assert ((json_text = "{\"answer\":42}") && (toml_text = "answer = 42\n")) : Unit)
+    | _ -> pure (assert false : Unit))
+  | _ -> pure (assert false : Unit)
+
+test blake3_empty_digest_matches_the_standard_value =
+  let* bytes = from_utf8_text "" in
+  let* digest = Std.Crypto.Hash.Blake3.hash bytes in
+  let* text = Std.Crypto.Hash.Blake3.to_hex digest in
+  pure (assert (text = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262") : Unit)
+
+let check_ed25519_vector (message : String) =
+  let* key = verifying_key_from_pem
+    "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n" in
+  let* raw_signature = Std.Encoding.Base64.decode
+    "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUFDjnoQCw==" in
+  match (key, raw_signature) with
+  | (Ok key, Ok raw_signature) ->
+    let* signature = signature_from_bytes raw_signature in
+    (match signature with
+    | Ok signature ->
+      let* bytes = from_utf8_text message in
+      let* result = verify key bytes signature in
+      pure (Core.Result.is_ok (&result))
+    | Err _ -> pure false)
+  | _ -> pure false
+
+test ed25519_accepts_the_rfc8032_vector_and_rejects_a_changed_message =
+  let* valid = check_ed25519_vector "" in
+  let* invalid = check_ed25519_vector "changed" in
+  pure (assert (valid && (not invalid)) : Unit)
+
+test wall_timestamp_round_trips_negative_seconds =
+  let* timestamp = from_unix_seconds (- 42i64) in
+  match timestamp with
+  | Err _ -> pure (assert false : Unit)
+  | Ok value ->
+    let* seconds = unix_seconds value in
+    pure (assert (seconds = - 42i64) : Unit)
+
+test invalid_image_returns_an_error =
+  let* bytes = from_utf8_text "not an image" in
+  let* image = Std.Image.decode bytes in
+  match image with
+  | Err _ -> pure ()
+  | Ok _ -> pure (assert false : Unit)
+
+test invalid_environment_key_returns_an_error =
+  let* result = Std.Env.var "" in
+  match result with
+  | Err _ -> pure ()
+  | Ok _ -> pure (assert false : Unit)
+
+test invalid_path_returns_an_error =
+  let* result = Std.Fs.read_text "" in
+  match result with
+  | Err _ -> pure ()
+  | Ok _ -> pure (assert false : Unit)
+
+test zlib_round_trips_and_respects_the_output_limit =
+  let* bytes = from_utf8_text "Arem" in
+  let* encoded = compress_zlib bytes in
+  let* result = decompress_zlib encoded 4u32 in
+  let* bytes = from_utf8_text "Arem" in
+  let* encoded = compress_zlib bytes in
+  let* limited = decompress_zlib encoded 3u32 in
+  match (result, limited) with
+  | (Ok decoded, Err _) ->
+    let* text = into_utf8_text decoded in
+    (match text with
+    | Ok value -> pure (assert (value = "Arem") : Unit)
+    | Err _ -> pure (assert false : Unit))
+  | _ -> pure (assert false : Unit)
+
+test cbor_accepts_a_small_integer =
+  let* bytes = from_utf8_text "*" in
+  let* result = Std.Encoding.Cbor.decode bytes in
+  match result with
+  | Ok _ -> pure ()
+  | Err _ -> pure (assert false : Unit)
+
+test monotonic_duration_has_a_fraction_smaller_than_one_second =
+  let* start = now () in
+  let* duration = elapsed start in
+  let* (_, nanos) = duration_parts duration in
+  pure (assert (nanos < 1000000000u32) : Unit)

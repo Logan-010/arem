@@ -1,0 +1,28 @@
+unopen Core.Prelude
+
+open Core.IO (IO, defer, unsafe_perform_io)
+open Core.Result (Result)
+open Std.Encoding.Serde (Serialize, DeserializeOwned)
+
+pub foreign type Value = rust "toml::Value"
+pub foreign type ParseError = rust "toml::de::Error"
+pub foreign type EncodeError = rust "toml::ser::Error"
+
+foreign parse_ref<'a : DeserializeOwned> : &String -> IO<Result<'a, ParseError>> = rust "toml::from_str"
+foreign stringify_ref<'a : Serialize> : &'a -> IO<Result<String, EncodeError>> = rust "toml::to_string"
+
+(** Parse a complete TOML document into the requested owned type. *)
+pub let decode<'a : DeserializeOwned> (text : String) : IO<Result<'a, ParseError>> =
+  defer (fun once _ -> unsafe_perform_io (parse_ref (&text)))
+
+(** Serialize an owned value as a TOML document. *)
+pub let encode<'a : Serialize> (value : 'a) : IO<Result<String, EncodeError>> =
+  defer (fun once _ -> unsafe_perform_io (stringify_ref (&value)))
+
+(** Parse a complete TOML document. *)
+pub let parse (text : String) : IO<Result<Value, ParseError>> =
+  decode text
+
+(** Encode a value as TOML, reporting values that cannot be written as documents. *)
+pub let stringify (value : Value) : IO<Result<String, EncodeError>> =
+  encode value

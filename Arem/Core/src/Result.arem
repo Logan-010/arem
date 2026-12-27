@@ -27,5 +27,17 @@ pub let unwrap_or result = fun once fallback ->
   | Ok value -> value
   | Err _ -> fallback
 
+(** Recover from an error without calling the recovery function on success. *)
+pub let or_else result = fun once (recover : FnOnce<'e, Result<'a, 'f>>) ->
+  match result with
+  | Ok value -> Ok value
+  | Err error -> recover error
+
+(** Compute a fallback from the error only when the result failed. *)
+pub let unwrap_or_else result = fun once (fallback : FnOnce<'e, 'a>) ->
+  match result with
+  | Ok value -> value
+  | Err error -> fallback error
+
 pub let is_ok (result : &Result<'a, 'e>) = match result with | Ok _ -> true | Err _ -> false
 pub let is_err (result : &Result<'a, 'e>) = match result with | Ok _ -> false | Err _ -> true

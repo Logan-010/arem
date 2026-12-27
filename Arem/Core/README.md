@@ -5,15 +5,16 @@ Arem source modules, not a Rust crate named `core`. The compiler bundles them at
 build time, so `open Core.Cmp` does not depend on the current directory or an
 installed copy of this source tree. Rebuild `aremc` after editing these files.
 
-## Initial modules
+## Modules
 
 | Import | Available bindings |
 | --- | --- |
-| `Core` | Root module; no values yet |
+| `Core` | Namespace root; open child modules explicitly |
 | `Core.Bool` | `not`, `and_`, `or_` |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
 | `Core.Cmp` | Generic consuming `min`, `max` through Rust Ord (no floats) |
 | `Core.Num` | `Signed`, generic `abs` and `signum` for signed integers and floats |
+| `Core.Num.Convert` | Lossless `convert` and checked `try_convert` for primitive numeric types |
 | `Core.IO` | Portable opaque IO, `defer`, `pure`, `bind`, `unsafe_perform_io` |
 | `Core.Clone` | Explicit cloning through Rust Clone evidence |
 | `Core.Ops` | Generic Add/Sub/Mul/Div/Neg bridges |
@@ -21,8 +22,8 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core.Cmp.PartialEq` | Borrowed equality evidence, including IEEE floats |
 | `Core.Cmp.Ord` | Consuming total-order min/max; no float evidence |
 | `Core.Monad` | Ordinary Monad trait with generic associated Action family |
-| `Core.Option` | `Option` (`None`, `Some`), `map`, `and_then`, `unwrap_or`, `is_some`, `is_none` |
-| `Core.Result` | `Result` (`Ok`, `Err`), `map`, `map_err`, `and_then`, `unwrap_or`, `is_ok`, `is_err` |
+| `Core.Option` | `Option` (`None`, `Some`), `map`, `and_then`, `unwrap_or`, `unwrap_or_else`, `ok_or_else`, `zip`, `is_some`, `is_none` |
+| `Core.Result` | `Result` (`Ok`, `Err`), `map`, `map_err`, `and_then`, `or_else`, `unwrap_or`, `unwrap_or_else`, `is_ok`, `is_err` |
 | `Core.Prelude` | Default forwarding bindings for `not`, `min`, `max`, `abs`, `signum` |
 
 ```ocaml
@@ -69,7 +70,12 @@ and helpers support library emission when their callbacks use the supported
 First-class callable results/data still need the executable backend.
 Select their type and constructors independently:
 `open Core.Result (Result, Result (Ok, Err))`. Their `unwrap_or` helpers evaluate
-both arguments strictly, even if the fallback is not selected.
+both arguments strictly, even if the fallback is not selected. Use
+`unwrap_or_else` to run a consuming callback only on `None` or `Err`. Option
+passes `()` to its fallback, while Result passes the error. `Option.ok_or_else`
+constructs an error only on `None`; `Result.or_else` can recover with a new
+value or change the error type. `Option.zip` consumes both inputs and returns
+`Some (left, right)` only when both are present.
 
 `Core.Function` is explicitly opened, not implicitly added to Prelude. It provides
 ordinary source-defined higher-order combinators with reusable arrow callbacks
@@ -106,7 +112,7 @@ floats use native IEEE arithmetic/partial comparisons. Core.Num helpers use
 signed minimum panics with overflow checks enabled and wraps to itself with
 checks disabled. Core.Cmp min/max are [Ord-generic](../../docs/comparison.md),
 including consuming Prelude forwards. Broader generic numeric APIs remain deferred; see
-[the numeric roadmap](../docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
+[the numeric roadmap](../../docs/roadmap.md#fixed-width-numbers-and-trait-generic-math).
 Function arguments are strict, so `and_` and `or_` do not provide short-circuit
 argument evaluation; use the `&&` and `||` operators for that.
 

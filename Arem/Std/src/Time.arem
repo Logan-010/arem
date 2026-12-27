@@ -1,0 +1,43 @@
+unopen Core.Prelude
+
+open Core.IO (IO, defer, unsafe_perform_io)
+open Core.Result (Result)
+
+(** An opaque reading from the host's monotonic clock. *)
+pub foreign type Instant = rust "std::time::Instant"
+
+(** A nonnegative time interval. *)
+pub foreign type Duration = rust "core::time::Duration"
+
+(** Read the host's monotonic clock when the action runs. *)
+pub foreign now : Unit -> IO<Instant> = rust "std::time::Instant::now"
+
+foreign elapsed_ref : &Instant -> IO<Duration> = rust "std::time::Instant::elapsed"
+foreign seconds_ref : &Duration -> IO<U64> = rust "core::time::Duration::as_secs"
+foreign nanos_ref : &Duration -> IO<U32> = rust "core::time::Duration::subsec_nanos"
+
+(** Measure from start to the time the action runs, following Rust's saturating behavior. *)
+pub let elapsed (start : Instant) : IO<Duration> =
+  defer (fun once _ -> unsafe_perform_io (elapsed_ref (&start)))
+
+(** Return whole seconds and the remaining fractional nanoseconds. *)
+pub let duration_parts (duration : Duration) : IO<U64 * U32> =
+  defer (fun once _ ->
+    let seconds = unsafe_perform_io (seconds_ref (&duration)) in
+    let nanos = unsafe_perform_io (nanos_ref (&duration)) in
+    (seconds, nanos))
+
+(** An absolute instant on the Unix timeline, independent of local time zone. *)
+pub foreign type Timestamp = rust "jiff::Timestamp"
+
+pub foreign type TimestampError = rust "jiff::Error"
+
+(** Read the wall clock when the action runs. Use now/elapsed to measure intervals. *)
+pub foreign wall_now : Unit -> IO<Timestamp> = rust "jiff::Timestamp::now"
+
+(** Construct a timestamp from whole Unix seconds, with Jiff's range validation. *)
+pub foreign from_unix_seconds : I64 -> IO<Result<Timestamp, TimestampError>> =
+  rust "jiff::Timestamp::from_second"
+
+(** Return Jiff's whole-second Unix timestamp, truncating toward zero. *)
+pub foreign unix_seconds : Timestamp -> IO<I64> = rust "jiff::Timestamp::as_second"

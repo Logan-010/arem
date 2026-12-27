@@ -1,6 +1,8 @@
 (** Optional values, represented by ordinary algebraic variants. *)
 unopen Core.Prelude
 
+open Core.Result (Result, Result (Ok, Err))
+
 pub type Option<'a> = None | Some of 'a
 
 (** Transform a present value without changing absence. *)
@@ -20,6 +22,24 @@ pub let unwrap_or option = fun once fallback ->
   match option with
   | None -> fallback
   | Some value -> value
+
+(** Compute a fallback only when the option is absent. *)
+pub let unwrap_or_else option = fun once (fallback : FnOnce<Unit, 'a>) ->
+  match option with
+  | None -> fallback ()
+  | Some value -> value
+
+(** Convert absence to an error, computing the error only when needed. *)
+pub let ok_or_else option = fun once (make_error : FnOnce<Unit, 'e>) ->
+  match option with
+  | None -> Err (make_error ())
+  | Some value -> Ok value
+
+(** Produce an ordered pair only when both options are present. *)
+pub let zip left = fun once right ->
+  match (left, right) with
+  | (Some first, Some second) -> Some (first, second)
+  | _ -> None
 
 pub let is_some (option : &Option<'a>) = match option with | None -> false | Some _ -> true
 pub let is_none (option : &Option<'a>) = match option with | None -> true | Some _ -> false

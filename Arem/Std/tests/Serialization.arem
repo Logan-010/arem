@@ -1,0 +1,94 @@
+open Alloc.String
+open Core.IO (IO, pure)
+open Core.Result (Result, Result (Ok, Err))
+open Std.Encoding.Base64
+open Std.Encoding.Cbor
+open Std.Encoding.Json
+open Std.Encoding.Postcard
+open Std.Encoding.Toml
+open Std.IO (IoError)
+
+foreign pure macro assert = rust "core::assert"
+
+#[derive ("serde::Serialize", "serde::Deserialize")]
+type State<'a> = Missing | Present of 'a
+
+#[derive ("serde::Serialize", "serde::Deserialize")]
+type Packet = {
+  #[rust ("serde", "rename = \"packetId\"")]
+  id : U8;
+  label : String;
+  state : State<Bool>
+}
+
+let packet (_ : Unit) : Packet = { id = 42u8; label = "abc"; state = Present true }
+
+test postcard_has_the_expected_wire_bytes =
+  let* encoded = Std.Encoding.Postcard.encode (packet ()) in
+  match encoded with
+  | Ok bytes ->
+    let* base64 = Std.Encoding.Base64.encode bytes in
+    pure (assert (base64 = "KgNhYmMBAQ==") : Unit)
+  | Err _ -> pure (assert false : Unit)
+
+test postcard_round_trips_an_owned_record_and_variant =
+  let* encoded = Std.Encoding.Postcard.encode (packet ()) in
+  match encoded with
+  | Ok bytes ->
+    let* decoded = (Std.Encoding.Postcard.decode bytes : IO<Result<Packet, PostcardError>>) in
+    (match decoded with
+    | Ok { id = id; label = label; state = Present true } ->
+      pure (assert ((id = 42u8) && (label = "abc")) : Unit)
+    | _ -> pure (assert false : Unit))
+  | Err _ -> pure (assert false : Unit)
+
+test postcard_rejects_a_truncated_message =
+  let* bytes = Std.Encoding.Base64.decode "KgM=" in
+  match bytes with
+  | Ok bytes ->
+    let* decoded = (Std.Encoding.Postcard.decode bytes : IO<Result<Packet, PostcardError>>) in
+    (match decoded with
+    | Err _ -> pure ()
+    | Ok _ -> pure (assert false : Unit))
+  | Err _ -> pure (assert false : Unit)
+
+test typed_json_preserves_source_names_and_serde_renames =
+  let* encoded = Std.Encoding.Json.encode (packet ()) in
+  match encoded with
+  | Ok text ->
+    let _ = (assert (text = "{\"packetId\":42,\"label\":\"abc\",\"state\":{\"Present\":true}}") : Unit) in
+    let* decoded = (Std.Encoding.Json.decode text : IO<Result<Packet, JsonError>>) in
+    (match decoded with
+    | Ok { id = 42u8; label = "abc"; state = Present true } -> pure ()
+    | _ -> pure (assert false : Unit))
+  | Err _ -> pure (assert false : Unit)
+
+test typed_toml_round_trips_a_record =
+  let* encoded = Std.Encoding.Toml.encode (packet ()) in
+  match encoded with
+  | Ok text ->
+    let* decoded = (Std.Encoding.Toml.decode text : IO<Result<Packet, ParseError>>) in
+    (match decoded with
+    | Ok { id = 42u8; label = "abc"; state = Present true } -> pure ()
+    | _ -> pure (assert false : Unit))
+  | Err _ -> pure (assert false : Unit)
+
+test typed_cbor_decodes_an_integer =
+  let* bytes = Std.Encoding.Base64.decode "GCo=" in
+  match bytes with
+  | Ok bytes ->
+    let* decoded = (Std.Encoding.Cbor.decode_as bytes : IO<Result<U8, DecodeError<IoError>>>) in
+    (match decoded with
+    | Ok 42u8 -> pure ()
+    | _ -> pure (assert false : Unit))
+  | Err _ -> pure (assert false : Unit)
+
+test typed_cbor_round_trips_an_owned_record =
+  let* encoded = Std.Encoding.Cbor.encode (packet ()) in
+  match encoded with
+  | Ok bytes ->
+    let* decoded = (Std.Encoding.Cbor.decode_as bytes : IO<Result<Packet, DecodeError<IoError>>>) in
+    (match decoded with
+    | Ok { id = 42u8; label = "abc"; state = Present true } -> pure ()
+    | _ -> pure (assert false : Unit))
+  | Err _ -> pure (assert false : Unit)

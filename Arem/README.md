@@ -27,8 +27,9 @@ This is akin to Rust's `core` crate. It's portable, and can run anywhere.
 
 ## Alloc
 
-Alloc uses Rust `core` and `alloc`. Open `Alloc.List` for the boxed linked list
-or `Alloc.String` for owned String comparison and clone evidence.
+Alloc uses Rust `core` and `alloc`. Open `Alloc.List` for boxed lists,
+`Alloc.Bytes` for owned Rust byte buffers and UTF-8 conversion, or
+`Alloc.String` for owned String comparison and clone evidence.
 
 This is akin to Rust's `alloc` crate. It's portable, and can run almost anywhere.
 
@@ -36,9 +37,9 @@ This is akin to Rust's `alloc` crate. It's portable, and can run almost anywhere
 
 Std is the main chunk of Arem's standard library. It includes many utilities and
 tools for you to use as a developer, however has looser portability requirements
-than Core. This is not guaranteed to compile anywhere, and therefore is not
-included by default. Currently `Std.IO` provides hosted console output and Rust IO
-errors. Crypto, an Async runtime, and encoding utilities remain planned work.
+than Core, so programs open its modules explicitly. The
+[Std module guide](Std/README.md) lists the hosted IO, text and binary formats,
+time, and cryptographic operations currently available.
 
 Most modules in Arem's standard library are Rust crates/standard library ported
 to Arem via Arem's direct Rust FFI.
@@ -52,5 +53,5 @@ Like Rust's `std` crate, the main entry point into the standard library.
 
 ## Test
 
-`open Test` loads Arem's testing library. The namespace is currently empty;
-utilities for writing unit and integration tests are planned.
+`open Test` brings boolean and borrowed equality assertions into scope for
+unit and integration tests. See the [Test guide](Test/README.md).

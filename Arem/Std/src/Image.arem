@@ -1,0 +1,28 @@
+unopen Core.Prelude
+
+open Core.IO (IO, defer, unsafe_perform_io)
+open Core.Result (Result)
+open Alloc.Bytes (Vec)
+
+pub foreign type Image = rust "image::DynamicImage"
+pub foreign type ImageError = rust "image::ImageError"
+
+foreign decode_ref : &Vec<U8> -> IO<Result<Image, ImageError>> = rust "image::load_from_memory"
+foreign width_ref : &Image -> IO<U32> = rust "image::DynamicImage::width"
+foreign height_ref : &Image -> IO<U32> = rust "image::DynamicImage::height"
+foreign save_ref : &Image -> FnOnce<String, IO<Result<Unit, ImageError>>> = rust "image::DynamicImage::save"
+
+(** Decode an in-memory PNG or JPEG by its file signature. *)
+pub let decode (bytes : Vec<U8>) : IO<Result<Image, ImageError>> =
+  defer (fun once _ -> unsafe_perform_io (decode_ref (&bytes)))
+
+(** Return the width and height in pixels together with the image. *)
+pub let dimensions (image : Image) : IO<(U32 * U32) * Image> =
+  defer (fun once _ ->
+    let width = unsafe_perform_io (width_ref (&image)) in
+    let height = unsafe_perform_io (height_ref (&image)) in
+    ((width, height), image))
+
+(** Save as PNG or JPEG using the path's extension to select the encoder. *)
+pub let save (image : Image) = fun once (path : String) ->
+  defer (fun once _ -> unsafe_perform_io (save_ref (&image) path))

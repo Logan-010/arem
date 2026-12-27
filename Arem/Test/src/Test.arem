@@ -1,0 +1,21 @@
+unopen Core.Prelude
+
+open Core.Cmp.PartialEq (PartialEq)
+
+foreign pure macro assert_condition = rust "core::assert"
+
+(** Fail the current Rust-backed test if condition is false. *)
+pub let assert_true (condition : Bool) : Unit =
+  (assert_condition condition : Unit)
+
+(** Fail the current Rust-backed test if condition is true. *)
+pub let assert_false (condition : Bool) : Unit =
+  assert_true (if condition then false else true)
+
+(** Assert borrowed PartialEq equality. Neither operand is consumed. *)
+pub let assert_eq<'a : PartialEq<'b>, 'b> (actual : &'a) (expected : &'b) : Unit =
+  assert_true (PartialEq.eq actual expected)
+
+(** Assert borrowed PartialEq inequality. Neither operand is consumed. *)
+pub let assert_ne<'a : PartialEq<'b>, 'b> (actual : &'a) (expected : &'b) : Unit =
+  assert_false (PartialEq.eq actual expected)
