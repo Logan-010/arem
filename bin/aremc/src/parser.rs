@@ -214,6 +214,8 @@ impl Parser<'_> {
                     | TokenKind::False
                     | TokenKind::LeftParen
                     | TokenKind::LeftBrace
+                    | TokenKind::Async
+                    | TokenKind::Await
             )
         )
     }
@@ -359,6 +361,23 @@ impl Parser<'_> {
         })
     }
     fn atom(&mut self) -> Result<Expr, ParseError> {
+        if matches!(self.peek(), Some(TokenKind::Async | TokenKind::Await)) {
+            let token = self.bump()?;
+            self.expect(&TokenKind::LeftParen, "( after async or await")?;
+            let body = Box::new(self.expression(0)?);
+            self.expect(&TokenKind::RightParen, ") after async or await body")?;
+            return Ok(Expr {
+                kind: if token.kind == TokenKind::Async {
+                    ExprKind::Async(body)
+                } else {
+                    ExprKind::Await(body)
+                },
+                span: Span {
+                    start: token.span.start,
+                    end: self.previous_end(),
+                },
+            });
+        }
         let mut value = self.atom_value()?;
         while self.eat(&TokenKind::Dot) {
             let name = self.identifier()?;

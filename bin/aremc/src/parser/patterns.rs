@@ -82,6 +82,9 @@ impl Parser<'_> {
         let Some(first) = tokens.first() else {
             return false;
         };
+        if matches!(first.kind, TokenKind::Async | TokenKind::Rec) {
+            return false;
+        }
         if matches!(
             first.kind,
             TokenKind::Underscore

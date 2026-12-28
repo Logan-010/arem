@@ -1,0 +1,5 @@
+[package]
+name = "concurrency-future-interop"
+
+[rust-dependencies]
+example_future = { package = "example-future", path = "host" }

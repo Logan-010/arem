@@ -13,6 +13,8 @@
 [
   "let"
   "let*"
+  "async"
+  "await"
   "rec"
   "and"
   "in"

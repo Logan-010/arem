@@ -367,6 +367,34 @@ impl Inferencer {
                 }
             }
         }
+        if declaration.asynchronous {
+            if ty.callable_parts().is_none() {
+                return Err(self.error(
+                    declaration.span,
+                    "foreign async calls require at least one argument",
+                ));
+            }
+            fn async_result(ty: Type) -> Type {
+                match ty {
+                    Type::Function(argument, output) => {
+                        Type::Function(argument, Box::new(async_result(*output)))
+                    }
+                    Type::Named {
+                        name,
+                        mut arguments,
+                    } if name == "FnOnce" => {
+                        let output = arguments.pop().expect("checked callable result");
+                        arguments.push(async_result(output));
+                        Type::Named { name, arguments }
+                    }
+                    output => Type::Named {
+                        name: crate::stdlib::FOREIGN_ASYNC_TYPE.into(),
+                        arguments: vec![output],
+                    },
+                }
+            }
+            return Ok((async_result(ty), predicates));
+        }
         if declaration.pure {
             if crate::infer::pure_scalar_signature(&ty).is_none() {
                 return Err(self.error(declaration.signature.span, "pure foreign functions currently require one concrete scalar argument and a concrete scalar result (use Unit for nullary calls)"));

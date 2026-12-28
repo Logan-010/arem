@@ -154,6 +154,7 @@ pub(super) fn emit(
                 .zip(parameters.iter().cloned())
                 .collect(),
             callables: Vec::new(),
+            async_definitions: BTreeMap::new(),
         };
         let generated = (|| -> Result<String, Diagnostic> {
             let attributes = rust_attributes(&record.declaration.rust_attributes);

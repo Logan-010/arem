@@ -60,7 +60,11 @@ impl Inferencer {
             let expected = self.annotation(annotation, &mut annotations)?;
             self.unify(&result, &expected, annotation.span)?;
         }
-        self.expression_expected(&local, &binding.value, &mut annotations, &result)?;
+        if binding.parameters.is_empty() {
+            self.expression_expected(&local, &binding.value, &mut annotations, &result)?;
+        } else {
+            self.sync_expression(&local, &binding.value, &mut annotations, Some(&result))?;
+        }
         self.finish_generic_binding(environment, binding, &ty, &annotations, &setup)?;
         self.finish_trait_methods(pending_start)?;
         let ty = self.resolve(&ty);

@@ -1,0 +1,39 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+(** A shared one-slot cell. Use share before moving a handle to another worker. *)
+pub foreign type MVar<'a> = rust "__arem_concurrent::MVar"
+(** A consuming worker that constructs and runs an IO action on its own thread. *)
+pub foreign type Worker<'a> = rust "__arem_concurrent::Worker"
+pub foreign type Thread<'a> = rust "std::thread::JoinHandle"
+
+(** Get the host's estimate of available parallelism as a positive worker count. *)
+pub foreign available_parallelism : Unit -> IO<Result<U32, IoError>> =
+  rust "__arem::available_parallelism"
+
+pub foreign new_empty<'a> : Unit -> IO<MVar<'a>> = rust "__arem::new_empty"
+pub foreign new<'a> : 'a -> IO<MVar<'a>> = rust "__arem::new"
+pub foreign share<'a> : &MVar<'a> -> IO<MVar<'a>> = rust "__arem::share"
+
+(** Remove the value, waiting while the slot is empty. *)
+pub foreign take<'a> : &MVar<'a> -> IO<'a> = rust "__arem::take"
+
+(** Fill the slot, waiting while it already holds a value. *)
+pub foreign put<'a> : &MVar<'a> -> FnOnce<'a, IO<Unit>> = rust "__arem::put"
+
+(** Remove the value if present, without waiting for a producer. *)
+pub foreign try_take<'a> : &MVar<'a> -> IO<Result<'a, Unit>> = rust "__arem::try_take"
+
+(** Fill an empty slot or return the original value in Err. *)
+pub foreign try_put<'a> : &MVar<'a> -> FnOnce<'a, IO<Result<Unit, 'a>>> = rust "__arem::try_put"
+
+(** Run a deferred action on a dedicated OS thread. *)
+pub foreign forkOS<'a> : Worker<'a> -> IO<Result<Thread<'a>, IoError>> =
+  rust "__arem::fork_os"
+
+(** Wait for the thread and return an IoError if it panicked. *)
+pub foreign join_thread<'a> : Thread<'a> -> IO<Result<'a, IoError>> =
+  rust "__arem::join_thread"

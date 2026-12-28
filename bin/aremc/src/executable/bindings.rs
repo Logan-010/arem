@@ -39,6 +39,13 @@ impl Generator<'_> {
     ) -> Result<String, ProjectError> {
         let module = &definition.module;
         let span = definition.declaration.span;
+        if definition.declaration.asynchronous {
+            return Err(self.error(
+                module,
+                span,
+                "await a fully applied foreign async call directly",
+            ));
+        }
         if let Some((argument, result, _)) = ty.callable_parts() {
             let parameter = self.fresh();
             let mut following = arguments.to_vec();
@@ -85,6 +92,7 @@ impl Generator<'_> {
             self.checked.project.modules[module].bundled_id.as_deref(),
             path,
             &args,
+            false,
         )
         .unwrap_or_else(|| format!("{path}({args})"));
         let thunk_type = Type::once(

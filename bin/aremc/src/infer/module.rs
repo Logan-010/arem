@@ -400,6 +400,18 @@ impl Inferencer {
                 binding_types,
                 references: std::mem::take(&mut self.references),
                 checked_patterns,
+                async_captures: std::mem::take(&mut self.async_captures)
+                    .into_iter()
+                    .map(|(span, captures)| {
+                        (
+                            span,
+                            captures
+                                .into_iter()
+                                .map(|(name, ty)| (name, self.resolve(&ty)))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
                 types: self.types.clone(),
                 type_exports,
                 type_names: std::mem::take(&mut self.type_names),

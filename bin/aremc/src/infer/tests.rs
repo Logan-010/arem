@@ -16,6 +16,23 @@ fn rejects(source: &str, message: &str) {
 }
 
 #[test]
+fn async_await_and_unit_bind_are_type_checked() {
+    crate::check(
+        "open Core.IO\nlet async delayed (x : I32) : I32 = x\nlet pending = async (await (delayed 42i32))\nlet action = let* _ = pure 42i32 in let* () = pure () in pure ()",
+    )
+    .unwrap();
+    rejects(
+        "let bad = await (async (()))",
+        "only allowed inside an async body",
+    );
+    rejects("let bad = async (await (42i32))", "type mismatch");
+    rejects(
+        "open Core.IO\nlet bad = let* () = pure 42i32 in pure ()",
+        "type mismatch",
+    );
+}
+
+#[test]
 fn literal_and_arithmetic_types() {
     assert_eq!(
         types("let a = 1 + 2 * 3\nlet b = true\nlet c = \"λ\"\nlet d = 'x'\nlet e = ()"),
@@ -224,10 +241,6 @@ fn constructors_and_arity_are_checked() {
         types("type IO<'a> = IO of (Unit -> 'a)\nlet f (x : IO<IO<Unit>>) = x"),
         ["Standalone.IO<Standalone.IO<Unit>> -> Standalone.IO<Standalone.IO<Unit>>"]
     );
-    assert_eq!(
-        types("let f (x : IOVar<I32>) (y : MVar<Bool>) = y"),
-        ["IOVar<I32> -> MVar<Bool> -> MVar<Bool>"]
-    );
 }
 
 #[test]
@@ -287,7 +300,6 @@ fn io_handles_cannot_be_unwrapped_by_pure_identity() {
         "type IO<'a> = IO of (Unit -> 'a)\nlet run (action : IO<I32>) : I32 = action",
         "type mismatch",
     );
-    rejects("let read (cell : IOVar<I32>) : I32 = cell", "type mismatch");
     rejects("let x = unsafe_perform_io action", "unbound value");
 }
 

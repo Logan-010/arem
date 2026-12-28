@@ -23,6 +23,17 @@ impl Generator<'_> {
     }
     pub(super) fn native_type(&mut self, ty: &Type, span: Span) -> Result<String, Diagnostic> {
         match ty {
+            Type::Named { name, arguments } if name.starts_with("@async:") => {
+                let name = Self::async_recipe_name(name);
+                let arguments = arguments
+                    .iter()
+                    .map(|ty| self.native_type(ty, span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(format!(
+                    "super::__arem_user_async::{name}{}",
+                    generic_arguments(&arguments)
+                ))
+            }
             Type::Named { name, .. } if name == crate::stdlib::IO_TYPE => Err(error(
                 span,
                 "this IO position requires a nested action representation, which Rust library emission does not support",
@@ -48,7 +59,12 @@ impl Generator<'_> {
                     .iter()
                     .map(|ty| self.native_type(ty, span))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(format!("::{path}{}", generic_arguments(&arguments)))
+                let prefix = if local_hosted_type(path) {
+                    "super::"
+                } else {
+                    "::"
+                };
+                Ok(format!("{prefix}{path}{}", generic_arguments(&arguments)))
             }
             Type::Named { name, arguments } if name.starts_with("@projection:") => {
                 self.projection_type(name, arguments, span)

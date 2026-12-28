@@ -42,6 +42,7 @@ impl<'a> Generator<'a> {
             checked_patterns: &module.checked_patterns,
             variables: BTreeMap::new(),
             callables: Vec::new(),
+            async_definitions: BTreeMap::new(),
         }
     }
     pub(super) fn lower_definition(

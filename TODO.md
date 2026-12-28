@@ -490,7 +490,21 @@ does not enable no_std executable emission.
 - [ ] Add trait-based Clone/Copy/Eq/Ord, operators, and conversions.
 - [x] Add Option/Result with algebraic types and pattern matching.
 - [ ] Add generic iterators, strings/collections, and formatting.
-- [ ] Add IO/IOVar/MVar APIs after safe effect/concurrency runtime support.
+- [x] Add hosted `Std.Concurrent` with deferred MVar operations, a worker count
+  from `available_parallelism`, and `forkOS` on dedicated Rust threads.
+- [x] Add `Std.Async.forkIO` for Tokio's blocking pool and `forkAsync` for
+  sendable futures on the async executor.
+- [x] Return unstarted futures from async file, HTTP and timer operations;
+  let callers choose direct execution with `block_on` or explicit spawning.
+- [x] Store concrete future operations inline and drive them without boxing.
+- [x] Add `IOVar`, bounded and rendezvous channels, and counting and FIFO
+  semaphores (`Sem`, `QSem`, `QNSem`).
+- [x] Add [runnable concurrency examples](examples/concurrency), including
+  Arem future construction and a custom future through Rust FFI.
+- [x] Add `let async`, `async (...)`, and `await (...)` with inline hosted
+  futures, and distinguish unit patterns from wildcards in `let*`.
+- [x] Define the async Std operations in Arem and await native I/O through
+  module-local `foreign async` declarations.
 - [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
 - [ ] Settle automatic prelude contents and long-term module/API compatibility.
 

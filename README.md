@@ -265,6 +265,24 @@ uses the dependencies bundled with Std and builds offline. See the
 [typed serialization guide](Arem/Std/README.md#typed-serialization) for Postcard,
 JSON, TOML, and CBOR.
 
+#### Futures and concurrency examples
+
+Run the Arem demonstrations with `aremgo run` from
+[`examples/concurrency`](examples/concurrency):
+
+| Example | What it shows |
+| --- | --- |
+| [`Futures.arem`](examples/concurrency/src/Futures.arem) | Define an Arem async function, await it in an async block, and run the future with `block_on`. |
+| [`AsyncTasks.arem`](examples/concurrency/src/AsyncTasks.arem) | Spawn a one-shot receive with `forkAsync`, send from a `forkIO` worker, and join both tasks. |
+| [`Threads.arem`](examples/concurrency/src/Threads.arem) | Move an `MVar` handle into a dedicated `forkOS` thread and join it. |
+| [`Synchronization.arem`](examples/concurrency/src/Synchronization.arem) | Wait for two FIFO semaphore permits, update an `IOVar`, and notify the caller through a zero-capacity channel. |
+
+The project builds offline with bundled dependencies. For a manual `poll`
+implementation that yields once, run `aremgo run` from
+[`examples/concurrency/interop`](examples/concurrency/interop). That companion
+uses a local Rust crate for polling and resolves Tokio through Cargo's registry
+or cache. See the [Std concurrency guide](Arem/Std/README.md#concurrency) for the APIs.
+
 #### Compiling a standalone source file
 
 ```ocaml

@@ -117,8 +117,7 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
   ownership and references, not automatic sharing or cloning.
 - `Core.IO` supplies ordinary `defer`, `pure`, `bind`, and
   `unsafe_perform_io : IO<'a> -> 'a`. The explicit runner name is sufficient to
-  acknowledge unsafe execution; no extra block is required. Mutable cells and
-  concurrency remain deferred.
+  acknowledge unsafe execution; no extra block is required.
 - Hosted `print_line` and `IoError` live in `Std.IO`, imported explicitly.
   Core uses Rust core only, Alloc may also use alloc, and Std is hosted; see
   [no_std library emission](no-std.md).
@@ -133,6 +132,8 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
 - Bind executes the first action, then constructs and executes the continuation's
   action. Constructing the composed action does not execute either action or call
   its continuation.
+- `let* _ = action in body` discards the action's result regardless of its type.
+  `let* () = action in body` destructures the result and requires it to be `Unit`.
 - Fallible foreign calls return `IO<Result<T, E>>`. `Core.Result.Result` maps
   directly to Rust's Result; errors are returned and handled explicitly.
   Rust/integer panics retain Rust behavior.
@@ -140,16 +141,34 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
   with `rustc`. Preserve existing `--emit-rust` library behavior. Automated
   build/run remains future `aremgo` work.
 
-Reusable closures/actions share immutable captures through single-threaded Rust
-reference counting. This does not promise thread safety. Dependency modules
-initialize once before their importers, visiting imports in source order; each
-module's strict initializers run in source order, including unused initializers.
-IO effects remain deferred until main executes, unless the programmer explicitly
-uses the unsafe runner.
+Ordinary closures and actions can have thread-local data or borrowed captures.
+Hosted [concurrency](../Arem/Std/README.md#concurrency) accepts a consuming lambda
+of type `Worker<T>` at `Std.Async.forkIO` and `Std.Concurrent.forkOS`. It
+constructs and executes its `IO<T>` body on the worker. Rust checks that its
+captures and the returned value are `Send + 'static`. `Std.Async.forkAsync`
+spawns a sendable Rust future on the Tokio executor, while `Std.Async.block_on`
+drives a future directly. `Future<T, Op>` keeps the concrete operation inline,
+without boxing it. Async file, HTTP, and timer operations return futures
+without starting their work. Hosted cells, synchronous channels, and semaphores
+expose mutation and blocking operations through `IO`.
 
-Scheduling, recoverable error handling, and the detailed unsafe escape-hatch
-rules remain open. In particular, `MVar` requires a concurrency/blocking policy,
-not just a mutable-cell wrapper.
+`let async name parameters = body` defines a function that returns an unstarted
+future; with no parameters it binds an unstarted future value. An annotation
+on the async declaration describes the body's result. `async (body)` builds
+a future inline, moving captured values into it. `await (expression)` is
+allowed inside an async body. It waits for a `Future<T, Op>` and evaluates to
+`T`. If the operand is `IO<Future<T, Op>>`, the async body runs that action
+first to construct the future. A fully applied `foreign async` call may
+also be awaited directly. Ordinary nested function bodies and deferred
+`let*` continuations do not inherit the surrounding async context. Rust
+validates that generated async operations are `Send`. Rust-library emission
+currently requires owned captures. Its generated operations can be generic
+over sendable type parameters.
+
+Dependency modules initialize once before their importers, visiting imports in
+source order; each module's strict initializers run in source order, including
+unused initializers. IO effects remain deferred until main executes, unless the
+programmer explicitly uses the unsafe runner.
 
 ### Rust interoperability
 
@@ -639,8 +658,9 @@ The current checker uses Hindley–Milner-style inference for the pure subset:
   unknown type constructors, and incorrect constructor arities.
 
 Builtin types include the ten concrete numeric types, `Bool`, `String`, `Char`, and `Unit`,
-plus placeholder unary type constructors `IOVar` and `MVar`, which have no mutable
-operations yet. `IO` is no longer builtin: open `Core.IO` for its ordinary opaque
+and the callable constructor `FnOnce`. Import `MVar` from `Std.Concurrent`
+and `IOVar` from `Std.Concurrent.IOVar`. `IO` is no longer builtin: open
+`Core.IO` for its ordinary opaque
 type and functions. Its unsafe runner is ordinary Arem source, not a primitive;
 there is no safe source-level runner.
 
@@ -803,8 +823,8 @@ concrete-type diagnostic. See [currying and higher-order bindings](higher-order.
 
 [Strict non-callable values](higher-order.md#value-restriction) have one
 storage type. Unresolved concrete closure types,
-mutable references, borrowed Rust bridge results,
-mutable cells, concurrency, and blanket Rust imports are explicitly unsupported.
+mutable references, borrowed Rust bridge results, and blanket Rust imports
+are explicitly unsupported in this initial subset.
 Annotating a partial application's function type can make it concrete. Unsupported
 lowering is diagnosed before output creation; native ownership, lifetimes, and
 Rust interoperability contracts are subsequently validated by rustc. `--check`

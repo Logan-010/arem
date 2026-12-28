@@ -3,6 +3,24 @@
 use super::*;
 
 impl Inferencer {
+    pub(super) fn sync_expression(
+        &mut self,
+        environment: &Environment,
+        expression: &Expr,
+        annotations: &mut AnnotationVariables,
+        expected: Option<&Type>,
+    ) -> Result<Type, Diagnostic> {
+        let old = std::mem::replace(&mut self.in_async, false);
+        let checked = match expected {
+            Some(expected) => {
+                self.expression_expected(environment, expression, annotations, expected)
+            }
+            None => self.expression(environment, expression, annotations),
+        };
+        self.in_async = old;
+        checked
+    }
+
     pub(super) fn expression(
         &mut self,
         environment: &Environment,
@@ -60,6 +78,66 @@ impl Inferencer {
             ExprKind::Character(_) => Ok(Type::named("Char")),
             ExprKind::Boolean(_) => Ok(Type::named("Bool")),
             ExprKind::Unit => Ok(Type::named("Unit")),
+            ExprKind::Async(body) => {
+                let old = std::mem::replace(&mut self.in_async, true);
+                let output = self.expression(environment, body, annotations);
+                self.in_async = old;
+                let output = output?;
+                let mut used = BTreeSet::new();
+                crate::syntax::free_names(body, &|name| environment.contains_key(name), &mut used);
+                let mut variables = BTreeSet::new();
+                self.resolve(&output).free_variables(&mut variables);
+                let mut captures = BTreeMap::new();
+                for name in used {
+                    if let Some(scheme) = environment.get(&name) {
+                        let mut free = BTreeSet::new();
+                        self.resolve(&scheme.ty).free_variables(&mut free);
+                        variables.extend(free.difference(&scheme.variables).copied());
+                        captures.insert(name, scheme.ty.clone());
+                    }
+                }
+                self.async_captures.insert(span, captures);
+                let Type::Variable(id) = self.fresh() else {
+                    unreachable!()
+                };
+                let operation = Type::Named {
+                    name: format!("@async:{id}"),
+                    arguments: variables.into_iter().map(Type::Variable).collect(),
+                };
+                Ok(Type::Named {
+                    name: crate::stdlib::FUTURE_TYPE.into(),
+                    arguments: vec![output, operation],
+                })
+            }
+            ExprKind::Await(operand) => {
+                if !self.in_async {
+                    return Err(self.error(span, "`await` is only allowed inside an async body"));
+                }
+                let ty = self.expression(environment, operand, annotations)?;
+                let ty = self.resolve(&ty);
+                if let Type::Named { name, arguments } = &ty
+                    && name == crate::stdlib::FOREIGN_ASYNC_TYPE
+                {
+                    return Ok(arguments[0].clone());
+                }
+                let future = match &ty {
+                    Type::Named { name, arguments } if name == crate::stdlib::IO_TYPE => {
+                        &arguments[0]
+                    }
+                    _ => &ty,
+                };
+                let output = self.fresh();
+                let operation = self.fresh();
+                self.unify(
+                    future,
+                    &Type::Named {
+                        name: crate::stdlib::FUTURE_TYPE.into(),
+                        arguments: vec![output.clone(), operation],
+                    },
+                    operand.span,
+                )?;
+                Ok(self.resolve(&output))
+            }
             ExprKind::Record { base, fields } => self.record_expression(
                 environment,
                 base.as_deref(),
@@ -132,6 +210,23 @@ impl Inferencer {
                 let mut local = environment.clone();
                 let parameters =
                     self.parameter_types(environment, &mut local, parameters, annotations)?;
+                if let Some(expected) = expected.map(|ty| self.resolve(ty))
+                    && let Some(output) = expected.worker_result()
+                {
+                    let [parameter] = parameters.as_slice() else {
+                        return Err(self.error(span, "a Worker needs one Unit parameter"));
+                    };
+                    if !once {
+                        return Err(self.error(span, "use `fun once` to construct a Worker"));
+                    }
+                    self.unify(parameter, &Type::named("Unit"), span)?;
+                    let action = Type::Named {
+                        name: crate::stdlib::IO_TYPE.into(),
+                        arguments: vec![output.clone()],
+                    };
+                    self.sync_expression(&local, body, annotations, Some(&action))?;
+                    return Ok(expected);
+                }
                 let result = self.fresh();
                 let mut ty = result.clone();
                 for parameter in parameters.into_iter().rev() {
@@ -147,7 +242,7 @@ impl Inferencer {
                 if let Some(expected) = expected {
                     self.unify(&ty, expected, span)?;
                 }
-                self.expression_expected(&local, body, annotations, &result)?;
+                self.sync_expression(&local, body, annotations, Some(&result))?;
                 Ok(ty)
             }
             ExprKind::Let { bindings, body } => {
@@ -258,12 +353,8 @@ impl Inferencer {
                     self.unify(&value, input, parameter.span)?;
                     self.unify(&action_ty, &action_family(input), action.span)?;
                     let result_context = context.map(|(_, output)| action_family(output));
-                    let body_type = self.expression_in_context(
-                        &local,
-                        body,
-                        annotations,
-                        result_context.as_ref(),
-                    )?;
+                    let body_type =
+                        self.sync_expression(&local, body, annotations, result_context.as_ref())?;
                     let body_type = self.resolve(&body_type);
                     let Some((_, output)) =
                         monad_action_parts(result_context.as_ref().unwrap_or(&body_type))
@@ -279,7 +370,7 @@ impl Inferencer {
                     self.expression_types.insert(span, result.clone());
                     return Ok(result);
                 }
-                let result = self.expression(&local, body, annotations)?;
+                let result = self.sync_expression(&local, body, annotations, None)?;
                 let output = self.fresh();
                 let instance = self.select_monad(&action_ty, &result, span)?;
                 let action_type = Type::Named {

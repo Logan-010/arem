@@ -149,6 +149,12 @@ impl Parser<'_> {
                     if self.peek() == Some(&TokenKind::Trait) {
                         return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));
                     }
+                    let asynchronous = self.eat(&TokenKind::Async);
+                    if asynchronous && (pure_foreign || public) {
+                        return Err(self.error(
+                            "foreign async declarations are module-local and cannot be pure",
+                        ));
+                    }
                     let name_span = self.position();
                     let name = self.identifier()?;
                     let type_parameters = self.binding_type_parameters()?;
@@ -160,6 +166,7 @@ impl Parser<'_> {
                     items.push(Item::Foreign(ForeignDeclaration {
                         public,
                         pure: pure_foreign,
+                        asynchronous,
                         name,
                         name_span,
                         type_parameters,
@@ -661,6 +668,8 @@ impl Parser<'_> {
     /// optional annotation, and value. The leading `let`/`rec` belong to the
     /// chain, not the member.
     fn binding_member(&mut self, recursive: bool) -> Result<Binding, ParseError> {
+        let async_start = self.position().start;
+        let asynchronous = self.eat(&TokenKind::Async);
         let name_span = self.position();
         let start = name_span.start;
         let name = self.identifier()?;
@@ -673,14 +682,33 @@ impl Parser<'_> {
         ) {
             parameters.push(self.parameter()?);
         }
-        let annotation = if self.eat(&TokenKind::Colon) {
+        let mut annotation = if self.eat(&TokenKind::Colon) {
             Some(self.type_expression()?)
         } else {
             None
         };
         self.expect(&TokenKind::Equal, "= after binding name and parameters")?;
-        let value = Box::new(self.expression(0)?);
+        let mut value = Box::new(self.expression(0)?);
         let end = value.span.end;
+        if asynchronous {
+            if let Some(annotation) = annotation.take() {
+                let start = annotation.span.start;
+                value = Box::new(Expr {
+                    kind: ExprKind::Annotated {
+                        expression: value,
+                        annotation,
+                    },
+                    span: Span { start, end },
+                });
+            }
+            value = Box::new(Expr {
+                kind: ExprKind::Async(value),
+                span: Span {
+                    start: async_start,
+                    end,
+                },
+            });
+        }
         Ok(Binding {
             public: false,
             name,
@@ -749,6 +777,15 @@ impl Parser<'_> {
         }
         if !self.eat(&TokenKind::LeftParen) {
             return Err(self.error("expected a parameter pattern"));
+        }
+        if self.eat(&TokenKind::RightParen) {
+            return Ok(Pattern {
+                kind: PatternKind::Literal(crate::syntax::PatternLiteral::Unit),
+                span: Span {
+                    start,
+                    end: self.previous_end(),
+                },
+            });
         }
         // `(x)` and `(x : T)` keep the classic annotated-binding shape; any
         // other parenthesized parameter is a pattern.

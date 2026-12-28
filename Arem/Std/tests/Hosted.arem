@@ -7,6 +7,12 @@ open Std.Archive.Zip
 open Std.Async
 open Std.Async.Fs
 open Std.Async.HTTP
+open Std.Concurrent
+open Std.Concurrent.IOVar (IOVar)
+open Std.Concurrent.SyncChannel (share_sender)
+open Std.Concurrent.Sem (Sem)
+open Std.Concurrent.QSem (QSem)
+open Std.Concurrent.QNSem (QNSem)
 open Std.Log.Tracing
 open Std.Log.TracingSubscriber
 open Std.IO (IoError)
@@ -34,19 +40,20 @@ test tar_reads_only_the_named_bounded_entry =
 test zip_reads_only_the_named_bounded_entry =
   check_archive Std.Archive.Zip.create_entry Std.Archive.Zip.read_entry
 
-test tokio_starts_tasks_and_joins_them =
+test tokio_drives_a_timer_without_spawning_a_task =
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let rt_ref = &rt in
-  let* task = sleep rt_ref 1u64 in
-  let* completed = join rt_ref task in
+  let timer = sleep 1u64 in
+  let* completed = block_on rt_ref timer in
   pure (assert_ok completed)
 
 test tokio_joins_a_cancelled_task_as_an_error =
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let rt_ref = &rt in
-  let* task = sleep rt_ref 60000u64 in
+  let delay = sleep_async 60000u64 in
+  let* task = forkAsync rt_ref delay in
   let* aborted = abort task in
   let* completed = join rt_ref aborted in
   pure (assert_true (Core.Result.is_err (&completed)))
@@ -60,24 +67,171 @@ test tokio_sends_an_owned_value_once =
   let* received = receive (&rt) receiver in
   pure (assert_true (assert_ok received = "Arem"))
 
-test tokio_file_read_returns_io_errors =
+test available_parallelism_reports_a_positive_worker_count =
+  let* count = Std.Async.available_parallelism () in
+  pure (assert_true (assert_ok count > 0u32))
+
+test fork_async_waits_without_blocking_the_only_async_worker =
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let rt_ref = &rt in
-  let* task = Std.Async.Fs.read_bytes rt_ref "" in
-  let* result = join rt_ref task in
-  let read = assert_ok result in
-  pure (assert_true (Core.Result.is_err (&read)))
+  let* (sender, receiver) = channel () in
+  let pending = receive_async receiver in
+  let* receiver_task = forkAsync rt_ref pending in
+  let delay = sleep_async 1u64 in
+  let* timer = forkAsync rt_ref delay in
+  let* elapsed = join rt_ref timer in
+  let () = assert_ok elapsed in
+  let* sent = send sender "Arem" in
+  let () = assert_ok sent in
+  let* received = join rt_ref receiver_task in
+  pure (assert_true (assert_ok (assert_ok received) = "Arem"))
+
+let async delayed_message (message : String) : String =
+  let () = await (sleep 1u64) in
+  message
+
+let async delayed_flag (flag : Bool) = flag
+
+test arem_async_functions_and_blocks_can_be_awaited_and_spawned =
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let pending = async (
+    if not (await (delayed_flag false)) then await (delayed_message "Arem")
+    else "wrong") in
+  let* task = forkAsync rt_ref pending in
+  let* completed = join rt_ref task in
+  let* () = pure () in
+  let* _ = pure 42i32 in
+  pure (assert_true (assert_ok completed = "Arem"))
+
+test both_fork_modes_exchange_mvar_values =
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let* input = new_empty () in
+  let* output = new_empty () in
+  let* ready = new_empty () in
+  let input_ref = &input in
+  let output_ref = &output in
+  let ready_ref = &ready in
+  let* task_input = share input_ref in
+  let* task_output = share output_ref in
+  let* task_ready = share ready_ref in
+  let* producer_input = share input_ref in
+  let* task = Std.Async.forkIO rt_ref (fun once _ ->
+    let* _ = put (&task_ready) () in
+    let* value = take (&task_input) in
+    put (&task_output) value) in
+  let* _ = take ready_ref in
+  let timer = sleep 1u64 in
+  let* timer_result = block_on rt_ref timer in
+  let () = assert_ok timer_result in
+  let* producer = forkOS (fun once _ -> put (&producer_input) "Arem") in
+  let* value = take output_ref in
+  let* thread_result = join_thread (assert_ok producer) in
+  let* task_result = join rt_ref task in
+  let () = assert_ok thread_result in
+  let () = assert_ok task_result in
+  pure (assert_true (value = "Arem"))
+
+test mvar_full_and_empty_transitions_preserve_owned_values =
+  let* cell = new "first" in
+  let cell_ref = &cell in
+  let* rejected = try_put cell_ref "second" in
+  let* first = take cell_ref in
+  let* empty = try_take cell_ref in
+  let* put_result = try_put cell_ref "third" in
+  let* third = take cell_ref in
+  match rejected with
+  | Ok _ -> pure (assert_true false)
+  | Core.Result.Err second ->
+    pure (assert_true (first = "first" && second = "second" && third = "third" &&
+      Core.Result.is_err (&empty) && Core.Result.is_ok (&put_result)))
+
+test mvar_put_waits_for_room_and_fork_os_is_deferred =
+  let* cell = new 1i32 in
+  let cell_ref = &cell in
+  let* writer = share cell_ref in
+  let pending = forkOS (fun once _ -> put (&writer) 2i32) in
+  let* first = take cell_ref in
+  let* before_spawn = try_take cell_ref in
+  let _ = assert_true (Core.Result.is_err (&before_spawn)) in
+  let* _ = put cell_ref first in
+  let* spawned = pending in
+  let* first = take cell_ref in
+  let* done = join_thread (assert_ok spawned) in
+  let () = assert_ok done in
+  let* second = take cell_ref in
+  pure (assert_true (first = 1i32 && second = 2i32))
+
+test iovar_shares_updates_and_reads_owned_snapshots =
+  let* cell = Std.Concurrent.IOVar.new "before" in
+  let cell_ref = &cell in
+  let* worker_cell = Std.Concurrent.IOVar.share cell_ref in
+  let* thread = forkOS (fun once _ -> Std.Concurrent.IOVar.swap (&worker_cell) "after") in
+  let* swapped = join_thread (assert_ok thread) in
+  let* read = Std.Concurrent.IOVar.read cell_ref in
+  pure (assert_true (assert_ok (assert_ok swapped) = "before" && assert_ok read = "after"))
+
+test zero_capacity_channel_rendezvous_and_reports_closed_endpoints =
+  let* (sender, receiver) = Std.Concurrent.SyncChannel.channel 0u32 in
+  let* thread = forkOS (fun once _ -> Std.Concurrent.SyncChannel.send (&sender) "rendezvous") in
+  let receiver_ref = &receiver in
+  let* received = Std.Concurrent.SyncChannel.receive receiver_ref in
+  let* sent = join_thread (assert_ok thread) in
+  let () = assert_ok (assert_ok sent) in
+  let* closed = Std.Concurrent.SyncChannel.receive receiver_ref in
+  pure (assert_true (assert_ok received = "rendezvous" && Core.Result.is_err (&closed)))
+
+test counting_semaphore_rejects_overflow_without_losing_permits =
+  let* sem = Std.Concurrent.Sem.new 4294967295u32 in
+  let sem_ref = &sem in
+  let* overflow = Std.Concurrent.Sem.signal sem_ref in
+  let* acquired = Std.Concurrent.Sem.try_wait sem_ref in
+  let* restored = Std.Concurrent.Sem.signal sem_ref in
+  pure (assert_true (Core.Result.is_err (&overflow) && acquired && Core.Result.is_ok (&restored)))
+
+test queued_semaphores_support_single_and_weighted_acquisition =
+  let* single = Std.Concurrent.QSem.new 1u32 in
+  let single_ref = &single in
+  let* _ = Std.Concurrent.QSem.wait single_ref in
+  let* signalled = Std.Concurrent.QSem.signal single_ref in
+  let () = assert_ok signalled in
+  let* weighted = Std.Concurrent.QNSem.new 0u32 in
+  let weighted_ref = &weighted in
+  let* _ = Std.Concurrent.QNSem.wait weighted_ref 0u32 in
+  let* worker_sem = Std.Concurrent.QNSem.share weighted_ref in
+  let* thread = forkOS (fun once _ -> Std.Concurrent.QNSem.wait (&worker_sem) 2u32) in
+  let* signalled = Std.Concurrent.QNSem.signal weighted_ref 2u32 in
+  let () = assert_ok signalled in
+  let* done = join_thread (assert_ok thread) in
+  pure (assert_ok done)
+
+test tokio_file_futures_return_io_errors =
+  let read = Std.Async.Fs.read_bytes "" in
+  let* bytes = from_utf8_text "Arem" in
+  let written = Std.Async.Fs.write_bytes "" bytes in
+  let* created = runtime 1u32 in
+  let rt = assert_ok created in
+  let rt_ref = &rt in
+  let* read_result = block_on rt_ref read in
+  let* write_result = block_on rt_ref written in
+  let read_result = assert_ok read_result in
+  let write_result = assert_ok write_result in
+  pure (assert_true (Core.Result.is_err (&read_result) && Core.Result.is_err (&write_result)))
 
 test http_rejects_bad_urls_and_zero_timeouts =
   let* invalid = client 0u64 in
   let _ = assert_true (Core.Result.is_err (&invalid)) in
   let* configured = client 500u64 in
   let http = assert_ok configured in
+  let pending = get (&http) "not a URL" 100u32 in
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let rt_ref = &rt in
-  let* task = get rt_ref (&http) "not a URL" 100u32 in
+  let* task = forkAsync rt_ref pending in
   let* result = join rt_ref task in
   let response = assert_ok result in
   pure (assert_true (Core.Result.is_err (&response)))

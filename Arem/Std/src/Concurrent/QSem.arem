@@ -1,0 +1,12 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+(** A counting semaphore that grants one permit to waiting callers in FIFO order. *)
+pub foreign type QSem = rust "__arem_concurrent::Semaphore"
+pub foreign new : U32 -> IO<QSem> = rust "__arem::sem_new"
+pub foreign share : &QSem -> IO<QSem> = rust "__arem::sem_share"
+pub foreign wait : &QSem -> IO<Unit> = rust "__arem::qsem_wait"
+pub foreign signal : &QSem -> IO<Result<Unit, IoError>> = rust "__arem::sem_signal"

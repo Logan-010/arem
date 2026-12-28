@@ -1,0 +1,18 @@
+open Core.IO (IO)
+open Std.Async (channel, forkAsync, forkIO, join, receive_async, runtime, send)
+open Std.Print (line_or_panic)
+open Test (assert_ok)
+
+pub let run (_ : Unit) : IO<Unit> =
+  let* started = runtime 1u32 in
+  let rt = assert_ok started in
+  let rt_ref = &rt in
+  let* (sender, receiver) = channel () in
+  let pending = receive_async receiver in
+  let* reader = forkAsync rt_ref pending in
+  let* writer = forkIO rt_ref (fun once _ -> send sender "Async: got a message from forkIO") in
+  let* received = join rt_ref reader in
+  let message = assert_ok (assert_ok received) in
+  let* sent = join rt_ref writer in
+  let () = assert_ok (assert_ok sent) in
+  line_or_panic message

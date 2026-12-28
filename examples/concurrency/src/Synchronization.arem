@@ -1,0 +1,29 @@
+open Core.IO (IO)
+open Std.Concurrent (forkOS, join_thread)
+open Std.Concurrent.IOVar (IOVar)
+open Std.Concurrent.QNSem (QNSem)
+open Std.Concurrent.SyncChannel (channel, receive, send)
+open Std.Print (line_or_panic)
+open Test (assert_ok)
+
+pub let run (_ : Unit) : IO<Unit> =
+  let* cell = Std.Concurrent.IOVar.new "Waiting for permits" in
+  let cell_ref = &cell in
+  let* worker_cell = Std.Concurrent.IOVar.share cell_ref in
+  let* permits = Std.Concurrent.QNSem.new 0u32 in
+  let permits_ref = &permits in
+  let* worker_permits = Std.Concurrent.QNSem.share permits_ref in
+  let* (sender, receiver) = channel 0u32 in
+  let* started = forkOS (fun once _ ->
+    let* _ = Std.Concurrent.QNSem.wait (&worker_permits) 2u32 in
+    let* written = Std.Concurrent.IOVar.write (&worker_cell) "Concurrency: acquired two permits" in
+    let () = assert_ok written in
+    send (&sender) ()) in
+  let* signalled = Std.Concurrent.QNSem.signal permits_ref 2u32 in
+  let () = assert_ok signalled in
+  let* notified = receive (&receiver) in
+  let () = assert_ok notified in
+  let* finished = join_thread (assert_ok started) in
+  let () = assert_ok (assert_ok finished) in
+  let* snapshot = Std.Concurrent.IOVar.read cell_ref in
+  line_or_panic (assert_ok snapshot)

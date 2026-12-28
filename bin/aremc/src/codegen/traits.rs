@@ -69,6 +69,7 @@ pub(super) fn native_trait(
         checked_patterns: &checked.entry().checked_patterns,
         variables: BTreeMap::new(),
         callables: Vec::new(),
+        async_definitions: BTreeMap::new(),
     };
     let identifier = trait_identifier(checked, name);
     let source = checked.project.order.iter().find_map(|path| {
@@ -495,6 +496,7 @@ pub(super) fn evidence(
         checked_patterns: &checked.entry().checked_patterns,
         variables: BTreeMap::new(),
         callables: Vec::new(),
+        async_definitions: BTreeMap::new(),
     };
     for (index, ((trait_name, target, arguments), instance)) in checked
         .entry()

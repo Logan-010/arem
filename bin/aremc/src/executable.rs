@@ -5,6 +5,7 @@
 //! staging recipes. Polymorphic non-function values remain deferred.
 //! IO and Monad methods are ordinary source definitions, not runtime intrinsics.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use crate::syntax::{
     Binding, Expr, ExprKind, ForeignDeclaration, Item, MacroTrust, MatchArm, Pattern,
 };
 
+mod asynchronous;
 mod bindings;
 mod bridges;
 mod expressions;
@@ -206,6 +208,8 @@ fn emit(
         named_lifetimes: BTreeMap::new(),
         value_aliases: BTreeMap::new(),
         used_bridges: BTreeSet::new(),
+        async_types: RefCell::new(BTreeMap::new()),
+        async_definitions: BTreeMap::new(),
     };
     let mut statements = String::new();
     let mut initialization_ranges = Vec::<std::ops::Range<usize>>::new();
@@ -462,15 +466,28 @@ fn emit(
     let bridge_definitions = generator.bridge_definitions()?;
     let recursive_definitions = generator.recursive_definitions.join("\n");
     let bounded_definitions = generator.bounded_definitions.join("\n");
+    let async_definitions = generator
+        .async_definitions
+        .into_values()
+        .collect::<String>();
     let mut rust = format!(
         "#[allow(dead_code)] mod __arem {{\npub type Function<'env, A, B> = ::alloc::boxed::Box<dyn Fn(A) -> B + 'env>;\npub type Once<'env, A, B> = ::alloc::boxed::Box<dyn FnOnce(A) -> B + 'env>;\n{}\n{}\n{}\n}}\n#[allow(dead_code)] struct __AremOnce;\n",
         include_str!("io_type.rs.txt"),
         include_str!("io_executable.rs.txt"),
         include_str!("io_runtime.rs.txt")
     );
+    rust.push_str(&crate::codegen::hosted_support(&[
+        &declarations,
+        &bridge_definitions,
+        &recursive_definitions,
+        &bounded_definitions,
+        &async_definitions,
+        &entrypoints,
+        &check_tests,
+    ]));
     let declarations_start = rust.len();
     rust.push_str(&format!(
-        "{declarations}\n{bridge_definitions}\n{recursive_definitions}\n{bounded_definitions}\n"
+        "{declarations}\n{bridge_definitions}\n{recursive_definitions}\n{bounded_definitions}\n{async_definitions}\n"
     ));
     if let Some(origins) = origins {
         for (range, _, _) in &mut *origins {
@@ -512,6 +529,8 @@ struct Generator<'a> {
     named_lifetimes: BTreeMap<u32, String>,
     value_aliases: BTreeMap<String, String>,
     used_bridges: BTreeSet<(String, String, Vec<Type>, String)>,
+    async_types: RefCell<BTreeMap<Type, usize>>,
+    async_definitions: BTreeMap<String, String>,
 }
 
 impl Generator<'_> {

@@ -581,6 +581,9 @@ impl Loader<'_> {
                     message: format!("cannot load operator contract `{}`", logical.join(".")),
                 })
             })?;
+            if logical == ["Std", "Async"] && canonical == path {
+                continue;
+            }
             if self.stack.contains(&canonical) {
                 return Err(module.error(Diagnostic {
                     span: Span { start: 0, end: 0 },

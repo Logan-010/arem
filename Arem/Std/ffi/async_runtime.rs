@@ -1,3 +1,4 @@
+use super::__arem_future::{Future, Operation, into_future};
 use ::tokio::runtime::Runtime;
 use ::tokio::sync::oneshot::Receiver;
 use ::tokio::task::JoinHandle;
@@ -17,8 +18,24 @@ pub(super) fn runtime(workers: u32) -> io::Result<Runtime> {
         .build()
 }
 
-pub(super) fn sleep(runtime: &Runtime, millis: u64) -> JoinHandle<()> {
-    runtime.spawn(async move { ::tokio::time::sleep(Duration::from_millis(millis)).await })
+pub(super) async fn sleep(millis: u64) {
+    ::tokio::time::sleep(Duration::from_millis(millis)).await;
+}
+
+pub(super) fn block_on<T, F: Operation<T>>(
+    runtime: &Runtime,
+    future: Future<T, F>,
+) -> io::Result<T> {
+    check_blocking()?;
+    Ok(runtime.block_on(into_future(future)))
+}
+
+pub(super) fn fork_async<T: Send + 'static, F: Operation<T> + 'static>(
+    runtime: &Runtime,
+    future: Future<T, F>,
+) -> JoinHandle<T> {
+    let _runtime = runtime.enter();
+    ::tokio::task::spawn(async move { into_future(future).await })
 }
 
 pub(super) fn abort<T>(task: JoinHandle<T>) -> JoinHandle<T> {
@@ -33,8 +50,12 @@ pub(super) fn join<T>(runtime: &Runtime, task: JoinHandle<T>) -> io::Result<T> {
 
 pub(super) fn receive<T>(runtime: &Runtime, receiver: Receiver<T>) -> io::Result<T> {
     check_blocking()?;
-    runtime
-        .block_on(receiver)
+    runtime.block_on(receive_value(receiver))
+}
+
+pub(super) async fn receive_value<T>(receiver: Receiver<T>) -> io::Result<T> {
+    receiver
+        .await
         .map_err(|err| io::Error::new(io::ErrorKind::BrokenPipe, err))
 }
 

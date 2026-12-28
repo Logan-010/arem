@@ -1,15 +1,16 @@
 unopen Core.Prelude
 
 open Alloc.Bytes (Vec)
-open Core.IO (IO)
 open Core.Result (Result)
-open Std.Async (Runtime, Task)
 open Std.IO (IoError)
 
-(** Start reading a whole file in a task. *)
-pub foreign read_bytes : &Runtime -> String -> IO<Task<Result<Vec<U8>, IoError>>> =
-  rust "__arem::read_bytes"
+foreign async read_inner : String -> Result<Vec<U8>, IoError> = rust "tokio::fs::read"
+foreign async write_inner : String -> Vec<U8> -> Result<Unit, IoError> = rust "tokio::fs::write"
 
-(** Start writing a file in a task. The write is not atomic. *)
-pub foreign write_bytes : &Runtime -> String -> FnOnce<Vec<U8>, IO<Task<Result<Unit, IoError>>>> =
-  rust "__arem::write_bytes"
+(** Create a future that reads a whole file when polled. *)
+pub let async read_bytes (path : String) : Result<Vec<U8>, IoError> =
+  await (read_inner path)
+
+(** Create a future that writes a file when polled. The write is not atomic. *)
+pub let write_bytes (path : String) =
+  fun once (bytes : Vec<U8>) -> async (await (write_inner path bytes))

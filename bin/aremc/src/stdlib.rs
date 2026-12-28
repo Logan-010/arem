@@ -90,16 +90,6 @@ pub static BUILTIN_TYPES: &[BuiltinType] = &[
         arity: 0,
         native_rust: Some("()"),
     },
-    BuiltinType {
-        name: "IOVar",
-        arity: 1,
-        native_rust: None,
-    },
-    BuiltinType {
-        name: "MVar",
-        arity: 1,
-        native_rust: None,
-    },
 ];
 
 pub fn builtin_type(name: &str) -> Option<&'static BuiltinType> {
@@ -115,6 +105,8 @@ pub struct CoreModule {
 
 pub(crate) const RESULT_TYPE: &str = "Core.Result.Result";
 pub(crate) const IO_TYPE: &str = "Core.IO.IO";
+pub(crate) const FUTURE_TYPE: &str = "Std.Async.Future";
+pub(crate) const FOREIGN_ASYNC_TYPE: &str = "@foreign-async";
 
 include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
@@ -154,11 +146,7 @@ mod tests {
             assert!(names.insert(ty.name));
         }
         assert!(builtin_type("IO").is_none());
-        for name in ["IOVar", "MVar"] {
-            let ty = builtin_type(name).unwrap();
-            assert_eq!(ty.arity, 1);
-            assert!(ty.native_rust.is_none());
-        }
+        assert!(builtin_type("IOVar").is_none());
         assert_eq!(builtin_type("I32").unwrap().native_rust, Some("i32"));
         assert!(builtin_type("Int").is_none());
         for ty in crate::numeric::TYPES {

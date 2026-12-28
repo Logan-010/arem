@@ -1,0 +1,24 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+pub foreign type Sender<'a> = rust "std::sync::mpsc::SyncSender"
+pub foreign type Receiver<'a> = rust "std::sync::mpsc::Receiver"
+
+(** Create a bounded channel. Capacity zero makes sends rendezvous with receives. *)
+pub foreign channel<'a> : U32 -> IO<Sender<'a> * Receiver<'a>> =
+  rust "__arem::sync_channel"
+
+(** Duplicate the sender. The channel closes when the last sender is dropped. *)
+pub foreign share_sender<'a> : &Sender<'a> -> IO<Sender<'a>> =
+  rust "core::clone::Clone::clone"
+
+(** Wait for space, returning the original value if the receiver was dropped. *)
+pub foreign send<'a> : &Sender<'a> -> FnOnce<'a, IO<Result<Unit, 'a>>> =
+  rust "__arem::sync_send"
+
+(** Wait for a value or report a closed, drained channel. *)
+pub foreign receive<'a> : &Receiver<'a> -> IO<Result<'a, IoError>> =
+  rust "__arem::sync_receive"

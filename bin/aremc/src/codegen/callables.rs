@@ -160,6 +160,7 @@ impl Generator<'_> {
             checked_patterns: &module.checked_patterns,
             variables: self.variables.clone(),
             callables: Vec::new(),
+            async_definitions: BTreeMap::new(),
         };
         // The first named stage has no local captures of its own. Bind its
         // input directly, retaining the concrete type of a supplied callback.
@@ -225,6 +226,7 @@ impl Generator<'_> {
         self.uses_callable_selection |= body.uses_callable_selection;
         self.io_support.merge(body.io_support);
         self.uses_hosted_io |= body.uses_hosted_io;
+        self.async_definitions.extend(body.async_definitions);
         let code = format!("{{ let {captured}{capture_type} = {first}; {checks}{code} }}");
         self.callback_application(
             &code,
@@ -310,7 +312,23 @@ impl Generator<'_> {
             );
         let borrowed_suffix = if fresh_borrow { "_ref" } else { "" };
         let mut stages = Vec::new();
+        let worker_signature = ty.worker_result().map(|result| {
+            Type::once(
+                Type::Named {
+                    name: "Unit".into(),
+                    arguments: vec![],
+                },
+                result.clone(),
+            )
+        });
+        let worker_type = worker_signature
+            .as_ref()
+            .map(|_| self.native_type(ty, body.span))
+            .transpose()?;
         let mut ty = ty;
+        if let Some(signature) = &worker_signature {
+            ty = signature;
+        }
         for parameter in parameters {
             let (argument, result, once) = ty.callable_parts().expect("checked closure parameter");
             let native = if io::action_result(argument).is_some() {
@@ -337,8 +355,23 @@ impl Generator<'_> {
             });
             ty = result;
         }
-        self.uses_callable_contracts |= !stages.is_empty();
-        self.render_closure_stages(0, &stages, body, environment, borrowed_suffix)
+        self.uses_callable_contracts |= !stages.is_empty() && worker_type.is_none();
+        let closure = self.render_closure_stages(
+            0,
+            &stages,
+            body,
+            environment,
+            borrowed_suffix,
+            worker_type.is_some(),
+        )?;
+        if let Some(native) = worker_type {
+            self.io_support.inline = true;
+            Ok(format!(
+                "{{ let worker: {native} = ::std::boxed::Box::new({closure}); worker }}"
+            ))
+        } else {
+            Ok(closure)
+        }
     }
 
     /// Render `stages[index..]` wrapping `body`. Bare stages bind their name in
@@ -352,9 +385,10 @@ impl Generator<'_> {
         body: &Expr,
         scope: &Environment,
         borrowed_suffix: &str,
+        run_action: bool,
     ) -> Result<String, Diagnostic> {
         if index == stages.len() {
-            return self.expression(body, scope);
+            return self.expression_with(body, scope, run_action);
         }
         let stage = &stages[index];
         let inner = if let Some(bare) = &stage.bare_name {
@@ -362,7 +396,7 @@ impl Generator<'_> {
             if bare != "_" {
                 local.insert(bare.clone(), Symbol::Local(stage.name.clone()));
             }
-            self.render_closure_stages(index + 1, stages, body, &local, borrowed_suffix)
+            self.render_closure_stages(index + 1, stages, body, &local, borrowed_suffix, run_action)
         } else {
             let checked = stage
                 .checked
@@ -376,11 +410,23 @@ impl Generator<'_> {
                 stage.borrowed,
                 body.span,
                 |generator, local| {
-                    generator.render_closure_stages(index + 1, stages, body, local, borrowed_suffix)
+                    generator.render_closure_stages(
+                        index + 1,
+                        stages,
+                        body,
+                        local,
+                        borrowed_suffix,
+                        run_action,
+                    )
                 },
             )
         }?;
-        if stage.once {
+        if run_action {
+            Ok(format!(
+                "move || {{ let {}: () = (); {inner} }}",
+                stage.name
+            ))
+        } else if stage.once {
             let token = self.local();
             Ok(format!(
                 "{{ let {token} = super::__arem_callable_contracts::Once; \

@@ -20,9 +20,13 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Compress` | `compress_zlib`, `decompress_zlib` with a caller-supplied maximum output size | `miniz_oxide` |
 | `Std.Image` | `decode`, `dimensions`, `save` for PNG and JPEG | `image` |
 | `Std.Archive.Tar`, `Std.Archive.Zip` | Create an archive with one regular file, or read one named entry with a byte limit | `tar`, `zip` |
-| `Std.Async` | Tokio runtime, timer tasks, `join`, cancellation, and one-shot channels | `tokio` |
-| `Std.Async.Fs` | Start a task to read or write file bytes | `tokio` |
-| `Std.Async.HTTP` | Timed HTTP(S) client, bounded GET response tasks | `reqwest`, `tokio` |
+| `Std.Async` | Tokio runtime, `block_on`, `forkAsync`, `forkIO`, timer futures, `join`, cancellation, and one-shot channels | `tokio` |
+| `Std.Async.Fs` | Futures that read or write file bytes | `tokio` |
+| `Std.Async.HTTP` | Timed HTTP(S) client and bounded GET futures | `reqwest`, `tokio` |
+| `Std.Concurrent` | Single-slot `MVar`, `available_parallelism`, `forkOS`, and `join_thread` | `std::sync`, `std::thread` |
+| `Std.Concurrent.IOVar` | Shared cell with `read`, `swap`, and `write` | `std::sync::Mutex` |
+| `Std.Concurrent.SyncChannel` | Bounded multi-producer, single-consumer channels, including zero-capacity rendezvous | `std::sync::mpsc` |
+| `Std.Concurrent.Sem`, `Std.Concurrent.QSem`, `Std.Concurrent.QNSem` | Counting, FIFO single-permit, and FIFO weighted semaphores | `std::sync` |
 | `Std.Log.Tracing`, `Std.Log.TracingSubscriber` | Levelled message events and a process-wide stderr subscriber | `tracing`, `tracing-subscriber` |
 | `Std.Crypto.Hash.Blake3` | Unkeyed `hash` and lowercase `to_hex` | `blake3` |
 | `Std.Crypto.Hash.Sha2` | `sha224`, `sha256`, `sha384`, `sha512`, `sha512_224`, `sha512_256`, returning raw digest bytes | `sha2` |
@@ -98,20 +102,129 @@ write files. Use `Std.Fs.write_bytes` if you want to save the result under a
 path chosen by the application. TAR support is for uncompressed TAR; ZIP
 supports stored and deflated entries.
 
-Start a Tokio `runtime` with a positive worker count and keep it alive until
-its tasks finish. Running a `get`, `sleep`, or async file action starts a task;
-`join` waits for it and returns task failures as `IoError`. For HTTP and file
-tasks, the joined value is itself a `Result` for the operation. `abort` requests
-cancellation and returns the handle; joining it observes the outcome. `channel` transfers one owned
-value. `join` and `receive` are blocking boundaries for hosted Arem code.
+`get`, `sleep`, `receive_async`, and the async file operations return futures
+directly. Use `let`, rather than `let*`, to bind one before polling it.
+Start a Tokio `runtime` with a positive worker
+count when you're ready to execute them. Use `block_on rt future` to drive a
+future directly, or `forkAsync rt future` to spawn it and `join rt task` to wait
+for it. For HTTP and file operations, the completed future's value is itself a
+`Result`. `abort` requests task cancellation and returns the handle; joining it
+observes the outcome. Call `block_on`, `join`, and synchronous `receive` from
+outside a Tokio runtime.
 The HTTP client timeout is in milliseconds and includes reading the body.
 `get` requires a successful status and enforces its byte limit while reading.
-There is no general Arem-to-Tokio `Future` or task callback ABI yet.
+`channel` transfers one owned value. `receive_async` creates a future that waits
+on its receiver without blocking an async worker. `Future<T, Op>` stores the
+concrete operation `Op` inline. The library does not allocate a box for each
+future. Tokio and the underlying I/O can still allocate; the hosted executable
+backend also retains its general boxed callable and `IO` representation.
+The compiler infers `Op` for Arem async bodies, including the standard-library
+operations. Futures from different bodies can have distinct operation types
+even when their results match.
+
+Arem code can define its own futures with `let async` and `async (...)`.
+For example, this function waits for a timer before returning its message:
+
+```ocaml
+open Std.Async (sleep)
+
+let async delayed_message (message : String) : String =
+  let () = await (sleep 25u64) in
+  message
+
+let pending = async (await (delayed_message "Hello async"))
+```
+
+Calling `delayed_message` creates a future. Its body runs only when the future
+is polled. `await (...)` suspends inside an async body until its operand is ready.
+It accepts a future directly or a deferred `IO` action that constructs one.
+Pass the resulting `pending` future to `block_on` or `forkAsync`.
+To write a manual `poll` implementation, see the
+[Rust FFI example](../../examples/concurrency/interop).
+
+A Rust foreign function returning a named `Send` Rust future `F` with output
+`T` can return `(F, PhantomData<fn() -> T>)` to implement an Arem declaration
+returning `IO<Future<T, F>>`. For Rust callers, generated `__arem_future`
+exports `future` to wrap a native future and `into_future` to turn a bundled
+operation into a native future. `forkAsync` also requires a `'static`
+operation and a `Send + 'static` result.
 
 `Std.Log.TracingSubscriber.init ()` installs a process-wide stderr subscriber
 that records INFO, WARN, and ERROR events. A second global installation returns
 `Err`. `Std.Log.Tracing` also offers DEBUG and TRACE events for applications
 using a more verbose Rust subscriber.
+
+## Concurrency
+
+`available_parallelism ()` returns `IO<Result<U32, IoError>>`. Its
+successful result is a positive estimate from the host and can be passed
+directly to `Std.Async.runtime`. Both modules expose `available_parallelism`.
+
+`Std.Async.forkIO` uses the `Runtime` from `Std.Async.runtime`; wait for its `Task<T>`
+with `Std.Async.join`. It uses Tokio's blocking task pool so that a blocking
+Arem action does not occupy an async worker. `forkOS` creates a dedicated OS
+thread and reports spawn failure as `Err`; wait for it with `join_thread`.
+With Rust panic unwinding enabled, both joins report a worker panic as an
+`IoError`. Dropping a join handle detaches the work. Tokio cannot abort a
+blocking task after it has started, and runtime shutdown waits for started
+blocking tasks. Make sure every blocking task can finish before shutdown.
+
+Both functions take a `Worker<T>`: a `fun once` with one `Unit` parameter
+and an `IO<T>` body. The body is constructed and run on the worker only when
+the fork action runs. Rust requires owned or `'static` captures that implement
+`Send`, and a `Send + 'static` result. Pass `fun once` directly to the fork
+when moving a locally bound handle into a worker, as in the thread example.
+
+`new_empty ()` creates an empty `MVar`; `new value` creates a full one.
+`share` returns another handle to the same slot without copying its value.
+`take` empties the slot and waits if it was empty; `put` fills the slot and
+waits if it was full. `try_take` returns `Err ()` for an empty slot and
+`try_put` returns the uninserted value in `Err` for a full slot. There is no
+timeout, wake-up order guarantee, or automatic end-of-stream notification.
+
+`Std.Concurrent.IOVar` starts full and never waits for a value to arrive.
+`read` clones a snapshot, `swap` atomically replaces a value and returns the old
+one, and `write` replaces it without returning it. `share` duplicates the
+handle, not the stored value.
+
+`Std.Concurrent.SyncChannel.channel capacity` returns a sender and a single
+receiver. Sends wait for buffer space; at capacity zero, they wait for a
+receiver to take the value. Use `share_sender` for multiple producers.
+Receiving after the last sender has dropped and the buffer has drained
+returns an error. Sending after the receiver has dropped returns the unsent value.
+
+`Sem.wait` consumes one permit, `try_wait` reports immediately if none is
+available, and `signal` adds one. `QSem` serves waiting callers in FIFO
+order. `QNSem.wait` takes a quantity and grants all requested permits at
+once, in FIFO order; a smaller request cannot pass a larger one already
+waiting. A zero-quantity wait returns immediately. Semaphore signals return
+an error without changing the count if it would exceed `U32` capacity.
+These primitives can block; use `forkIO` or `forkOS` for blocking workers.
+
+The [runnable concurrency examples](../../examples/concurrency) show futures,
+Tokio tasks, dedicated threads, and shared synchronization in one Aremgo project.
+
+```ocaml
+open Core.IO (IO, pure)
+open Std.Async (available_parallelism, runtime, forkIO, join)
+open Std.Concurrent (new_empty, share, put, take)
+open Std.Print (line_or_panic)
+open Test (assert_ok)
+
+let main : IO<Unit> =
+  let* workers = available_parallelism () in
+  let* started = runtime (assert_ok workers) in
+  let rt = assert_ok started in
+  let rt_ref = &rt in
+  let* cell = new_empty () in
+  let cell_ref = &cell in
+  let* writer = share cell_ref in
+  let* task = forkIO rt_ref (fun once _ -> put (&writer) "Hello from a task") in
+  let* message = take cell_ref in
+  let* finished = join rt_ref task in
+  let () = assert_ok finished in
+  line_or_panic message
+```
 
 ## Cryptography
 

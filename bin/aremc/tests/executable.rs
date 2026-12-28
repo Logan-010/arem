@@ -10,6 +10,125 @@ use aremc::project::check_file;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn hosted_library_emits_native_async_operations_and_unit_binds() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO (IO, pure)
+foreign async marker : Unit -> I32 = rust "crate::marker"
+let async echo (message : String) : String = message
+pub let async start (message : String) : String =
+  let pending = async (await (echo message)) in
+  await (pending)
+pub let async ready (value : 'a) : 'a =
+  let _ = await (marker ()) in
+  value
+pub let ignore (number : I32) : IO<Unit> =
+  let* _ = pure number in
+  let* () = pure () in
+  pure ()
+"#,
+    );
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let mut rust = aremc::codegen::emit_rust(&checked).unwrap();
+    rust.push_str(
+        r#"
+async fn marker() -> i32 { 42 }
+
+fn main() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let mut pending = std::pin::pin!(__arem_future::into_future(start(String::from("Arem"))));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(String::from("Arem")));
+    let mut pending = std::pin::pin!(__arem_future::into_future(ready(42u32)));
+    assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(42));
+    __arem_io::unsafe_perform_io(ignore(42));
+}
+"#,
+    );
+    assert!(
+        Command::new(fixture.compile_rust(&rust))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn hosted_library_can_spawn_and_join_a_worker() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.Concurrent (Thread, Worker, forkOS, new, take)
+open Std.IO (IoError)
+pub let start (message : String) : IO<Result<Thread<String>, IoError>> =
+  let worker : Worker<String> = fun once _ ->
+    let* cell = new message in
+    take (&cell)
+  in forkOS worker
+"#,
+    );
+    let checked = check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let mut rust = aremc::codegen::emit_rust(&checked).unwrap();
+    rust.push_str(
+        r#"
+fn main() {
+    let action = start(String::from("owned by the worker"));
+    let thread = __arem_io::unsafe_perform_io(action).unwrap();
+    assert_eq!(thread.join().unwrap(), "owned by the worker");
+}
+"#,
+    );
+    assert!(
+        Command::new(fixture.compile_rust(&rust))
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn workers_cannot_capture_thread_local_values_or_stack_borrows() {
+    for (worker, code) in [
+        ("fun once _ -> let local = value in pure ()", "E0277"),
+        ("fun once _ -> pure (clone borrowed)", "E0597"),
+    ] {
+        let source = format!(
+            r#"
+open Core.IO (IO, pure)
+open Core.Clone (clone)
+open Std.Concurrent (forkOS)
+foreign type Local<'a> = rust "std::rc::Rc"
+foreign local : I32 -> IO<Local<I32>> = rust "std::rc::Rc::new"
+let main =
+  let* value = local 42i32 in
+  let text = "stack" in
+  let borrowed = &text in
+  let* _ = forkOS ({worker}) in
+  pure ()
+"#
+        );
+        let mut fixture = Fixture::new(&source);
+        let rust = fixture.emit().unwrap();
+        fixture.write("generated.rs", &rust);
+        let metadata = fixture.root.join("generated.rmeta");
+        fixture.files.push(metadata.clone());
+        let output = Command::new("rustc")
+            .args(["--edition=2024", "--emit=metadata", "-o"])
+            .arg(metadata)
+            .arg(fixture.root.join("generated.rs"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && stderr.contains(code),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn selective_imports_and_unopen_compile_with_definition_site_scopes() {
     let mut fixture = Fixture::new(
         "open Std.IO (print_line)\nopen Library (Box, Box (Box), render)\nlet first = Box \"selected\"\nlet captured value = render value\nunopen Library (Box, Box (Box), render)\nlet second = Library.Box \"qualified\"\nlet render value = print_line \"local\"\nunopen Library\nlet main = let* _ = captured first in let* _ = Library.render second in render ()",
@@ -441,7 +560,11 @@ impl Fixture {
 
     fn compile(&mut self) -> PathBuf {
         let rust = self.emit().unwrap();
-        self.write("generated.rs", &rust);
+        self.compile_rust(&rust)
+    }
+
+    fn compile_rust(&mut self, rust: &str) -> PathBuf {
+        self.write("generated.rs", rust);
         let program = self.root.join("program");
         self.files.push(program.clone());
         let output = Command::new("rustc")

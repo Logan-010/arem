@@ -42,6 +42,8 @@ pub struct LexedSource {
 pub enum TokenKind {
     Let,
     LetBind,
+    Async,
+    Await,
     Pub,
     Public,
     Unopen,
@@ -306,6 +308,8 @@ impl Lexer<'_> {
                 TokenKind::LetBind
             }
             "let" => TokenKind::Let,
+            "async" => TokenKind::Async,
+            "await" => TokenKind::Await,
             "pub" => TokenKind::Pub,
             "public" => TokenKind::Public,
             "unopen" => TokenKind::Unopen,

@@ -1,0 +1,15 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+(** A counting semaphore without an ordering guarantee. *)
+pub foreign type Sem = rust "__arem_concurrent::Semaphore"
+pub foreign new : U32 -> IO<Sem> = rust "__arem::sem_new"
+pub foreign share : &Sem -> IO<Sem> = rust "__arem::sem_share"
+pub foreign wait : &Sem -> IO<Unit> = rust "__arem::sem_wait"
+pub foreign try_wait : &Sem -> IO<Bool> = rust "__arem::sem_try_wait"
+
+(** Release one permit. Overflow returns an error and leaves the count unchanged. *)
+pub foreign signal : &Sem -> IO<Result<Unit, IoError>> = rust "__arem::sem_signal"

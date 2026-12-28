@@ -2,18 +2,39 @@ unopen Core.Prelude
 
 open Core.IO (IO)
 open Core.Result (Result)
+open public Std.Concurrent (available_parallelism, Worker)
 open Std.IO (IoError)
 
 pub foreign type Runtime = rust "tokio::runtime::Runtime"
 pub foreign type Task<'a> = rust "tokio::task::JoinHandle"
+(** An unstarted future with a result and a concrete operation type. *)
+pub foreign type Future<'a, 'op> = rust "__arem_future::Future"
 pub foreign type Sender<'a> = rust "tokio::sync::oneshot::Sender"
 pub foreign type Receiver<'a> = rust "tokio::sync::oneshot::Receiver"
 
 (** Start a Tokio runtime with IO, timers, and the given positive worker count. *)
 pub foreign runtime : U32 -> IO<Result<Runtime, IoError>> = rust "__arem::runtime"
 
-(** Start a timer task. Join it to wait for the delay. *)
-pub foreign sleep : &Runtime -> U64 -> IO<Task<Unit>> = rust "__arem::sleep"
+(** Run a deferred action on the runtime's blocking task pool. *)
+pub foreign forkIO<'a> : &Runtime -> FnOnce<Worker<'a>, IO<Task<'a>>> =
+  rust "tokio::runtime::Runtime::spawn_blocking"
+
+(** Spawn a future on the runtime's async executor. *)
+pub foreign forkAsync<'a, 'op> : &Runtime -> FnOnce<Future<'a, 'op>, IO<Task<'a>>> =
+  rust "__arem::fork_async"
+
+foreign async sleep_inner : U64 -> Unit = rust "__arem::sleep"
+
+(** Create an unstarted timer future. The delay begins when Tokio polls it. *)
+pub let async sleep (millis : U64) : Unit =
+  await (sleep_inner millis)
+
+(** Another name for sleep. *)
+pub let sleep_async (millis : U64) = sleep millis
+
+(** Drive a future to completion without spawning a task. Call from outside Tokio. *)
+pub foreign block_on<'a, 'op> : &Runtime -> FnOnce<Future<'a, 'op>, IO<Result<'a, IoError>>> =
+  rust "__arem::block_on"
 
 (** Wait for a task. A cancellation or task panic returns an IoError. *)
 pub foreign join<'a> : &Runtime -> FnOnce<Task<'a>, IO<Result<'a, IoError>>> =
@@ -33,3 +54,10 @@ pub foreign send<'a> : Sender<'a> -> FnOnce<'a, IO<Result<Unit, 'a>>> =
 (** Wait for the channel's value. A dropped sender returns an IoError. *)
 pub foreign receive<'a> : &Runtime -> FnOnce<Receiver<'a>, IO<Result<'a, IoError>>> =
   rust "__arem::receive"
+
+foreign async receive_inner<'a> : Receiver<'a> -> Result<'a, IoError> =
+  rust "__arem::receive_value"
+
+(** Create a future that waits for one value without blocking a Tokio worker. *)
+pub let async receive_async (receiver : Receiver<'a>) : Result<'a, IoError> =
+  await (receive_inner receiver)

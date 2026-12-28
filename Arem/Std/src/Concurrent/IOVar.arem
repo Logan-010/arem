@@ -1,0 +1,23 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+(** A shared mutable cell that always holds a value. *)
+pub foreign type IOVar<'a> = rust "__arem_concurrent::IOVar"
+pub pure foreign trait CloneValue = rust "core::clone::Clone" {}
+
+pub foreign new<'a> : 'a -> IO<IOVar<'a>> = rust "__arem::iovar_new"
+pub foreign share<'a> : &IOVar<'a> -> IO<IOVar<'a>> = rust "__arem::iovar_share"
+
+(** Read a snapshot by cloning the current value. *)
+pub foreign read<'a : CloneValue> : &IOVar<'a> -> IO<Result<'a, IoError>> =
+  rust "__arem::iovar_read"
+
+(** Replace the value, returning the previous value. *)
+pub foreign swap<'a> : &IOVar<'a> -> FnOnce<'a, IO<Result<'a, IoError>>> =
+  rust "__arem::iovar_swap"
+
+pub foreign write<'a> : &IOVar<'a> -> FnOnce<'a, IO<Result<Unit, IoError>>> =
+  rust "__arem::iovar_write"

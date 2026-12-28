@@ -14,6 +14,27 @@ use crate::project::{CheckedProject, ProjectError, SourceModule};
 use crate::syntax::{Binding, Expr, ExprKind, Item, MacroTrust, MatchArm};
 use crate::syntax::{RustAttribute, RustAttributeKind};
 
+pub(crate) fn rust_identifiers(code: &str) -> BTreeSet<String> {
+    fn collect(stream: proc_macro2::TokenStream, identifiers: &mut BTreeSet<String>) {
+        for token in stream {
+            match token {
+                proc_macro2::TokenTree::Ident(name) => {
+                    identifiers.insert(name.to_string());
+                }
+                proc_macro2::TokenTree::Group(group) => collect(group.stream(), identifiers),
+                _ => (),
+            }
+        }
+    }
+
+    let mut identifiers = BTreeSet::new();
+    if let Ok(stream) = code.parse() {
+        collect(stream, &mut identifiers);
+    }
+    identifiers
+}
+
+mod asynchronous;
 mod callables;
 mod definitions;
 mod expressions;
@@ -186,20 +207,82 @@ pub(crate) fn rust_bound_check(path: &str, ty: &str) -> String {
     format!("{{ fn __arem_require<T: ::{path}>() {{}} __arem_require::<{ty}>(); }}")
 }
 
+pub(crate) const CONCURRENT_MODULE: &str = "Std/Concurrent.arem";
+const ASYNC_MODULE: &str = "Std/Async.arem";
+
+fn concurrent_module(path: &str) -> bool {
+    path == CONCURRENT_MODULE || path.starts_with("Std/Concurrent/")
+}
+
+fn local_hosted_type(path: &str) -> bool {
+    path.split_once("::").is_some_and(|(module, _)| {
+        matches!(
+            module,
+            "__arem_concurrent" | "__arem_future" | "__arem_async" | "__arem_async_http"
+        )
+    })
+}
+
+pub(crate) fn hosted_support(fragments: &[&str]) -> String {
+    let mut output = String::new();
+    let used = |name: &str| {
+        let path = format!("{name}::");
+        fragments.iter().any(|fragment| fragment.contains(&path))
+    };
+    let mut uses_future = used("__arem_future");
+    for (name, rust) in [
+        (
+            "__arem_concurrent",
+            include_str!("../../../Arem/Std/ffi/concurrent.rs"),
+        ),
+        (
+            "__arem_async",
+            include_str!("../../../Arem/Std/ffi/async_runtime.rs"),
+        ),
+        (
+            "__arem_async_http",
+            include_str!("../../../Arem/Std/ffi/http.rs"),
+        ),
+    ] {
+        if used(name) {
+            uses_future |= name != "__arem_concurrent";
+            writeln!(output, "#[allow(dead_code)] mod {name} {{\n{rust}\n}}").unwrap();
+        }
+    }
+    if uses_future {
+        writeln!(
+            output,
+            "#[allow(dead_code)] pub mod __arem_future {{\n{}\n}}",
+            include_str!("../../../Arem/Std/ffi/future.rs")
+        )
+        .unwrap();
+    }
+    output
+}
+
 /// Rust calls that need a constant receiver or a local mutable buffer stay
 /// behind the bundled module's foreign boundary.
 pub(crate) fn bundled_foreign_call(
     module: Option<&std::path::Path>,
     path: &str,
     inputs: &str,
+    library: bool,
 ) -> Option<String> {
     let module = module.and_then(std::path::Path::to_str);
+    let local = match module {
+        Some(path) if concurrent_module(path) => Some("__arem_concurrent"),
+        Some(ASYNC_MODULE) => Some("__arem_async"),
+        Some("Std/Async/HTTP.arem") => Some("__arem_async_http"),
+        _ => None,
+    };
+    if let Some(local) = local {
+        let function = path.strip_prefix("__arem::")?;
+        let parent = if library { "super::" } else { "" };
+        return Some(format!("{parent}{local}::{function}({inputs})"));
+    }
     let source = match module {
         Some("Std/Archive/Tar.arem") => Some(include_str!("../../../Arem/Std/ffi/tar.rs")),
         Some("Std/Archive/Zip.arem") => Some(include_str!("../../../Arem/Std/ffi/zip.rs")),
-        Some("Std/Async.arem") => Some(include_str!("../../../Arem/Std/ffi/async_runtime.rs")),
-        Some("Std/Async/Fs.arem") => Some(include_str!("../../../Arem/Std/ffi/async_fs.rs")),
-        Some("Std/Async/HTTP.arem") => Some(include_str!("../../../Arem/Std/ffi/http.rs")),
         Some(
             "Std/Crypto/Aead/AES/GCM.arem"
             | "Std/Crypto/Aead/AES/GCMSIV.arem"
@@ -246,6 +329,23 @@ pub(crate) fn bundled_foreign_call(
         )),
         _ => None,
     }
+}
+
+pub(crate) fn foreign_await(
+    module: Option<&std::path::Path>,
+    rust: &str,
+    inputs: &[String],
+    nullary: bool,
+    library: bool,
+) -> String {
+    let (setup, arguments) = if nullary {
+        (format!("let () = {};", inputs[0]), String::new())
+    } else {
+        (String::new(), inputs.join(", "))
+    };
+    let call = bundled_foreign_call(module, rust, &arguments, library)
+        .unwrap_or_else(|| format!("{rust}({arguments})"));
+    format!("{{ {setup} let pending = {call}; pending.await }}")
 }
 
 fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
@@ -576,6 +676,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
     let mut compiled_traits = BTreeMap::new();
     let mut compiled = BTreeMap::new();
     let mut compiled_initializers = BTreeMap::new();
+    let mut async_definitions = BTreeMap::new();
     let mut captures = Captures::new();
     let mut call_edges = BTreeMap::new();
     let mut trait_calls = BTreeMap::new();
@@ -626,6 +727,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         uses_callable_selection |= generator.uses_callable_selection;
         io_support.merge(generator.io_support);
         uses_hosted_io |= generator.uses_hosted_io;
+        async_definitions.extend(generator.async_definitions);
         used_records.extend(generator.used_records);
         pending_traits.extend(generator.used_traits);
         if let Some(ty) = initializer_type {
@@ -761,6 +863,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
         generator.instance_dispatch = Some(instance_dispatch);
         let (ty, code) =
             generator.lower_definition(*function, initializers.contains(function), export)?;
+        async_definitions.extend(generator.async_definitions);
         if let Some(ty) = ty {
             compiled_initializers.insert(*function, (ty, code));
         } else {
@@ -905,7 +1008,7 @@ mod __arem_callable_contracts {
     if !foreign_exports.is_empty() {
         writeln!(
             output,
-            "mod __arem_foreign_exports {{\n{foreign_exports}}}\n#[allow(unused_imports)]\npub use self::__arem_foreign_exports::*;"
+            "#[allow(non_snake_case)]\nmod __arem_foreign_exports {{\n{foreign_exports}}}\n#[allow(unused_imports)]\npub use self::__arem_foreign_exports::*;"
         )
         .unwrap();
     }
@@ -958,9 +1061,14 @@ mod __arem_callable_contracts {
             .chain((0..type_count).map(|index| format!("T{index}")))
             .collect::<Vec<_>>();
         let generics = generic_arguments(&parameters);
+        let prefix = if local_hosted_type(&path) {
+            "self::"
+        } else {
+            "::"
+        };
         writeln!(
             output,
-            "pub type {rust_name}{generics} = ::{path}{generics};"
+            "pub type {rust_name}{generics} = {prefix}{path}{generics};"
         )
         .unwrap();
     }
@@ -976,6 +1084,14 @@ mod __arem_callable_contracts {
             .unwrap();
         }
     }
+    if !async_definitions.is_empty() {
+        output.push_str("#[allow(dead_code)] pub mod __arem_user_async {\n");
+        for definition in async_definitions.values() {
+            output.push_str(definition);
+        }
+        output.push_str("}\n");
+    }
+    output.push_str(&hosted_support(&[&output]));
     let tests = crate::executable::test_modules(checked)?;
     if !tests.is_empty() {
         if !uses_alloc {
@@ -1245,4 +1361,5 @@ struct Generator<'a> {
     checked_patterns: &'a BTreeMap<Span, crate::infer::CheckedPattern>,
     variables: BTreeMap<u32, String>,
     callables: Vec<(String, String)>,
+    async_definitions: BTreeMap<String, String>,
 }

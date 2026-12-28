@@ -63,6 +63,13 @@ impl Type {
         }
     }
 
+    pub(crate) fn worker_result(&self) -> Option<&Type> {
+        match self {
+            Self::Named { name, arguments } if name == "Std.Concurrent.Worker" => arguments.first(),
+            _ => None,
+        }
+    }
+
     /// Display the first `count` callable arguments with the same type
     /// variable names as the full signature.
     pub fn display_arguments(&self, count: usize) -> Vec<String> {
@@ -321,6 +328,7 @@ pub struct CheckedModule {
     /// Resolved declaration locations for source references (also used by editors).
     pub references: BTreeMap<Span, SourceLocation>,
     pub checked_patterns: BTreeMap<Span, CheckedPattern>,
+    pub(crate) async_captures: BTreeMap<Span, BTreeMap<String, Type>>,
     pub types: BTreeMap<String, DefinedType>,
     pub type_exports: BTreeMap<String, String>,
     pub type_names: BTreeMap<Span, String>,
@@ -517,6 +525,8 @@ struct Inferencer {
     given_predicates: Vec<Predicate>,
     inferred_monad_targets: Vec<Type>,
     binding_depth: usize,
+    in_async: bool,
+    async_captures: BTreeMap<Span, BTreeMap<String, Type>>,
 }
 
 impl Inferencer {

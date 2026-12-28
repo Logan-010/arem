@@ -48,9 +48,17 @@ impl Generator<'_> {
         if parameters.is_empty() {
             return self.expression_with(module, body, environment, substitutions, run_action);
         }
-        let Some((argument, result, _)) = ty.callable_parts() else {
-            unreachable!()
+        let worker_input = Type::Named {
+            name: "Unit".into(),
+            arguments: vec![],
         };
+        let worker_result = ty.worker_result();
+        let (argument, result, _) = if let Some(result) = worker_result {
+            (&worker_input, result, true)
+        } else {
+            ty.callable_parts().expect("checked closure")
+        };
+        let run_action = run_action || worker_result.is_some();
         let parameter = self.fresh();
         // A template's definition-site dependencies are borrowed even when the
         // caller is consuming. Moving a caller must not move an imported or
@@ -140,8 +148,13 @@ impl Generator<'_> {
             .filter(|(alias, _)| names.contains(alias.as_str()))
             .map(|(_, declaration)| declaration)
             .collect::<String>();
+        let closure = if worker_result.is_some() {
+            format!("move || {{ let {parameter}: () = (); {code} }}")
+        } else {
+            format!("move |{parameter}: {argument}| {{ {code} }}")
+        };
         Ok(format!(
-            "{{ {captures} let __closure: {native} = ::std::boxed::Box::new(move |{parameter}: {argument}| {{ {code} }}); __closure }}"
+            "{{ {captures} let __closure: {native} = ::std::boxed::Box::new({closure}); __closure }}"
         ))
     }
 
@@ -271,6 +284,26 @@ impl Generator<'_> {
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Boolean(value) => Ok(value.to_string()),
             ExprKind::Unit => Ok("()".into()),
+            ExprKind::Async(body) => {
+                self.async_block(module, span, body, environment, substitutions)
+            }
+            ExprKind::Await(value) => {
+                let ty = self.ty(module, value.span, substitutions);
+                if matches!(&ty, Type::Named { name, .. } if name == crate::stdlib::FOREIGN_ASYNC_TYPE)
+                {
+                    return self.await_foreign(module, value, environment, substitutions);
+                }
+                let value = self.expression(module, value, environment, substitutions)?;
+                let value = if matches!(ty, Type::Named { name, .. } if name == crate::stdlib::IO_TYPE)
+                {
+                    format!("__arem::run({value})")
+                } else {
+                    value
+                };
+                Ok(format!(
+                    "{{ let __pending = {value}; __arem_future::into_future(__pending).await }}"
+                ))
+            }
             ExprKind::Record { base, fields } => self.record_expression(
                 module,
                 expression,
@@ -462,6 +495,12 @@ impl Generator<'_> {
                     self.ty(module, function.span, substitutions),
                     Type::Function(..)
                 );
+                let static_callable = function.value_path().is_some_and(|path| {
+                    matches!(
+                        environment.get(&path.join(".")),
+                        Some(Symbol::Template(_) | Symbol::Foreign(_) | Symbol::Constructor(..))
+                    )
+                });
                 let function = self.expression(module, function, environment, substitutions)?;
                 // Calling Fn borrows its place, including record fields and
                 // explicitly dereferenced shared callable references. FnOnce
@@ -480,6 +519,17 @@ impl Generator<'_> {
                     ));
                 }
                 let argument = self.expression(module, argument, environment, substitutions)?;
+                if static_callable
+                    && argument.contains(".await")
+                    && crate::codegen::rust_identifiers(&argument).contains("await")
+                {
+                    // Materializing this callable is pure. Keep its ordinary
+                    // (possibly non-Send) box out of the suspended state.
+                    let value = self.fresh();
+                    return Ok(format!(
+                        "{{ let {value} = {argument}; let {temporary} = {function}; {temporary}({value}) }}"
+                    ));
+                }
                 Ok(format!(
                     "{{ let {temporary} = {function}; {temporary}({argument}) }}"
                 ))

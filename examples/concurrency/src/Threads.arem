@@ -1,0 +1,15 @@
+open Core.IO (IO)
+open Std.Concurrent (forkOS, join_thread, new_empty, put, share, take)
+open Std.Print (line_or_panic)
+open Test (assert_ok)
+
+pub let run (_ : Unit) : IO<Unit> =
+  let* cell = new_empty () in
+  let cell_ref = &cell in
+  let* worker_cell = share cell_ref in
+  let* started = forkOS (fun once _ ->
+    put (&worker_cell) "Thread: received a value through an MVar") in
+  let* message = take cell_ref in
+  let* finished = join_thread (assert_ok started) in
+  let () = assert_ok finished in
+  line_or_panic message

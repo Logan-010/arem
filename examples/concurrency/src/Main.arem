@@ -1,0 +1,11 @@
+open Core.IO (IO)
+open Futures (run)
+open AsyncTasks (run)
+open Threads (run)
+open Synchronization (run)
+
+let main : IO<Unit> =
+  let* _ = Futures.run () in
+  let* _ = AsyncTasks.run () in
+  let* _ = Threads.run () in
+  Synchronization.run ()

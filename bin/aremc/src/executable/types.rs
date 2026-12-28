@@ -225,6 +225,7 @@ impl Generator<'_> {
             Type::Named { name, arguments } if name == crate::stdlib::IO_TYPE => Ok(format!("__arem::IO<__arem::Once<{}, (), {}>>", self.lifetime, self.native(module, span, &arguments[0])?)),
             Type::Named { name, arguments } if name == crate::stdlib::RESULT_TYPE => Ok(format!("::core::result::Result<{}, {}>", self.native(module, span, &arguments[0])?, self.native(module, span, &arguments[1])?)),
             Type::Named { name, arguments } if name == "@tuple" => Ok(format!("({})", arguments.iter().map(|ty| self.native(module, span, ty)).collect::<Result<Vec<_>, _>>()?.join(", "))),
+            Type::Named { name, .. } if name.starts_with("@async:") => Ok(format!("{}<{}>", self.async_name(ty), self.lifetime)),
             _ if ty.callable_parts().is_some() => self.native_callable(module, span, ty, &self.lifetime),
             Type::Named { name, arguments } if name == "@ref" => {
                 let lifetime = arguments.get(1)

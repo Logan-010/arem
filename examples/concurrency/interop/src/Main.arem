@@ -1,0 +1,15 @@
+open Core.IO (IO)
+open Std.Async (Future, block_on, runtime)
+open Std.Print (line_or_panic)
+open Test (assert_ok, assert_true)
+
+foreign type YieldOnce = rust "example_future::YieldOnce"
+foreign yield_once : U32 -> IO<Future<U32, YieldOnce>> = rust "example_future::yield_once"
+
+let main : IO<Unit> =
+  let* pending = yield_once 42u32 in
+  let* started = runtime 1u32 in
+  let rt = assert_ok started in
+  let* completed = block_on (&rt) pending in
+  let _ = assert_true (assert_ok completed = 42u32) in
+  line_or_panic "Rust future: yielded once and returned 42"

@@ -27,6 +27,7 @@ module.exports = grammar({
     let_declaration: ($) => seq(optional("pub"), $._let_group),
     _let_group: ($) => seq("let", choice($.binding, seq("rec", separated($.binding, "and")))),
     binding: ($) => seq(
+      optional("async"),
       field("name", $.identifier),
       optional($.generic_parameters),
       repeat(field("parameter", $._parameter)),
@@ -75,7 +76,7 @@ module.exports = grammar({
     associated_type_binding: ($) => seq($.associated_type, "=", field("value", $._type)),
     method_definition: ($) => seq("let", optional("rec"), $.binding),
     foreign_function: ($) => seq(
-      optional("pub"), optional(alias($._foreign_pure, "pure")), "foreign",
+      choice(seq(optional("pub"), optional(alias($._foreign_pure, "pure")), "foreign"), seq("foreign", "async")),
       field("name", choice($.identifier, alias("pure", $.identifier), alias("safe", $.identifier))),
       optional($.generic_parameters), ":", field("type", $._type), "=", "rust", $.string,
     ),
@@ -104,7 +105,7 @@ module.exports = grammar({
     borrowed_type: ($) => prec.right(seq("&", optional(field("lifetime", $.type_variable)), field("type", $._type_atom))),
     parenthesized_type: ($) => seq("(", $._type, ")"),
 
-    _parameter: ($) => choice(prec(1, $.identifier), $.wildcard_pattern, $.parenthesized_pattern, $.tuple_pattern, $.annotated_pattern),
+    _parameter: ($) => choice(prec(1, $.identifier), $.wildcard_pattern, $.unit, $.parenthesized_pattern, $.tuple_pattern, $.annotated_pattern),
     _pattern: ($) => choice($._single_pattern, $.alternative_pattern),
     _single_pattern: ($) => choice($._pattern_atom, $.constructor_pattern, $.alias_pattern),
     _pattern_atom: ($) => choice(
@@ -133,7 +134,10 @@ module.exports = grammar({
     _atom: ($) => choice(
       $.identifier, $._literal, $.field_expression, $.record_expression,
       $.parenthesized_expression, $.tuple_expression, $.annotated_expression,
+      $.async_expression, $.await_expression,
     ),
+    async_expression: ($) => seq("async", "(", field("body", $._expression), ")"),
+    await_expression: ($) => seq("await", "(", field("future", $._expression), ")"),
     application: ($) => prec.left(90, seq(field("function", $._expression), field("argument", $._argument))),
     field_expression: ($) => prec.left(100, seq(field("object", $._atom), ".", field("field", $.identifier))),
     borrow_expression: ($) => prec.right(91, seq("&", field("operand", $._reference_operand))),

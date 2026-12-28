@@ -35,6 +35,11 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
     }
     fn expression(value: &Expr, modules: &mut BTreeSet<Vec<String>>) {
         match &value.kind {
+            ExprKind::Async(body) => {
+                modules.insert(vec!["Std".into(), "Async".into()]);
+                expression(body, modules);
+            }
+            ExprKind::Await(value) => expression(value, modules),
             ExprKind::Unary {
                 operator: op,
                 operand,

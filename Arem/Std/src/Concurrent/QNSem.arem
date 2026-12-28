@@ -1,0 +1,14 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+(** A FIFO counting semaphore that grants each request in full. *)
+pub foreign type QNSem = rust "__arem_concurrent::Semaphore"
+pub foreign new : U32 -> IO<QNSem> = rust "__arem::sem_new"
+pub foreign share : &QNSem -> IO<QNSem> = rust "__arem::sem_share"
+
+(** Wait until the requested quantity is available. Zero returns immediately. *)
+pub foreign wait : &QNSem -> U32 -> IO<Unit> = rust "__arem::qnsem_wait"
+pub foreign signal : &QNSem -> U32 -> IO<Result<Unit, IoError>> = rust "__arem::qnsem_signal"

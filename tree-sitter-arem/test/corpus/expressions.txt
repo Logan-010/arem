@@ -203,3 +203,40 @@ let letter = 'λ'
     (binding
       (identifier)
       (character))))
+==================
+Async functions, async blocks, await, and unit bind
+==================
+foreign async operation : I32 -> I32 = rust "host::operation"
+let async delayed x = await (operation x)
+let future = async (await (delayed 1))
+let action = let* () = effect () in let* _ = other () in effect ()
+---
+(source_file
+  (foreign_function
+    (identifier)
+    (function_type
+      (type_name (path (identifier)))
+      (type_name (path (identifier))))
+    (string))
+  (let_declaration
+    (binding
+      (identifier)
+      (identifier)
+      (await_expression
+        (application (identifier) (identifier)))))
+  (let_declaration
+    (binding
+      (identifier)
+      (async_expression
+        (await_expression
+          (application (identifier) (number))))))
+  (let_declaration
+    (binding
+      (identifier)
+      (let_bind_expression
+        (unit)
+        (application (identifier) (unit))
+        (let_bind_expression
+          (wildcard_pattern)
+          (application (identifier) (unit))
+          (application (identifier) (unit)))))))

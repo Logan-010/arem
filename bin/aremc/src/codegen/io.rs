@@ -283,14 +283,38 @@ impl Generator<'_> {
         let output = self.function_result_type(action, span)?;
         let mut parameters = Vec::new();
         let mut inputs = Vec::new();
+        let mut bounds = Vec::new();
+        let bundled = self.checked.project.modules[&declaration.module]
+            .bundled_id
+            .as_deref()
+            .and_then(std::path::Path::to_str);
         for (ty, _) in arguments {
+            if bundled == Some(ASYNC_MODULE)
+                && let Type::Named { name, arguments } = ty
+                && name == "Std.Async.Future"
+            {
+                let result = self.native_type(&arguments[0], span)?;
+                let operation = self.native_type(&arguments[1], span)?;
+                let bound = format!("{operation}: super::__arem_future::Operation<{result}>");
+                if rust == "__arem::fork_async" {
+                    bounds.push(format!("{bound} + 'static"));
+                    bounds.push(format!("{result}: Send + 'static"));
+                } else {
+                    bounds.push(bound);
+                }
+            }
+            if matches!(bundled, Some(ASYNC_MODULE | CONCURRENT_MODULE))
+                && let Some(transferred) = ty.worker_result()
+            {
+                let transferred = self.native_type(transferred, span)?;
+                bounds.push(format!("{transferred}: Send + 'static"));
+            }
             let native = self.native_type(ty, span)?;
             let input = self.local();
             parameters.push(format!("{input}: {native}"));
             inputs.push(input);
         }
         let body = self.foreign_thunk(rust, declaration, signature, action, &inputs, span)?;
-        let mut bounds = Vec::new();
         if let Some(binding) = self
             .module
             .bindings
@@ -324,6 +348,12 @@ impl Generator<'_> {
     ) -> Result<String, Diagnostic> {
         let signature = &self.expression_types[&span];
         let (stages, action) = foreign_stages(signature);
+        if matches!(action, Type::Named { name, .. } if name == crate::stdlib::FOREIGN_ASYNC_TYPE) {
+            return Err(error(
+                span,
+                "await a fully applied foreign async call directly",
+            ));
+        }
         if stages.len() != arguments.len() {
             return Err(self.unsupported(declaration));
         }
@@ -395,7 +425,7 @@ impl Generator<'_> {
         };
         let result = action_result(action).expect("checked effectful foreign signature");
         let result = self.native_type(result, span)?;
-        let call = bundled_foreign_call(module, rust, &inputs)
+        let call = bundled_foreign_call(module, rust, &inputs, true)
             .unwrap_or_else(|| format!("{target}({inputs})"));
         self.io_support.inline = true;
         Ok(format!(

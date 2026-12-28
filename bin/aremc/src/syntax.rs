@@ -204,12 +204,32 @@ pub enum PatternLiteral {
 pub struct ForeignDeclaration {
     pub public: bool,
     pub pure: bool,
+    pub asynchronous: bool,
     pub name: String,
     pub name_span: Span,
     pub type_parameters: Vec<GenericParameter>,
     pub signature: Type,
     pub rust: String,
     pub span: Span,
+}
+
+impl Expr {
+    pub(crate) fn application_parts(&self) -> (&Self, Vec<&Self>) {
+        let mut callee = self;
+        let mut arguments = Vec::new();
+        loop {
+            match &callee.kind {
+                ExprKind::Apply { function, argument } => {
+                    arguments.push(argument.as_ref());
+                    callee = function;
+                }
+                ExprKind::Annotated { expression, .. } => callee = expression,
+                _ => break,
+            }
+        }
+        arguments.reverse();
+        (callee, arguments)
+    }
 }
 
 /// Trust level of a foreign Rust macro: the compiler never sees inside the
@@ -517,7 +537,9 @@ pub(crate) fn free_names(
                 names.extend(arm_names.difference(&bound).cloned());
             }
         }
-        ExprKind::Unary { operand, .. } => free_names(operand, in_scope, names),
+        ExprKind::Unary { operand, .. } | ExprKind::Async(operand) | ExprKind::Await(operand) => {
+            free_names(operand, in_scope, names)
+        }
         ExprKind::Annotated { expression, .. } => free_names(expression, in_scope, names),
         ExprKind::Binary { left, right, .. } => {
             free_names(left, in_scope, names);
@@ -543,6 +565,8 @@ pub enum ExprKind {
     Character(char),
     Boolean(bool),
     Unit,
+    Async(Box<Expr>),
+    Await(Box<Expr>),
     Name(Vec<String>),
     Apply {
         function: Box<Expr>,

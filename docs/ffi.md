@@ -34,6 +34,24 @@ identifiers, not expressions or macros. Use `Unit` for a nullary Rust function,
 and consuming curry stages where later arguments capture earlier owned ones.
 Rust validates the Rust signature against the declared Arem types.
 
+Use a module-local `foreign async` declaration for a Rust `async fn` or
+a Rust function returning a future. Write the result of awaiting it as the
+final type. The call must be fully applied inside `await (...)`, which
+polls the native future without boxing it. Use an Arem async function
+to expose the operation as a first-class Arem future:
+
+```ocaml
+open Alloc.Bytes (Vec)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+foreign async read_inner : String -> Result<Vec<U8>, IoError> =
+  rust "tokio::fs::read"
+
+pub let async read_bytes (path : String) : Result<Vec<U8>, IoError> =
+  await (read_inner path)
+```
+
 Use [`foreign macro`](language.md#rust-macro-invocation) for Rust
 expression macros, including those from external crates. Use
 [`#[derive(...)]` or `#[rust(...)]`](language.md#rust-derives-and-attributes)

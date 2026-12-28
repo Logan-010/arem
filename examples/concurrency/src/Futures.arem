@@ -1,0 +1,15 @@
+open Core.IO (IO)
+open Std.Async (block_on, runtime, sleep)
+open Std.Print (line_or_panic)
+open Test (assert_ok)
+
+let async delayed_message (message : String) : String =
+  let () = await (sleep 1u64) in
+  message
+
+pub let run (_ : Unit) : IO<Unit> =
+  let pending = async (await (delayed_message "Future: timer completed without spawning a task")) in
+  let* started = runtime 1u32 in
+  let rt = assert_ok started in
+  let* completed = block_on (&rt) pending in
+  line_or_panic (assert_ok completed)

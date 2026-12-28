@@ -40,6 +40,24 @@ impl Generator<'_> {
             ));
         }
         match &expression.kind {
+            ExprKind::Async(body) => self.async_block(span, body, environment),
+            ExprKind::Await(value) => {
+                if matches!(&self.expression_types[&value.span], Type::Named { name, .. } if name == crate::stdlib::FOREIGN_ASYNC_TYPE)
+                {
+                    return self.await_foreign(value, environment);
+                }
+                let action = io::action_result(&self.expression_types[&value.span]).is_some();
+                let value = self.expression(value, environment)?;
+                let value = if action {
+                    self.io_support.inline = true;
+                    format!("super::__arem_io::unsafe_perform_io({value})")
+                } else {
+                    value
+                };
+                Ok(format!(
+                    "{{ let pending = {value}; super::__arem_future::into_future(pending).await }}"
+                ))
+            }
             ExprKind::Tuple(elements) => Ok(format!(
                 "({})",
                 elements
