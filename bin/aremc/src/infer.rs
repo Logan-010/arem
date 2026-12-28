@@ -349,6 +349,7 @@ impl Scheme {
 }
 
 type Environment = BTreeMap<String, Scheme>;
+type ModuleExports = BTreeMap<PathBuf, Environment>;
 type AnnotationVariables = BTreeMap<String, Type>;
 
 fn lifetime_key(name: &str) -> String {
@@ -372,8 +373,10 @@ type Imports = BTreeMap<Vec<String>, Environment>;
 
 mod completion;
 use completion::CompletionQuery;
-pub(crate) use completion::complete_project;
-pub use completion::{COMPLETION_PROBE, Completion, CompletionKind};
+pub use completion::{
+    COMPLETION_PROBE, Completion, CompletionKind, CompletionScope, CompletionSite,
+};
+pub(crate) use completion::{complete_exports, complete_project};
 
 pub fn check(module: &Module) -> Result<CheckedModule, Diagnostic> {
     crate::project::check_module(module.clone())
@@ -394,7 +397,16 @@ impl Inferencer {
         project: &Project,
         check_main: bool,
     ) -> Result<BTreeMap<PathBuf, CheckedModule>, ProjectError> {
-        let mut exports: BTreeMap<PathBuf, Environment> = BTreeMap::new();
+        self.project_with_exports(project, check_main)
+            .map(|(checked, _)| checked)
+    }
+
+    fn project_with_exports(
+        &mut self,
+        project: &Project,
+        check_main: bool,
+    ) -> Result<(BTreeMap<PathBuf, CheckedModule>, ModuleExports), ProjectError> {
+        let mut exports = ModuleExports::new();
         let mut checked: BTreeMap<PathBuf, CheckedModule> = BTreeMap::new();
         for path in &project.order {
             let module = &project.modules[path];
@@ -438,7 +450,7 @@ impl Inferencer {
             exports.insert(path.clone(), module_exports);
             checked.insert(path.clone(), result);
         }
-        Ok(checked)
+        Ok((checked, exports))
     }
 }
 

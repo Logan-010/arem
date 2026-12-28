@@ -618,6 +618,7 @@ does not enable no_std executable emission.
 - [x] Add inferred-type hover and go-to-definition using compiler-resolved declarations and Aremgo import scopes.
 - [x] Test protocol exchanges, import resolution, shadowing, and unsaved edits.
 - [x] Complete in-scope names, qualified members, types, and record fields in unsaved buffers.
+- [x] Complete import paths and suggest public functions and values with selective auto-imports.
 - [x] Publish Rust type and borrow errors for unsaved Arem, using Aremgo's cached Git and Rust dependency resolution.
 
 ### Tree-sitter

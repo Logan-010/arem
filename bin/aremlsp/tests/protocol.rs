@@ -317,6 +317,125 @@ fn completion_respects_module_exports_and_record_visibility() {
     client.diagnostics();
     let items = completion(&mut client, &uri, source, "Helper.R");
     assert_eq!(items[0]["label"], "Row");
+    let source = "open Helper\nlet value = Helper.data.";
+    replace(&mut client, &uri, 4, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "Helper.data.");
+    assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+    assert_eq!(items[0]["label"], "name");
+    client.close();
+}
+
+#[test]
+fn completion_discovers_module_paths_from_the_project_root_and_bundles() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(root.join("Aremgo.toml"), "[package]\nname = 'app'\n").unwrap();
+    fs::create_dir_all(root.join("src/Library")).unwrap();
+    fs::create_dir_all(root.join("src/Nested")).unwrap();
+    fs::write(
+        root.join("src/Library/Queries.arem"),
+        "pub let answer = 42\n",
+    )
+    .unwrap();
+    let uri = uri(&root.join("src/Nested/Scratch.arem"));
+    let mut client = Client::new();
+    let source = "open Lib";
+    client.open(&uri, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "open Lib");
+    assert_eq!(items[0]["label"], "Library");
+    assert_eq!(items[0]["kind"], 9);
+    let source = "open public Library.Qu";
+    replace(&mut client, &uri, 2, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "Library.Qu");
+    assert_eq!(items[0]["textEdit"]["newText"], "Queries");
+    assert!(items[0]["additionalTextEdits"].is_null());
+    let source = "open Std.Crypto.Ae";
+    replace(&mut client, &uri, 3, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "Std.Crypto.Ae");
+    assert_eq!(items[0]["label"], "Aead");
+    client.close();
+}
+
+#[test]
+fn completion_auto_imports_functions_and_values_from_unsaved_modules() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let main_uri = uri(&root.join("Scratch.arem"));
+    let helper = root.join("Helper.arem");
+    fs::write(&helper, "pub let zz_disk = 9\n").unwrap();
+    let helper_uri = uri(&helper);
+    let mut client = Client::new();
+    client.open(
+        &helper_uri,
+        "pub let zz_value = 42\npub let zz_func (x : I32) = x\n\
+                              pub let zz_hidden = 0\nlet zz_hidden = 1\n",
+    );
+    client.diagnostics();
+    let source = "unopen Core.Prelude\r\n(** Kept with the declaration. *)\r\nlet result = zz";
+    client.open(&main_uri, source);
+    client.diagnostics();
+    client.diagnostics();
+    let items = completion(&mut client, &main_uri, source, "= zz");
+    let items = items.as_array().unwrap();
+    assert_eq!(
+        items.iter().map(|item| &item["label"]).collect::<Vec<_>>(),
+        vec!["zz_func", "zz_value"]
+    );
+    assert_eq!(items[0]["kind"], 3);
+    assert_eq!(items[1]["kind"], 6);
+    assert_eq!(items[1]["textEdit"]["newText"], "zz_value");
+    assert_eq!(
+        items[1]["additionalTextEdits"],
+        json!([{
+            "newText": "open Helper (zz_value)\r\n",
+            "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}
+        }])
+    );
+    let source = "unopen Core.Prelude\r\nopen Helper (zz_value)\r\n\
+                  (** Kept with the declaration. *)\r\nlet result = zz_value";
+    replace(&mut client, &main_uri, 2, source);
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    let source = "open Helper (zz_value)\nlet result = zz_f";
+    replace(&mut client, &main_uri, 3, source);
+    client.diagnostics();
+    client.diagnostics();
+    let items = completion(&mut client, &main_uri, source, "= zz_f");
+    assert_eq!(items[0]["textEdit"]["newText"], "Helper.zz_func");
+    assert!(items[0]["additionalTextEdits"].is_null());
+    client.close();
+}
+
+#[test]
+fn completion_can_open_a_qualified_module_and_find_re_exports() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::write(root.join("Helper.arem"), "pub let answer = 42\n").unwrap();
+    fs::write(root.join("Facade.arem"), "open public Helper\n").unwrap();
+    let uri = uri(&root.join("Scratch.arem"));
+    let mut client = Client::new();
+    let source = "let result = Facade.an";
+    client.open(&uri, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "Facade.an");
+    assert_eq!(items[0]["textEdit"]["newText"], "answer");
+    assert_eq!(
+        items[0]["additionalTextEdits"][0]["newText"],
+        "open Facade (answer)\n"
+    );
+    let source = "let result = ident";
+    replace(&mut client, &uri, 2, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "= ident");
+    assert_eq!(items[0]["label"], "identity");
+    assert_eq!(
+        items[0]["additionalTextEdits"][0]["newText"],
+        "open Core.Function (identity)\n"
+    );
     client.close();
 }
 

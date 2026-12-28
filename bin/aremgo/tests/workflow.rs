@@ -415,6 +415,19 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
         )
         .unwrap();
     assert!(completions.iter().any(|item| item.name == "message"));
+    let modules = editor.importable_modules(&Default::default());
+    let middle = modules
+        .iter()
+        .find(|module| module.name == ["Middle", "Text"])
+        .unwrap();
+    assert!(
+        !modules
+            .iter()
+            .any(|module| module.name.first().is_some_and(|name| name == "Leaf"))
+    );
+    let exported = editor.module_values(&Default::default(), middle, "mes");
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported[0].name, "message");
     assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
     write(&app, "src/Main.arem", &format!("open Leaf.Text\n{source}"));
     let error = aremgo(&app, &["check"]);

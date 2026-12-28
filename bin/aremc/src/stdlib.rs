@@ -119,28 +119,27 @@ pub(crate) const IO_TYPE: &str = "Core.IO.IO";
 include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 
 mod files;
+pub(crate) use files::source_files_in;
 pub use files::{BUNDLED_TIERS, source_files};
 
 pub fn find(name: &[String]) -> Option<&'static CoreModule> {
-    CORE_MODULES
-        .iter()
-        .chain(ALLOC_MODULES)
-        .chain(STD_MODULES)
-        .chain(TEST_MODULES)
-        .find(|module| {
-            name.iter()
-                .map(String::as_str)
-                .eq(module.name.iter().copied())
-        })
+    modules().find(|module| {
+        name.iter()
+            .map(String::as_str)
+            .eq(module.name.iter().copied())
+    })
 }
 
 pub(crate) fn by_path(path: &Path) -> Option<&'static CoreModule> {
+    modules().find(|module| path == Path::new(module.path))
+}
+
+pub(crate) fn modules() -> impl Iterator<Item = &'static CoreModule> {
     CORE_MODULES
         .iter()
         .chain(ALLOC_MODULES)
         .chain(STD_MODULES)
         .chain(TEST_MODULES)
-        .find(|module| path == Path::new(module.path))
 }
 
 #[cfg(test)]

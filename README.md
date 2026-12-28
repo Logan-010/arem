@@ -92,8 +92,11 @@ the program's tokens.
 
 Install with `cargo install --path bin/aremlsp --locked` and configure your LSP
 client to run `aremlsp` over standard input/output for `.arem` files. It
-completes in-scope names, qualified module members, types, and record fields,
-shows inferred types on hover, and jumps to declarations. Diagnostics check
+completes module paths in `open`, in-scope names, qualified members, types, and
+record fields. Typing a prefix in an expression also suggests public functions
+and values from project modules, cached dependencies, and the bundled library.
+Accepting one adds a selective `open` when needed. The server shows inferred
+types on hover and jumps to declarations. Diagnostics check
 unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
 
 For Aremgo projects, the server uses `Aremgo.toml` and `Aremgo.lock` and runs

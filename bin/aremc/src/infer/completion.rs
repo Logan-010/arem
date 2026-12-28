@@ -21,23 +21,88 @@ pub struct Completion {
     pub detail: Option<String>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum CompletionSite {
+    #[default]
+    Unknown,
+    Value,
+    Type,
+    Field,
+}
+
+#[derive(Default)]
+pub struct CompletionScope {
+    pub items: Vec<Completion>,
+    pub site: CompletionSite,
+    /// The current top-level item, and the end of the preceding item.
+    pub declaration: Option<(usize, usize)>,
+    pub opened: BTreeSet<Vec<String>>,
+}
+
 pub(super) struct CompletionQuery {
     entry: PathBuf,
     probe: Span,
-    items: Vec<Completion>,
+    scope: CompletionScope,
 }
 
-pub(crate) fn complete_project(project: &Project, probe: Span) -> Vec<Completion> {
+pub(crate) fn complete_project(project: &Project, probe: Span) -> CompletionScope {
+    let mut scope = CompletionScope::default();
+    let mut previous_end = 0;
+    for item in &project.modules[&project.entry].syntax.items {
+        if item.span().end >= probe.end {
+            scope.declaration = Some((item.span().start, previous_end));
+            break;
+        }
+        if let Item::Open {
+            rust: false, path, ..
+        } = item
+        {
+            scope.opened.insert(path.clone());
+        }
+        previous_end = item.span().end;
+    }
     let mut inferencer = Inferencer {
         completion: Some(CompletionQuery {
             entry: project.entry.clone(),
             probe,
-            items: Vec::new(),
+            scope,
         }),
         ..Inferencer::default()
     };
     let _ = inferencer.project(project, false);
-    inferencer.completion.unwrap().items
+    inferencer.completion.unwrap().scope
+}
+
+pub(crate) fn complete_exports(
+    project: &Project,
+    prefix: &str,
+) -> Result<Vec<Completion>, ProjectError> {
+    let mut inferencer = Inferencer::default();
+    let (_, exports) = inferencer.project_with_exports(project, false)?;
+    Ok(exports[&project.entry]
+        .iter()
+        .filter(|(name, scheme)| name.starts_with(prefix) && scheme.constructor.is_none())
+        .map(|(name, scheme)| {
+            let ty = inferencer.resolve(&scheme.ty);
+            Completion {
+                name: name.clone(),
+                kind: value_kind(scheme, &ty),
+                detail: Some(ty.to_string()),
+            }
+        })
+        .collect())
+}
+
+fn value_kind(scheme: &Scheme, ty: &Type) -> CompletionKind {
+    if scheme.constructor.is_some() {
+        CompletionKind::Constructor
+    } else if matches!(ty, Type::Function(..))
+        || matches!(ty, Type::Named { name, .. } if name == "FnOnce")
+    {
+        CompletionKind::Function
+    } else {
+        CompletionKind::Value
+    }
 }
 
 type Candidates = BTreeMap<String, (CompletionKind, Option<String>)>;
@@ -80,8 +145,15 @@ impl Inferencer {
             })
     }
 
-    fn finish_completion(&mut self, items: Candidates, span: Span) -> Result<Type, Diagnostic> {
-        self.completion.as_mut().unwrap().items = items
+    fn finish_completion(
+        &mut self,
+        items: Candidates,
+        site: CompletionSite,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        let scope = &mut self.completion.as_mut().unwrap().scope;
+        scope.site = site;
+        scope.items = items
             .into_iter()
             .map(|(name, (kind, detail))| Completion { name, kind, detail })
             .collect();
@@ -109,23 +181,16 @@ impl Inferencer {
         }
         for (name, scheme) in environment {
             let ty = self.resolve(&scheme.ty);
-            let kind = if scheme.constructor.is_some() {
-                CompletionKind::Constructor
-            } else if matches!(ty, Type::Function(..))
-                || matches!(&ty, Type::Named { name, .. } if name == "FnOnce")
-            {
-                CompletionKind::Function
-            } else {
-                CompletionKind::Value
-            };
-            add(&mut items, name, &prefix, kind, || Some(ty.to_string()));
+            add(&mut items, name, &prefix, value_kind(scheme, &ty), || {
+                Some(ty.to_string())
+            });
         }
         for name in self.macros.keys() {
             add(&mut items, name, &prefix, CompletionKind::Function, || {
                 Some("foreign macro".into())
             });
         }
-        self.finish_completion(items, span)
+        self.finish_completion(items, CompletionSite::Value, span)
     }
 
     pub(super) fn complete_type(
@@ -154,7 +219,7 @@ impl Inferencer {
                 );
             }
         }
-        self.finish_completion(items, span)
+        self.finish_completion(items, CompletionSite::Type, span)
     }
 
     pub(super) fn complete_field(
@@ -174,7 +239,11 @@ impl Inferencer {
             {
                 return self.complete_value(environment, &path, expression.span);
             }
+            if !(1..path.len()).any(|length| environment.contains_key(&path[..length].join("."))) {
+                return self.complete_value(environment, &path, expression.span);
+            }
         }
+        self.completion.as_mut().unwrap().scope.site = CompletionSite::Field;
         let subject = self.expression(environment, value, annotations)?;
         let resolved = self.resolve(&subject);
         let mut inner = &resolved;
@@ -194,6 +263,6 @@ impl Inferencer {
                 }
             }
         }
-        self.finish_completion(items, expression.span)
+        self.finish_completion(items, CompletionSite::Field, expression.span)
     }
 }

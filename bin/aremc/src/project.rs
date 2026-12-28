@@ -247,9 +247,21 @@ pub fn complete_sources(
     sources: Sources<'_>,
     probe: Span,
 ) -> Result<Vec<crate::infer::Completion>, ProjectError> {
+    completion_scope(entry, sources, probe).map(|scope| scope.items)
+}
+
+/// Include the import context and insertion location for clients that add imports.
+pub fn completion_scope(
+    entry: &Path,
+    sources: Sources<'_>,
+    probe: Span,
+) -> Result<crate::infer::CompletionScope, ProjectError> {
     let project = load_sources_through(entry, sources, Some(probe.end))?;
     Ok(crate::infer::complete_project(&project, probe))
 }
+
+mod completion;
+pub use completion::{ImportableModule, importable_modules};
 
 /// Check a bundled Core module and its dependencies under their canonical names,
 /// without reading project sources or requiring a standard-library installation.
@@ -265,6 +277,16 @@ pub fn check_core(name: &[String]) -> Result<CheckedProject, ProjectError> {
 
 /// Check a bundled library module under its canonical identity.
 pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
+    let project = load_bundled(name)?;
+    let modules = crate::infer::check_project(&project, true)?;
+    Ok(CheckedProject {
+        project,
+        modules,
+        check_main: true,
+    })
+}
+
+fn load_bundled(name: &[String]) -> Result<Project, ProjectError> {
     let core = crate::stdlib::find(name).ok_or_else(|| {
         file_error(
             Path::new(&name.join(".")),
@@ -281,17 +303,11 @@ pub fn check_bundled(name: &[String]) -> Result<CheckedProject, ProjectError> {
         in_memory: true,
     };
     loader.load_module(&entry)?;
-    let project = Project {
+    Ok(Project {
         source_root: loader.root,
         entry,
         modules: loader.modules,
         order: loader.order,
-    };
-    let modules = crate::infer::check_project(&project, true)?;
-    Ok(CheckedProject {
-        project,
-        modules,
-        check_main: true,
     })
 }
 

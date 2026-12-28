@@ -6,7 +6,7 @@ use std::process::Command;
 use aremc::diagnostic::Diagnostic;
 use aremc::executable::RustCheck;
 use aremc::lexer::Span;
-use aremc::project::{CheckedProject, ProjectError, Sources, check_sources};
+use aremc::project::{CheckedProject, ImportableModule, ProjectError, Sources, check_sources};
 use serde::Deserialize;
 
 use crate::dependencies::{Resolution, source_root};
@@ -29,14 +29,24 @@ struct EditorPackage {
 impl DocumentProject {
     /// Use Aremgo's normal manifest and pins without fetching or changing them.
     pub fn load(entry: &Path) -> std::result::Result<Self, ProjectError> {
-        let package = Self::package(entry)?;
+        let package = Self::package(entry, true)?;
         Ok(Self {
             entry: entry.to_owned(),
             package,
         })
     }
 
-    fn package(entry: &Path) -> std::result::Result<Option<EditorPackage>, ProjectError> {
+    pub fn for_completion(entry: &Path) -> Self {
+        Self {
+            entry: entry.into(),
+            package: Self::package(entry, false).ok().flatten(),
+        }
+    }
+
+    fn package(
+        entry: &Path,
+        require_dependencies: bool,
+    ) -> std::result::Result<Option<EditorPackage>, ProjectError> {
         let parent = entry.parent().unwrap_or(entry);
         let Some(root) =
             crate::manifest::find_project(parent).map_err(|error| project_error(entry, error))?
@@ -54,14 +64,15 @@ impl DocumentProject {
         let manifest = Manifest::load(&root).map_err(config_error)?;
         let mut resolution = Resolution::load(&root).map_err(config_error)?;
         resolution.cached_only = true;
-        resolution
-            .resolve(
-                &root,
-                source.clone(),
-                &manifest,
-                &root.join("target/aremgo/git"),
-            )
-            .map_err(config_error)?;
+        let resolved = resolution.resolve(
+            &root,
+            source.clone(),
+            &manifest,
+            &root.join("target/aremgo/git"),
+        );
+        if require_dependencies {
+            resolved.map_err(config_error)?;
+        }
         Ok(Some(EditorPackage {
             root,
             source,
@@ -100,6 +111,30 @@ impl DocumentProject {
         probe: Span,
     ) -> std::result::Result<Vec<aremc::infer::Completion>, ProjectError> {
         aremc::project::complete_sources(&self.entry, self.sources(overlays), probe)
+    }
+
+    pub fn completion_scope(
+        &self,
+        overlays: &BTreeMap<PathBuf, String>,
+        probe: Span,
+    ) -> std::result::Result<aremc::infer::CompletionScope, ProjectError> {
+        aremc::project::completion_scope(&self.entry, self.sources(overlays), probe)
+    }
+
+    pub fn importable_modules(
+        &self,
+        overlays: &BTreeMap<PathBuf, String>,
+    ) -> Vec<ImportableModule> {
+        aremc::project::importable_modules(&self.entry, self.sources(overlays))
+    }
+
+    pub fn module_values(
+        &self,
+        overlays: &BTreeMap<PathBuf, String>,
+        module: &ImportableModule,
+        prefix: &str,
+    ) -> Vec<aremc::infer::Completion> {
+        module.values(&self.entry, self.sources(overlays), prefix)
     }
 }
 
