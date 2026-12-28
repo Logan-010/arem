@@ -9,9 +9,9 @@ pub(super) fn key_from_bytes<C: KeyInit>(raw: Vec<u8>) -> io::Result<C> {
 }
 
 pub(super) fn generate_key<C: KeyInit>() -> io::Result<C> {
-    let mut raw = Zeroizing::new(::aead::Key::<C>::default());
+    let mut raw = Zeroizing::new(vec![0; C::key_size()]);
     ::getrandom::fill(raw.as_mut_slice()).map_err(io::Error::other)?;
-    Ok(C::new(&raw))
+    key_from_bytes(std::mem::take(&mut *raw))
 }
 
 pub(super) fn encrypt<C: Aead>(key: &C, plaintext: Vec<u8>, aad: Vec<u8>) -> io::Result<Vec<u8>> {

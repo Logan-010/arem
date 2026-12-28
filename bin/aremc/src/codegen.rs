@@ -205,6 +205,9 @@ pub(crate) fn bundled_foreign_call(
             | "Std/Crypto/Aead/AES/GCMSIV.arem"
             | "Std/Crypto/Aead/ChaCha.arem",
         ) => Some(include_str!("../../../Arem/Std/ffi/aead.rs")),
+        Some("Std/Crypto/Aead/XChaCha.arem") => {
+            Some(include_str!("../../../Arem/Std/ffi/xchacha.rs"))
+        }
         Some("Std/Crypto/Ecc/X25519.arem") => Some(include_str!("../../../Arem/Std/ffi/x25519.rs")),
         Some("Std/Crypto/Kem/MlKem.arem") => Some(include_str!("../../../Arem/Std/ffi/ml_kem.rs")),
         Some("Std/Crypto/PwHash/Argon2.arem") => {
@@ -217,13 +220,14 @@ pub(crate) fn bundled_foreign_call(
         _ => None,
     };
     if let (Some(source), Some(function)) = (source, path.strip_prefix("__arem::")) {
-        let shared = if matches!(
-            module,
-            Some("Std/Archive/Tar.arem" | "Std/Archive/Zip.arem")
-        ) {
-            include_str!("../../../Arem/Std/ffi/archive.rs")
-        } else {
-            ""
+        let shared = match module {
+            Some("Std/Archive/Tar.arem" | "Std/Archive/Zip.arem") => {
+                include_str!("../../../Arem/Std/ffi/archive.rs")
+            }
+            Some("Std/Crypto/Aead/XChaCha.arem") => {
+                include_str!("../../../Arem/Std/ffi/aead.rs")
+            }
+            _ => "",
         };
         return Some(format!(
             "{{ #[allow(dead_code)] mod __bridge {{ {shared}\n{source}\n }} __bridge::{function}({inputs}) }}"

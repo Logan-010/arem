@@ -76,6 +76,20 @@ test argon2id_checks_passwords_and_rejects_excessive_cost =
     "$argon2id$v=19$m=65537,t=2,p=1$aaaaaaaaaaaaaaaaaaaaaa$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" in
   pure (assert_true (Core.Result.is_err (&over_budget)))
 
+-- Argon2 reference CLI: argon2 somesalt -id -v 13 -k 19456 -t 2 -p 1 -l 32 -r.
+test argon2id_raw_matches_the_reference_implementation =
+  let* password = from_utf8_text "password" in
+  let* salt = from_utf8_text "somesalt" in
+  let* hashed = Std.Crypto.PwHash.Argon2.hash_raw password salt in
+  let* encoded = encode (assert_ok hashed) in
+  pure (assert_true (encoded = "PL01amPyeUuxG7H0vIr5X+qHkZvWnHmGBGXFYvh8z2E="))
+
+test argon2id_raw_rejects_salt_shorter_than_eight_bytes =
+  let* password = from_utf8_text "password" in
+  let* salt = from_utf8_text "1234567" in
+  let* hashed = Std.Crypto.PwHash.Argon2.hash_raw password salt in
+  pure (assert_true (is_err (&hashed)))
+
 test x25519_agrees_and_rejects_a_noncontributory_peer =
   let* first = Std.Crypto.Ecc.X25519.generate () in
   let* second = Std.Crypto.Ecc.X25519.generate () in

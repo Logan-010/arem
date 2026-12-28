@@ -429,6 +429,8 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
   Argon2id, and AEAD bridges. Validate the package tests, generated Rust libraries,
   and an offline consumer using HTTP and async filesystem IO.
+- [x] Add XChaCha20-Poly1305 packed and detached operations and 32-byte
+  Argon2id raw hashing with a caller-provided salt.
 
 ### Callable signature cleanup and function combinators
 

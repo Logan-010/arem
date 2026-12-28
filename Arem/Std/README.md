@@ -29,8 +29,9 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Crypto.Ecc.Ed25519` | PEM key import, public key derivation, `sign`, strict `verify`, and raw signature import/export | `ed25519-dalek` |
 | `Std.Crypto.Ecc.X25519` | Key generation, wire public keys, and shared-secret agreement | `x25519-dalek` |
 | `Std.Crypto.Kem.MlKem` | ML-KEM-768 key generation, wire public keys, encapsulation, and decapsulation | `ml-kem` |
-| `Std.Crypto.PwHash.Argon2` | Argon2id PHC password hashing and verification | `argon2` |
+| `Std.Crypto.PwHash.Argon2` | Argon2id PHC password hashing and verification, plus caller-salted 32-byte raw hashing | `argon2` |
 | `Std.Crypto.Aead.AES.GCM`, `Std.Crypto.Aead.AES.GCMSIV`, `Std.Crypto.Aead.ChaCha` | Key generation/import and authenticated encryption with AES-256-GCM, AES-256-GCM-SIV, or ChaCha20-Poly1305 | RustCrypto AEAD crates |
+| `Std.Crypto.Aead.XChaCha` | XChaCha20-Poly1305 key generation/import, packed and detached encryption and decryption | `chacha20poly1305` |
 
 Open `Core.IO` to sequence the deferred actions. Fallible calls return `Result`
 with native errors or a documented Arem error type. Binary inputs use
@@ -126,11 +127,18 @@ drop; the PEM input is an ordinary `String`.
 
 The AEAD modules generate 256-bit keys from the host RNG or import exactly
 32 key bytes. Call `encrypt` with the key, plaintext, and associated data,
-in that order. The returned packet is a 12-byte random nonce followed by the
-ciphertext and 16-byte tag. Call `decrypt` with the same key and associated
-data. It returns `Err` on failed authentication. Keep algorithm and key
-selection in the enclosing protocol, and rotate randomly nonced keys before
-2³² encryptions.
+in that order. The returned packet is the random nonce followed by the
+ciphertext and 16-byte tag. The nonce is 24 bytes for XChaCha20-Poly1305
+and 12 bytes for the other algorithms. Call `decrypt` with the same key and
+associated data; it returns `Err` on failed authentication.
+
+`Std.Crypto.Aead.XChaCha.generate_nonce ()` supplies a random nonce for the
+detached API. `encrypt_detached key nonce plaintext aad` returns
+`(ciphertext, tag)`. `decrypt_detached key nonce ciphertext tag aad`
+authenticates before returning plaintext. Both accept exactly 24-byte
+nonces, and decryption requires a 16-byte tag. Never reuse a nonce with
+the same key. For the algorithms with 12-byte random nonces, rotate keys
+before 2³² encryptions.
 
 X25519 uses 32-byte wire public keys and rejects noncontributory peer keys.
 Authenticate peer keys and pass the agreed secret through the protocol's key
@@ -143,6 +151,10 @@ buffers.
 Argon2id `hash` returns a salted PHC string. `verify` returns `Ok false` for a
 mismatch and `Err` for malformed or unsupported hashes. It accepts version 19
 and caps verification at 64 MiB, six iterations, and four lanes.
+`hash_raw password salt` takes raw bytes for both arguments and returns exactly
+32 bytes, using Argon2id version 19, 19,456 KiB of memory, two iterations, and
+one lane. The salt must be at least eight bytes; use a fresh random 16-byte
+salt and store it separately when the result must be reproducible.
 
 ## Building the library
 

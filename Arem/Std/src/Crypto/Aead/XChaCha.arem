@@ -1,0 +1,38 @@
+unopen Core.Prelude
+
+open Alloc.Bytes (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+pub foreign type Key = rust "chacha20poly1305::XChaCha20Poly1305"
+
+(** Generate a fresh XChaCha20-Poly1305 key using the host's secure RNG. *)
+pub foreign generate_key : Unit -> IO<Result<Key, IoError>> = rust "__arem::generate_key"
+
+(** Import exactly 32 raw key bytes. *)
+pub foreign key_from_bytes : Vec<U8> -> IO<Result<Key, IoError>> = rust "__arem::key_from_bytes"
+
+(** Generate a fresh random 24-byte nonce for the detached API. *)
+pub foreign generate_nonce : Unit -> IO<Result<Vec<U8>, IoError>> = rust "__arem::generate_nonce"
+
+(** Encrypt plaintext with associated data. The packet is the random 24-byte
+    nonce, ciphertext, and 16-byte authentication tag, in that order. *)
+pub foreign encrypt : &Key -> Vec<U8> -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
+  rust "__arem::encrypt"
+
+(** Authenticate and decrypt a packet using the same associated data. *)
+pub foreign decrypt : &Key -> Vec<U8> -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
+  rust "__arem::decrypt"
+
+(** Take a key, 24-byte nonce, plaintext, and associated data. Return the
+    ciphertext and the separate 16-byte tag. Never reuse a nonce with the same key. *)
+pub foreign encrypt_detached : &Key -> Vec<U8> -> FnOnce<Vec<U8>,
+    FnOnce<Vec<U8>, IO<Result<Vec<U8> * Vec<U8>, IoError>>>> =
+  rust "__arem::encrypt_detached"
+
+(** Take a key, 24-byte nonce, ciphertext, 16-byte tag, and associated data.
+    Return the plaintext only if authentication succeeds. *)
+pub foreign decrypt_detached : &Key -> Vec<U8> -> FnOnce<Vec<U8>,
+    FnOnce<Vec<U8>, FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>>>> =
+  rust "__arem::decrypt_detached"

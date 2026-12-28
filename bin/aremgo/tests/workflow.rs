@@ -325,6 +325,20 @@ fn bundled_std_links_only_used_crates_without_a_cargo_cache() {
     write(
         app,
         "src/Main.arem",
+        "open Core.IO\nopen Std.IO (print_line_or_panic)\n\
+         open Std.Crypto.Aead.XChaCha (generate_key)\nopen Test (assert_ok)\n\
+         let main = let* result = generate_key () in let _ = assert_ok result in \
+         print_line_or_panic \"xchacha linked\"\n",
+    );
+    assert_eq!(run(), "xchacha linked\n");
+    assert_eq!(
+        dependencies().keys().collect::<Vec<_>>(),
+        vec!["aead", "chacha20poly1305", "getrandom", "zeroize"]
+    );
+
+    write(
+        app,
+        "src/Main.arem",
         &format!("{imports}let main = pure ()\n"),
     );
     assert_eq!(run(), "");

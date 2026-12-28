@@ -1,2 +1,2 @@
-(** Authenticated encryption: AES.GCM, AES.GCMSIV, and ChaCha. *)
+(** Authenticated encryption: AES.GCM, AES.GCMSIV, ChaCha, and XChaCha. *)
 unopen Core.Prelude

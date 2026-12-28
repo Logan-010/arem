@@ -8,6 +8,12 @@ open Std.IO (IoError)
 (** Hash a password with Argon2id and a fresh random salt; return a PHC string. *)
 pub foreign hash : Vec<U8> -> IO<Result<String, IoError>> = rust "__arem::hash"
 
+(** Hash password bytes with caller-provided salt bytes. Returns 32 raw bytes
+    using Argon2id v19, 19456 KiB of memory, two iterations, and one lane.
+    The salt must be at least eight bytes; use a fresh random 16-byte salt. *)
+pub foreign hash_raw : Vec<U8> -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
+  rust "__arem::hash_raw"
+
 (** Check a password against an Argon2id PHC string. Malformed or over-budget
     hashes return Err; a password mismatch returns Ok false. *)
 pub foreign verify : Vec<U8> -> FnOnce<String, IO<Result<Bool, IoError>>> =
