@@ -22,13 +22,13 @@
 ## AI Disclosure
 
 Arem utilized **heavy use** of AI in the development process. Specifically,
-`GPT 6.1 Sol`, or `Qwen3.8:27b` when usage limits ran out. **I** did not *write*
+`GPT 6.1 Sol`, `GPT 6.2 Sol`, or `Qwen3.8:27b` when usage limits ran out. **I** did not *write*
 most of the code in Arem. Hence, this project is not on
 [my portfolio](https://Logan-010.github.io/portfolio).
 
-Most if not all of my projects are written in part or in whole by myself (which
-is, hopefully human). I added this disclosure to responsibly admit that this was
-made by an LLM and to not stain my personal reputation as a developer.
+Most if not all of my projects are written in (most) part or in whole by myself
+(which is, hopefully human). I added this disclosure to responsibly admit that
+this was made by an LLM and to not stain my personal reputation as a developer.
 
 This language is mostly an experiment to see how well an LLM can write an entire
 language and tooling, along with being my personal "dream language".
@@ -170,11 +170,53 @@ graph share one generated Cargo manifest and must agree when they use the same
 key. Refer to the Rust crate name explicitly in Arem
 [foreign declarations](docs/ffi.md).
 
+Each command passes Cargo only dependencies referenced by its generated Rust.
+For example, importing `Std.IO` for printing adds no Cargo dependencies, and
+crates used only by tests are omitted from an executable build. Cargo still
+resolves the transitive dependencies of the selected crates. If a procedural
+macro expansion needs a crate that is not named in the generated Rust, mark
+that dependency with `arem-keep = true` in its dependency table.
+
 Commit `Aremgo.lock` for reproducible executable builds. It records the
-resolved Arem commits and Cargo's resolution. Successful commands reuse the
-pins and record any new resolution; a branch advancing upstream does not
+resolved Arem commits and separate Cargo graphs when build and test
+dependencies differ. Successful commands reuse the pins for their target and
+record its resolution; a branch advancing upstream does not
 change its pin. To resolve all dependencies afresh, remove `Aremgo.lock` and
 run a project command again.
+
+#### Workspaces
+
+Put an `Aremgo.toml` at the workspace root:
+
+```toml
+[workspace]
+members = ["apps/*", "libs/messages"]
+exclude = ["apps/old"]
+default-members = ["apps/hello"]
+```
+
+Each member has its own `[package]`, `src/`, and optional `tests/`. The root
+can also contain a `[package]`; otherwise it is a virtual root. From a
+member, commands default to that package. From the root they use
+`default-members` if set, otherwise the root package (or all members for a
+virtual root). For example:
+
+```sh
+aremgo check --workspace
+aremgo test -p messages -p hello
+aremgo run -p hello --release -- hello-argument
+```
+
+`run` and `vendor` require one selected package. Member dependency graphs
+are recorded in one root `Aremgo.lock`; members share the build directory and
+Git checkout cache under the root's `target/aremgo`. Cargo dependencies still
+follow the selected packages and targets.
+
+A package can import a sibling by declaring a relative Arem path dependency
+under `[dependencies]`, for example `Messages = { path = "../../libs/messages" }`.
+Then `open Messages.Greeting` loads the sibling's `src/Greeting.arem`.
+A member with `src/Main.arem` is executable; a member without it is a source
+library, and `check`, `build`, and `test` validate its source modules.
 
 #### Vendoring Rust dependencies
 
@@ -187,7 +229,7 @@ If your project adds its own Rust dependencies, run `aremgo vendor` to save the
 combined graph in `vendor/`. Cargo uses a single source replacement per
 registry or Git repository, so the project's vendor directory must cover both
 its own crates and any crates it uses from Std. `aremgo vendor` includes
-transitive registry and Rust Git dependencies.
+transitive registry and Rust Git dependencies for both the application and its tests.
 
 Cargo prints source-replacement settings to stdout. Save or merge them into
 the project's `.cargo/config.toml`. For a project without an existing config:
@@ -573,6 +615,41 @@ cargo build --release -p aremc        # -> target/release/aremc
 # Or a single packaged binary
 nix build .#aremc
 ```
+
+### Nix flake consumers
+
+`nix build .#tools` provides `aremc`, `aremgo`, `aremfmt`, `aremlsp`, and
+`aremdoc` together. You can also select them individually or use
+`nix develop .#arem` for a shell with the packaged tools and Rust.
+
+An application flake can use Arem as an input and build an installable
+executable:
+
+```nix
+{
+  inputs.arem.url = "github:Logan-010/arem";
+
+  outputs = { self, arem }:
+    let system = "x86_64-linux"; in {
+      packages.${system}.default = arem.lib.${system}.buildAremPackage {
+        pname = "hello"; # Name in the application's Aremgo.toml
+        version = "0.1.0";
+        src = ./.;
+      };
+      devShells.${system}.default = arem.devShells.${system}.arem;
+    };
+}
+```
+
+`nix build` installs the release binary at `result/bin/hello`. For a
+workspace, point `src` at its root and use `pname` (or `package` if the
+derivation name differs) to select the executable member. The builder
+runs offline: bundled Std crates are built from Arem's embedded snapshot;
+include the project's [Cargo vendor directory and config](#vendoring-rust-dependencies)
+for additional registry or Git Rust crates. Local path dependencies must be
+included in the build source.
+
+### Cargo installation
 
 To install it on your `PATH`, build the binary crate and copy the artifact:
 

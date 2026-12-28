@@ -5,6 +5,7 @@ pub mod dependencies;
 mod editor;
 pub mod manifest;
 pub mod stdlib_vendor;
+pub mod workspace;
 
 use std::fs;
 use std::io::Write;

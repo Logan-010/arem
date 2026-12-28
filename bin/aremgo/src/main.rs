@@ -8,13 +8,14 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
-use aremc::project::{Sources, check_library, check_sources};
-use aremgo::dependencies::{Resolution, source_root};
+use aremc::project::{Sources, check_library, check_source_library, check_sources};
+use aremgo::dependencies::{Resolution, RustUsage, source_root};
 use aremgo::manifest::{MANIFEST, Manifest, discover, valid_package_name};
+use aremgo::workspace::Workspace;
 use aremgo::{Result, atomic_write, canonical, cargo, read, stdlib_vendor};
 
-const USAGE: &str =
-    "usage: aremgo new <path> | check | build | run [-- <args>...] | test [-- <args>...] | vendor";
+const USAGE: &str = "usage: aremgo new <path> | <check|build|run|test|vendor> \
+    [-p <package> ... | --workspace] [--release] [-- <args>...]";
 
 fn main() -> ExitCode {
     match execute() {
@@ -39,16 +40,78 @@ fn execute() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(command @ ("check" | "build" | "run" | "test" | "vendor")) => {
-            let trailing: Vec<_> = args.collect();
-            let program_args = match (command, trailing.split_first()) {
-                (_, None) => &[][..],
-                ("run" | "test", Some((separator, args))) if separator == "--" => args,
-                _ => return Err(USAGE.into()),
+            let options = Options::parse(command, args)?;
+            let project = discover(&canonical(&env::current_dir()?)?)?;
+            let workspace = Workspace::find(&project)?;
+            let selected = if let Some(workspace) = &workspace {
+                workspace.select(&project, &options.packages, options.workspace)?
+            } else {
+                let manifest = Manifest::load(&project)?;
+                if options
+                    .packages
+                    .iter()
+                    .any(|name| name != &manifest.package.name)
+                {
+                    return Err(format!(
+                        "{}: no selected package named in this project",
+                        project.display()
+                    )
+                    .into());
+                }
+                vec![project]
             };
-            let root = discover(&canonical(&env::current_dir()?)?)?;
-            project_command(&root, command, program_args)
+            if matches!(command, "run" | "vendor") && selected.len() != 1 {
+                return Err(
+                    format!("aremgo {command} requires one package; select it with -p").into(),
+                );
+            }
+            for root in selected {
+                let status = project_command(&root, workspace.as_ref(), command, &options)?;
+                if status != ExitCode::SUCCESS {
+                    return Ok(status);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
         }
         _ => Err(USAGE.into()),
+    }
+}
+
+#[derive(Default)]
+struct Options {
+    packages: Vec<String>,
+    workspace: bool,
+    release: bool,
+    args: Vec<OsString>,
+}
+
+impl Options {
+    fn parse(command: &str, mut args: impl Iterator<Item = OsString>) -> Result<Self> {
+        let mut options = Self::default();
+        while let Some(arg) = args.next() {
+            let word = arg.to_str().ok_or(USAGE)?;
+            match word {
+                "--" if matches!(command, "run" | "test") => {
+                    options.args.extend(args);
+                    break;
+                }
+                "-p" | "--package" => {
+                    options.packages.push(
+                        args.next()
+                            .and_then(|arg| arg.into_string().ok())
+                            .filter(|name| valid_package_name(name))
+                            .ok_or(USAGE)?,
+                    );
+                }
+                "--workspace" => options.workspace = true,
+                "--release" if command != "vendor" => options.release = true,
+                _ => return Err(USAGE.into()),
+            }
+        }
+        if options.workspace && !options.packages.is_empty() {
+            return Err("--workspace cannot be combined with -p".into());
+        }
+        Ok(options)
     }
 }
 
@@ -83,8 +146,14 @@ fn scaffold(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<ExitCode> {
-    let state = make_directory(&make_directory(&root.join("target"))?.join("aremgo"))?;
+fn project_command(
+    root: &Path,
+    workspace: Option<&Workspace>,
+    command: &str,
+    options: &Options,
+) -> Result<ExitCode> {
+    let lock_root = workspace.map_or(root, |workspace| workspace.root.as_path());
+    let state = make_directory(&make_directory(&lock_root.join("target"))?.join("aremgo"))?;
     let lock = File::options()
         .create(true)
         .truncate(false)
@@ -100,7 +169,8 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
     let testing = command == "test";
     let vendoring = command == "vendor";
     let cache = make_directory(&state.join("git"))?;
-    let mut resolution = Resolution::load(root)?;
+    let mut resolution =
+        Resolution::load_member(lock_root, workspace.map(|_| manifest.package.name.as_str()))?;
     resolution.resolve(root, source.clone(), &manifest, &cache)?;
     let sources = Sources {
         source_root: Some(&source),
@@ -108,16 +178,25 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         bundle,
         ..Sources::default()
     };
-    let (integrations, mut uses_std) = if testing || vendoring {
-        integration_tests::compile(root, sources)?
+    let mut usage = RustUsage::default();
+    let integrations = if testing || vendoring {
+        integration_tests::compile(root, sources, &mut usage)?
     } else {
-        (Vec::new(), false)
+        Vec::new()
     };
     let entry = source.join("Main.arem");
+    let library = bundle.is_some() || !entry.try_exists()?;
+    if library && command == "run" {
+        return Err("cannot run a library project".into());
+    }
     let checked = if let Some(tier) = bundle {
         Some(check_library(&source, tier)?)
-    } else if (testing || vendoring) && !integrations.is_empty() && !entry.try_exists()? {
-        None
+    } else if library {
+        let checked = check_source_library(&source, sources)?;
+        if checked.is_none() && integrations.is_empty() {
+            return Err(format!("{}: no .arem sources in src", root.display()).into());
+        }
+        checked
     } else {
         let entry = canonical(&entry)?;
         if !entry.starts_with(&source) {
@@ -125,10 +204,36 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         }
         Some(check_sources(&entry, sources, true)?)
     };
-    uses_std |= checked
-        .as_ref()
-        .is_some_and(|checked| checked.project.uses_std());
-    let bundled_vendor = uses_std && bundle != Some("Std") && resolution.include_std()?;
+    let local_std = bundle == Some("Std");
+    let (file, lib, rust) = if testing || vendoring {
+        let rust = checked
+            .as_ref()
+            .filter(|_| testing || !local_std)
+            .map(|checked| aremc::executable::emit_rust_tests(checked, &source))
+            .transpose()?
+            .unwrap_or_default();
+        ("unit_tests.rs", Some("src/unit_tests.rs"), rust)
+    } else {
+        let checked = checked.as_ref().expect("builds have an entry module");
+        if library {
+            (
+                "library.rs",
+                Some("src/library.rs"),
+                aremc::executable::emit_rust_check(checked)?,
+            )
+        } else {
+            ("main.rs", None, aremc::executable::emit_rust_main(checked)?)
+        }
+    };
+    if let Some(checked) = &checked {
+        let project = &checked.project;
+        usage.observe(&rust, project.uses_std());
+        if vendoring && !local_std {
+            let entry = aremc::executable::emit_rust_check(checked)?;
+            usage.observe(&entry, project.uses_std());
+        }
+    }
+    let dependencies = resolution.rust_dependencies(&usage, local_std, vendoring && local_std)?;
     if vendoring {
         // Cargo vendor works from a manifest and lockfile; it need not build Rust.
         let staging = tempfile::tempdir_in(&state)?;
@@ -137,52 +242,38 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         cargo::write_manifest(
             &cargo_manifest,
             &manifest.package,
-            &resolution.rust,
+            &dependencies.crates,
             Some("lib.rs"),
             &[] as &[()],
         )?;
         atomic_write(&staging.path().join("lib.rs"), "")?;
         let mut cargo = cargo::vendor(root, &cargo_manifest);
-        if bundled_vendor {
+        if dependencies.bundled_vendor {
             let lock = stdlib_vendor::configure(&mut cargo, &state)?;
             cargo.arg("--respect-source-config");
             cargo::seed_lock(&cargo_lock, &lock)?;
         } else {
-            cargo::seed_lock(&cargo_lock, &resolution.cargo_lock)?;
+            cargo::seed_lock(&cargo_lock, resolution.cargo_lock_for(false))?;
         }
         let status = cargo.status()?;
         if status.success() {
-            resolution.save(root, read(&cargo_lock)?)?;
+            resolution.save(lock_root, read(&cargo_lock)?)?;
         }
         return Ok(exit_code(status));
     }
-    let (file, lib, rust) = if testing {
-        let rust = checked
-            .as_ref()
-            .map(|checked| aremc::executable::emit_rust_tests(checked, &source))
-            .transpose()?
-            .unwrap_or_default();
-        ("unit_tests.rs", Some("src/unit_tests.rs"), rust)
-    } else {
-        let checked = checked.as_ref().expect("builds have an entry module");
-        if bundle.is_some() {
-            (
-                "library.rs",
-                Some("src/library.rs"),
-                aremc::executable::emit_rust_check(checked)?,
-            )
-        } else {
-            ("main.rs", None, aremc::executable::emit_rust_bin(checked)?)
-        }
-    };
 
-    let generated = make_directory(&state.join("cargo"))?;
+    let member_state = if workspace.is_some() {
+        make_directory(&make_directory(&state.join("members"))?.join(&manifest.package.name))?
+    } else {
+        state.clone()
+    };
+    let generated = make_directory(&member_state.join("cargo"))?;
     let generated_source = make_directory(&generated.join("src"))?;
     let cargo_manifest = generated.join("Cargo.toml");
     cargo::write_manifest(
         &cargo_manifest,
         &manifest.package,
-        &resolution.rust,
+        &dependencies.crates,
         lib,
         &integrations
             .iter()
@@ -203,14 +294,17 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         &cargo_manifest,
         &state.join("build"),
     );
-    if bundled_vendor {
+    if options.release {
+        cargo.arg("--release");
+    }
+    if dependencies.bundled_vendor {
         let lock = stdlib_vendor::configure(&mut cargo, &state)?;
         cargo::seed_lock(&cargo_lock, &lock)?;
     } else {
-        if bundle == Some("Std") {
+        if local_std {
             cargo.arg("--offline");
         }
-        cargo::seed_lock(&cargo_lock, &resolution.cargo_lock)?;
+        cargo::seed_lock(&cargo_lock, resolution.cargo_lock_for(testing))?;
     }
     if testing {
         cargo.arg("--no-run");
@@ -232,7 +326,11 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
     if !status.success() {
         return Ok(exit_code(status));
     }
-    resolution.save(root, read(&cargo_lock)?)?;
+    // Std's committed lock pins the complete distribution snapshot. Only `vendor`
+    // updates it; this build/test target's pruned Cargo lock lives under target/.
+    if !local_std {
+        resolution.save_lock(lock_root, read(&cargo_lock)?, testing)?;
+    }
     if execute && executables.is_empty() {
         return Err("Cargo did not report the built executable".into());
     }
@@ -259,7 +357,7 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         for (path, executable) in executables {
             eprintln!("     Running {}", path.display());
             let status = Command::new(&executable)
-                .args(args)
+                .args(&options.args)
                 .current_dir(root)
                 .status()
                 .map_err(|error| format!("cannot run {}: {error}", path.display()))?;
@@ -269,7 +367,7 @@ fn project_command(root: &Path, command: &str, args: &[OsString]) -> Result<Exit
         }
     } else if let Some(executable) = executables.first() {
         let mut child = Command::new(executable)
-            .args(args)
+            .args(&options.args)
             .current_dir(root)
             .spawn()
             .map_err(|error| format!("cannot run {}: {error}", executable.display()))?;

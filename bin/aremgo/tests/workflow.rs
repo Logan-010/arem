@@ -267,8 +267,244 @@ fn std_project_vendors_rust_dependencies_for_an_offline_build_and_test() {
     };
     let lock = fs::read(project.join("Aremgo.lock")).unwrap();
     succeeds(offline("build"));
+    assert!(
+        !fs::read_to_string(project.join("target/aremgo/cargo/Cargo.toml"))
+            .unwrap()
+            .contains("std-helper")
+    );
     assert!(succeeds(offline("test")).contains("test uses_vendored_rust ... ok"));
     assert_eq!(fs::read(project.join("Aremgo.lock")).unwrap(), lock);
+}
+
+#[test]
+fn bundled_std_links_only_used_crates_without_a_cargo_cache() {
+    let temporary = tempfile::tempdir().unwrap();
+    let app = temporary.path();
+    write(app, "Aremgo.toml", "[package]\nname = 'app'\n");
+    let imports = "open Core.IO (pure)\nopen Std.IO (print_line_or_panic)\n\
+                   open Std.Regexp (compile)\nopen Std.Crypto.Hash.Sha2\n";
+    let run = || {
+        succeeds(
+            Command::new(env!("CARGO_BIN_EXE_aremgo"))
+                .current_dir(app)
+                .env("CARGO_NET_OFFLINE", "true")
+                .env("CARGO_HOME", app.join("empty-cargo-home"))
+                .arg("run")
+                .output()
+                .unwrap(),
+        )
+    };
+    let dependencies = || {
+        let manifest = fs::read_to_string(app.join("target/aremgo/cargo/Cargo.toml")).unwrap();
+        toml::from_str::<toml::Table>(&manifest).unwrap()["dependencies"]
+            .as_table()
+            .unwrap()
+            .clone()
+    };
+    write(
+        app,
+        "src/Main.arem",
+        &format!("{imports}let main = print_line_or_panic \"hello\"\n"),
+    );
+    assert_eq!(run(), "hello\n");
+    assert!(dependencies().is_empty());
+
+    write(
+        app,
+        "src/Main.arem",
+        &format!(
+            "{imports}let main = let* _ = compile \"^hello$\" in print_line_or_panic \"regex linked\"\n"
+        ),
+    );
+    assert_eq!(run(), "regex linked\n");
+    assert_eq!(dependencies().keys().collect::<Vec<_>>(), vec!["regex"]);
+    let lock = fs::read_to_string(app.join("Aremgo.lock")).unwrap();
+    assert!(lock.contains("name = \"regex\""));
+    assert!(!lock.contains("name = \"sha2\""));
+
+    write(
+        app,
+        "src/Main.arem",
+        &format!("{imports}let main = pure ()\n"),
+    );
+    assert_eq!(run(), "");
+    assert!(dependencies().is_empty());
+    assert!(
+        !fs::read_to_string(app.join("Aremgo.lock"))
+            .unwrap()
+            .contains("name = \"regex\"")
+    );
+}
+
+#[test]
+fn cargo_targets_select_their_own_rust_dependencies() {
+    let temporary = tempfile::tempdir().unwrap();
+    let app = temporary.path();
+    write(
+        app,
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[rust-dependencies]\n\
+         missing = { path = 'does-not-exist' }\n\
+         test-helper = { package = 'helper', path = 'helper' }\n",
+    );
+    write(
+        app,
+        "helper/Cargo.toml",
+        "[package]\nname = 'helper'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(app, "helper/src/lib.rs", "pub fn value() -> i32 { 42 }\n");
+    write(
+        app,
+        "src/Main.arem",
+        "open Core.IO (IO, pure)\nforeign test_value : Unit -> IO<I32> = rust \"test_helper::value\"\n\
+         let main = pure ()\n\
+         foreign pure macro assert = rust \"core::assert\"\n\
+         test links_a_unit_test_dependency = let* x = test_value () in pure (assert (x = 42) : Unit)\n",
+    );
+    let manifest_path = app.join("target/aremgo/cargo/Cargo.toml");
+    succeeds(aremgo(app, &["build"]));
+    assert!(
+        !fs::read_to_string(&manifest_path)
+            .unwrap()
+            .contains("test-helper")
+    );
+    succeeds(aremgo(app, &["test"]));
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains("test-helper"));
+    assert!(!manifest.contains("missing"));
+    let lock: toml::Table =
+        toml::from_str(&fs::read_to_string(app.join("Aremgo.lock")).unwrap()).unwrap();
+    assert!(!lock["cargo_lock"].as_str().unwrap().contains("helper"));
+    assert!(lock["test_cargo_lock"].as_str().unwrap().contains("helper"));
+    write(
+        app,
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[rust-dependencies]\n\
+         test-helper = { package = 'helper', path = 'helper', arem-keep = true }\n",
+    );
+    succeeds(aremgo(app, &["build"]));
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    assert!(manifest.contains("test-helper"));
+    assert!(!manifest.contains("arem-keep"));
+}
+
+#[test]
+fn workspace_selects_members_and_shares_build_state() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    write(
+        root,
+        "Aremgo.toml",
+        r#"
+[workspace]
+members = ["apps/*", "shared"]
+exclude = ["apps/ignored"]
+default-members = ["apps/first"]
+"#,
+    );
+    write(root, "apps/ignored/Aremgo.toml", "invalid manifest");
+    write(root, "shared/Aremgo.toml", "[package]\nname = 'shared'\n");
+    write(
+        root,
+        "shared/src/Message.arem",
+        "pub let greeting (_ : Unit) = \"workspace hello\"\n",
+    );
+    write(root, "shared/src/Checks.arem", "test library_unit = ()\n");
+    write(
+        root,
+        "apps/first/Aremgo.toml",
+        r#"
+[package]
+name = "first"
+[dependencies]
+Shared = { path = "../../shared" }
+"#,
+    );
+    write(
+        root,
+        "apps/first/src/Main.arem",
+        "open Shared.Message\nopen Std.Print (line_or_panic)\n\
+         let main = line_or_panic (greeting ())\n",
+    );
+    write(
+        root,
+        "apps/second/Aremgo.toml",
+        "[package]\nname = 'second'\n",
+    );
+    write(
+        root,
+        "apps/second/src/Main.arem",
+        "open Std.Print (line_or_panic)\nlet main = line_or_panic \"second\"\n",
+    );
+
+    assert_eq!(succeeds(aremgo(root, &["run"])), "workspace hello\n");
+    assert_eq!(
+        succeeds(aremgo(root, &["run", "-p", "second", "--release"])),
+        "second\n"
+    );
+    assert_eq!(
+        succeeds(aremgo(&root.join("apps/second/src"), &["run"])),
+        "second\n"
+    );
+    assert!(root.join("target/aremgo/build/release/second").is_file());
+    succeeds(aremgo(root, &["check", "--workspace"]));
+    let output = succeeds(aremgo(root, &["test", "--workspace"]));
+    assert!(output.contains("library_unit ... ok"), "{output}");
+    let lock: toml::Table =
+        toml::from_str(&fs::read_to_string(root.join("Aremgo.lock")).unwrap()).unwrap();
+    for (name, member) in [
+        ("first", "apps/first"),
+        ("second", "apps/second"),
+        ("shared", "shared"),
+    ] {
+        assert!(lock["members"].get(name).is_some());
+        assert!(!root.join(member).join("Aremgo.lock").exists());
+        assert!(!root.join(member).join("target").exists());
+    }
+    let entry = root
+        .join("apps/first/src/Main.arem")
+        .canonicalize()
+        .unwrap();
+    let editor = aremgo::DocumentProject::load(&entry).unwrap();
+    let modules = editor.importable_modules(&Default::default());
+    assert!(
+        modules
+            .iter()
+            .any(|module| module.name == ["Shared", "Message"])
+    );
+    let output = aremgo(root, &["run", "--workspace"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires one package"));
+}
+
+#[test]
+fn root_packages_and_workspace_default_members_are_distinct() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    write(
+        root,
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[workspace]\nmembers = ['other']\n",
+    );
+    write(
+        root,
+        "src/Main.arem",
+        "open Std.Print (line_or_panic)\nlet main = line_or_panic \"root\"\n",
+    );
+    write(root, "other/Aremgo.toml", "[package]\nname = 'other'\n");
+    write(
+        root,
+        "other/src/Main.arem",
+        "open Core.IO\nlet main = pure ()\n",
+    );
+    assert_eq!(succeeds(aremgo(root, &["run"])), "root\n");
+    assert!(root.join("target/aremgo/build/debug/app").is_file());
+    assert!(!root.join("target/aremgo/build/debug/other").exists());
+    let output = aremgo(root, &["build", "-p", "unknown"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no workspace package named `unknown`")
+    );
 }
 
 #[test]
@@ -388,7 +624,17 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
         stdout.contains("test imports_dependencies ... ok"),
         "{stdout}"
     );
-    assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
+    let after_test = fs::read_to_string(app.join("Aremgo.lock")).unwrap();
+    let before_lock: toml::Table = toml::from_str(&lock).unwrap();
+    let after_lock: toml::Table = toml::from_str(&after_test).unwrap();
+    assert_eq!(before_lock["cargo_lock"], after_lock["cargo_lock"]);
+    assert_eq!(before_lock["git"], after_lock["git"]);
+    assert!(
+        !after_lock["test_cargo_lock"]
+            .as_str()
+            .unwrap()
+            .contains("cli-helper")
+    );
     let entry = app.join("src/Main.arem").canonicalize().unwrap();
     let editor = aremgo::DocumentProject::load(&entry).unwrap();
     let checked = editor.check(&Default::default()).unwrap();
@@ -428,7 +674,10 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
     let exported = editor.module_values(&Default::default(), middle, "mes");
     assert_eq!(exported.len(), 1);
     assert_eq!(exported[0].name, "message");
-    assert_eq!(fs::read_to_string(app.join("Aremgo.lock")).unwrap(), lock);
+    assert_eq!(
+        fs::read_to_string(app.join("Aremgo.lock")).unwrap(),
+        after_test
+    );
     write(&app, "src/Main.arem", &format!("open Leaf.Text\n{source}"));
     let error = aremgo(&app, &["check"]);
     assert!(!error.status.success());
@@ -579,6 +828,12 @@ fn failures_keep_the_lock_and_propagate_cargo_and_program_status() {
         "[package]\nname = 'app'\n[rust-dependencies]\nthis-crate-does-not-exist = { path = 'missing' }\n",
     );
     write(&app, "missing/Cargo.toml", "invalid cargo manifest");
+    write(
+        &app,
+        "src/Main.arem",
+        "open Core.IO (IO)\nforeign use_missing : Unit -> IO<Unit> = rust \"this_crate_does_not_exist::run\"\n\
+         let main = use_missing ()\n",
+    );
     let error = aremgo(&app, &["build"]);
     assert_eq!(error.status.code(), Some(101), "{error:?}");
     assert_eq!(fs::read(&lock_path).unwrap(), lock);

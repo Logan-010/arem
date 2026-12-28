@@ -150,6 +150,9 @@ Std is an [Aremgo library project](../README.md). Its implemented modules live
 in `src/`. `aremgo check`, `build`, and `test` use Cargo offline in this project.
 Installed tools carry the vendor snapshot, so projects whose only Rust
 dependencies come from Std can build offline without a Cargo cache.
+Each target links only the crates referenced by its generated Rust. Local
+checks, builds, and tests use a pruned lock under `target/`; `aremgo vendor`
+updates the committed lock for the full Std snapshot.
 
 The Rust sources in `ffi/` adapt APIs that need Rust-only types, native futures,
 or mutable local buffers. The compiler embeds them only for matching bundled

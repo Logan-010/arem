@@ -62,9 +62,6 @@ impl Generator<'_> {
         {
             let definition = self.checked.entry().traits[&trait_name].clone();
             let path = definition.rust.as_ref().expect("foreign trait path");
-            // Rust validates every foreign implementation's bounds and
-            // associated types through the evidence struct, used or not;
-            // dropping it would accept declarations rustc would reject.
             let used_methods = definition
                 .rust_methods
                 .keys()
@@ -78,6 +75,14 @@ impl Generator<'_> {
                 })
                 .cloned()
                 .collect::<BTreeSet<_>>();
+            // Validate source declarations even when unused. Bundled Std is
+            // validated by its own build; consumers need only live adapters.
+            if used_methods.is_empty()
+                && crate::stdlib::by_path(&instance.module)
+                    .is_some_and(|module| module.name[0] == "Std")
+            {
+                continue;
+            }
             let mut rust_args = arguments
                 .iter()
                 .map(|ty| self.native(&instance.module, instance.span, ty))

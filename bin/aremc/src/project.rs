@@ -194,14 +194,43 @@ pub fn check_library(root: &Path, tier: &str) -> Result<CheckedProject, ProjectE
             "expected a library entry file inside src",
         ));
     }
-    let files = crate::stdlib::source_files(&root)
-        .map_err(|error| file_error(&root, format!("cannot list library sources: {error}")))?;
-    let mut loader = Loader {
-        sources: Sources {
+    check_library_files(
+        &root,
+        entry,
+        Sources {
             bundle: Some(tier),
             ..Sources::default()
         },
-        root: root.clone(),
+        library_files(&root)?,
+    )
+}
+
+/// Check all modules in a source library, which has no executable entry point.
+pub fn check_source_library(
+    root: &Path,
+    sources: Sources<'_>,
+) -> Result<Option<CheckedProject>, ProjectError> {
+    let files = library_files(root)?;
+    let Some(first) = files.first() else {
+        return Ok(None);
+    };
+    check_library_files(root, root.join(first), sources, files).map(Some)
+}
+
+fn library_files(root: &Path) -> Result<Vec<PathBuf>, ProjectError> {
+    crate::stdlib::source_files(root)
+        .map_err(|error| file_error(root, format!("cannot list library sources: {error}")))
+}
+
+fn check_library_files(
+    root: &Path,
+    entry: PathBuf,
+    sources: Sources<'_>,
+    files: Vec<PathBuf>,
+) -> Result<CheckedProject, ProjectError> {
+    let mut loader = Loader {
+        sources,
+        root: root.to_owned(),
         modules: BTreeMap::new(),
         order: Vec::new(),
         stack: Vec::new(),

@@ -38,33 +38,79 @@
           cargo = toolchain;
           rustc = toolchain;
         };
+
+        rawTools = naersk-lib.buildPackage {
+          pname = "arem";
+          src = pkgs.lib.cleanSourceWith {
+            src = ./.;
+            filter = path: type: pkgs.lib.cleanSourceFilter path type
+              && !(type == "directory" && baseNameOf path == "target");
+          };
+          cargoBuildOptions = opts: opts ++ [ "--workspace" ];
+        };
+
+        toolNames = [ "aremc" "aremgo" "aremfmt" "aremlsp" "aremdoc" ];
+        tools = pkgs.runCommand "arem-tools" {
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          meta.mainProgram = "aremgo";
+        } ''
+          mkdir -p "$out/bin"
+          for name in aremc aremfmt aremdoc; do
+            ln -s "${rawTools}/bin/$name" "$out/bin/$name"
+          done
+          for name in aremgo aremlsp; do
+            makeWrapper "${rawTools}/bin/$name" "$out/bin/$name" \
+              --prefix PATH : ${pkgs.lib.makeBinPath [ toolchain pkgs.stdenv.cc pkgs.git ]}
+          done
+        '';
+
+        # Run Aremgo offline. Its embedded Std vendor snapshot covers bundled
+        # dependencies; projects can supply more through their Cargo config.
+        buildAremPackage =
+          args@{
+            pname,
+            src,
+            package ? pname,
+            nativeBuildInputs ? [ ],
+            ...
+          }:
+          let
+            quotedPackage = pkgs.lib.escapeShellArg package;
+          in
+          pkgs.stdenv.mkDerivation ({
+            inherit pname src;
+            strictDeps = true;
+            buildPhase = ''
+              runHook preBuild
+              CARGO_NET_OFFLINE=true aremgo build --release -p ${quotedPackage}
+              runHook postBuild
+            '';
+            installPhase = ''
+              runHook preInstall
+              install -Dm755 "target/aremgo/build/release/"${quotedPackage} "$out/bin/"${quotedPackage}
+              runHook postInstall
+            '';
+            meta.mainProgram = package;
+          } // builtins.removeAttrs args [ "package" "nativeBuildInputs" ] // {
+            nativeBuildInputs = [ tools ] ++ nativeBuildInputs;
+          });
       in
       {
-        # Naersk passes the default option list into these functions so
-        # the package filter is appended without losing the defaults.
-        packages.aremc = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = opts: [ "-p" "aremc" ] ++ opts;
+        packages = pkgs.lib.genAttrs toolNames (name:
+          pkgs.runCommand name { meta.mainProgram = name; } ''
+            mkdir -p "$out/bin"
+            ln -s "${tools}/bin/${name}" "$out/bin/${name}"
+          ''
+        ) // {
+          inherit tools;
+          default = tools;
+          rustToolchain = toolchain;
         };
 
-        packages.aremgo = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = opts: [ "-p" "aremgo" ] ++ opts;
-        };
+        lib = { inherit buildAremPackage; };
 
-        packages.aremlsp = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = opts: [ "-p" "aremlsp" ] ++ opts;
-        };
-
-        packages.aremfmt = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = opts: [ "-p" "aremfmt" ] ++ opts;
-        };
-
-        packages.aremdoc = naersk-lib.buildPackage {
-          src = ./.;
-          cargoBuildOptions = opts: [ "-p" "aremdoc" ] ++ opts;
+        devShells.arem = pkgs.mkShell {
+          packages = [ tools toolchain pkgs.git ];
         };
 
         devShells.default = pkgs.mkShell {
@@ -73,8 +119,6 @@
             toolchain
             rust-analyzer
 
-            # Dependencies
-            
             # Development
             git
             gnumake

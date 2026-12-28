@@ -13,9 +13,24 @@ pub const MANIFEST: &str = "Aremgo.toml";
 pub struct Manifest {
     pub package: Package,
     #[serde(default)]
-    pub dependencies: BTreeMap<String, GitSpec>,
+    pub(crate) workspace: Option<crate::workspace::WorkspaceSpec>,
+    #[serde(default)]
+    pub dependencies: BTreeMap<String, Dependency>,
     #[serde(default, rename = "rust-dependencies")]
     pub rust_dependencies: BTreeMap<String, toml::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Dependency {
+    Git(GitSpec),
+    Path(PathSpec),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathSpec {
+    pub path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -120,8 +135,14 @@ impl Manifest {
                 )
                 .into());
             }
-            spec.validate()
-                .map_err(|error| format!("{}: dependency `{alias}`: {error}", path.display()))?;
+            let result = match spec {
+                Dependency::Git(spec) => spec.validate(),
+                Dependency::Path(spec) if spec.path.as_os_str().is_empty() => {
+                    Err("expected a nonempty path".into())
+                }
+                Dependency::Path(_) => Ok(()),
+            };
+            result.map_err(|error| format!("{}: dependency `{alias}`: {error}", path.display()))?;
         }
         Ok(manifest)
     }

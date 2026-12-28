@@ -45,8 +45,9 @@ Most modules in Arem's standard library are Rust crates/standard library ported
 to Arem via Arem's direct Rust FFI.
 
 Add registry or Git crates to `Std/Aremgo.toml` under `[rust-dependencies]`.
-`aremgo` automatically supplies those dependencies when a consumer reaches
-a Std module. The installed tools ship a vendor snapshot so consumers can build
+`aremgo` supplies only the crates referenced by a consumer's generated Rust.
+Opening a Std module alone does not add its crates. The installed tools ship
+a vendor snapshot so consumers can build
 offline. See [updating the snapshot](Std/README.md#updating-stds-vendored-rust-crates).
 
 Like Rust's `std` crate, the main entry point into the standard library.

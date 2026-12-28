@@ -5,6 +5,7 @@ use std::path::Path;
 use aremc::project::Sources;
 use serde::Serialize;
 
+use aremgo::dependencies::RustUsage;
 use aremgo::manifest::valid_package_name;
 use aremgo::{Result, canonical};
 
@@ -14,11 +15,15 @@ pub struct CargoTest {
     pub path: String,
 }
 
-pub fn compile(root: &Path, sources: Sources<'_>) -> Result<(Vec<(CargoTest, String)>, bool)> {
+pub fn compile(
+    root: &Path,
+    sources: Sources<'_>,
+    usage: &mut RustUsage,
+) -> Result<Vec<(CargoTest, String)>> {
     let path = root.join("tests");
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok((Vec::new(), false)),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("{}: {error}", path.display()).into()),
     };
     let tests_root = canonical(&path)?;
@@ -32,7 +37,6 @@ pub fn compile(root: &Path, sources: Sources<'_>) -> Result<(Vec<(CargoTest, Str
     let mut files = entries.collect::<std::io::Result<Vec<_>>>()?;
     files.sort_by_key(|entry| entry.file_name());
     let mut tests = Vec::new();
-    let mut uses_std = false;
     for file in files {
         let path = file.path();
         if path.extension().is_none_or(|extension| extension != "arem")
@@ -67,8 +71,8 @@ pub fn compile(root: &Path, sources: Sources<'_>) -> Result<(Vec<(CargoTest, Str
             },
             true,
         )?;
-        uses_std |= checked.project.uses_std();
         let rust = aremc::executable::emit_rust_integration_test(&checked)?;
+        usage.observe(&rust, checked.project.uses_std());
         tests.push((
             CargoTest {
                 name: name.into(),
@@ -77,5 +81,5 @@ pub fn compile(root: &Path, sources: Sources<'_>) -> Result<(Vec<(CargoTest, Str
             rust,
         ));
     }
-    Ok((tests, uses_std))
+    Ok(tests)
 }

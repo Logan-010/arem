@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{GitSpec, Manifest};
+use crate::manifest::{Dependency, GitSpec, Manifest};
 use crate::{Result, atomic_write, canonical};
 
 const LOCK: &str = "Aremgo.lock";
@@ -16,7 +16,19 @@ const LOCK: &str = "Aremgo.lock";
 pub(crate) struct Lockfile {
     version: u32,
     pub(crate) cargo_lock: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    test_cargo_lock: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    members: BTreeMap<String, CargoLocks>,
     git: Vec<Pin>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CargoLocks {
+    cargo_lock: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    test_cargo_lock: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -32,19 +44,66 @@ pub struct Resolution {
     selected: BTreeMap<GitSpec, String>,
     pub(crate) cached_only: bool,
     pub cargo_lock: String,
+    test_cargo_lock: Option<String>,
+    member: Option<String>,
+    members: BTreeMap<String, CargoLocks>,
     pub imports: BTreeMap<PathBuf, BTreeMap<String, PathBuf>>,
-    pub rust: BTreeMap<String, toml::Value>,
+    rust_packages: BTreeMap<PathBuf, RustPackage>,
+}
+
+struct RustPackage {
+    root: PathBuf,
+    dependencies: BTreeMap<String, toml::Value>,
+    checkout: Option<PathBuf>,
+}
+
+#[derive(Default)]
+pub struct RustUsage {
+    paths: BTreeSet<String>,
+    uses_std: bool,
+    unknown_paths: bool,
+}
+
+impl RustUsage {
+    pub fn observe(&mut self, rust: &str, uses_std: bool) {
+        if let Some(paths) = aremc::executable::rust_crate_paths(rust) {
+            self.paths.extend(paths);
+        } else {
+            // Leave invalid emitted Rust to rustc rather than masking its diagnostic.
+            self.unknown_paths = true;
+        }
+        self.uses_std |= uses_std;
+    }
+
+    fn references(&self, dependency: &str) -> bool {
+        self.unknown_paths || self.paths.contains(&dependency.replace('-', "_"))
+    }
+}
+
+pub struct RustDependencies {
+    pub crates: BTreeMap<String, toml::Value>,
+    pub bundled_vendor: bool,
 }
 
 impl Resolution {
     pub fn load(root: &Path) -> Result<Self> {
+        Self::load_member(root, None)
+    }
+
+    pub fn load_member(root: &Path, member: Option<&str>) -> Result<Self> {
+        let member = member.map(str::to_owned);
         let path = root.join(LOCK);
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(Self {
+                    member,
+                    ..Self::default()
+                });
+            }
             Err(error) => return Err(format!("{}: {error}", path.display()).into()),
         };
-        let lock: Lockfile =
+        let mut lock: Lockfile =
             toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         if lock.version != 1 {
             return Err(format!(
@@ -60,17 +119,58 @@ impl Resolution {
                 return Err(format!("{}: invalid or duplicate Git pin", path.display()).into());
             }
         }
+        let cargo = if let Some(name) = &member {
+            lock.members.remove(name).unwrap_or_default()
+        } else {
+            CargoLocks {
+                cargo_lock: lock.cargo_lock,
+                test_cargo_lock: lock.test_cargo_lock,
+            }
+        };
         Ok(Self {
             locked,
-            cargo_lock: lock.cargo_lock,
+            cargo_lock: cargo.cargo_lock,
+            test_cargo_lock: cargo.test_cargo_lock,
+            member,
+            members: lock.members,
             ..Self::default()
         })
     }
 
     pub fn save(self, root: &Path, cargo_lock: String) -> Result<()> {
+        self.save_lock(root, cargo_lock, false)
+    }
+
+    pub fn cargo_lock_for(&self, testing: bool) -> &str {
+        if testing || self.cargo_lock.is_empty() {
+            self.test_cargo_lock.as_deref().unwrap_or(&self.cargo_lock)
+        } else {
+            &self.cargo_lock
+        }
+    }
+
+    pub fn save_lock(mut self, root: &Path, cargo_lock: String, testing: bool) -> Result<()> {
+        if testing {
+            self.test_cargo_lock = (cargo_lock != self.cargo_lock).then_some(cargo_lock);
+        } else {
+            self.cargo_lock = cargo_lock;
+        }
+        if let Some(member) = self.member {
+            self.members.insert(
+                member,
+                CargoLocks {
+                    cargo_lock: std::mem::take(&mut self.cargo_lock),
+                    test_cargo_lock: self.test_cargo_lock.take(),
+                },
+            );
+            self.locked.append(&mut self.selected);
+            self.selected = self.locked;
+        }
         let lock = Lockfile {
             version: 1,
-            cargo_lock,
+            cargo_lock: self.cargo_lock,
+            test_cargo_lock: self.test_cargo_lock,
+            members: self.members,
             git: self
                 .selected
                 .into_iter()
@@ -114,15 +214,40 @@ impl Resolution {
             return Ok(());
         }
         stack.push(root.into());
-        self.merge_rust(root, manifest, Some(cache))?;
+        let checkout = root
+            .strip_prefix(cache)
+            .ok()
+            .and_then(|relative| relative.components().next())
+            .map(|part| cache.join(part));
+        self.rust_packages.insert(
+            source.clone(),
+            RustPackage {
+                root: root.to_owned(),
+                dependencies: manifest.rust_dependencies.clone(),
+                checkout: checkout.clone(),
+            },
+        );
         let mut imports = BTreeMap::new();
         for (alias, spec) in &manifest.dependencies {
-            let checkout = self
-                .checkout(spec, cache)
-                .map_err(|error| format!("{}: dependency `{alias}`: {error}", root.display()))?;
-            let dependency_source = source_root(&checkout)?;
+            let dependency = match spec {
+                Dependency::Git(spec) => self.checkout(spec, cache),
+                Dependency::Path(spec) => canonical(&root.join(&spec.path)),
+            }
+            .map_err(|error| format!("{}: dependency `{alias}`: {error}", root.display()))?;
+            if matches!(spec, Dependency::Path(_))
+                && checkout
+                    .as_ref()
+                    .is_some_and(|checkout| !dependency.starts_with(checkout))
+            {
+                return Err(format!(
+                    "{}: dependency `{alias}` leaves the Git checkout",
+                    root.display()
+                )
+                .into());
+            }
+            let dependency_source = source_root(&dependency)?;
             if !self.imports.contains_key(&dependency_source) {
-                let manifest = Manifest::load(&checkout)?;
+                let manifest = Manifest::load(&dependency)?;
                 if manifest.package.bundle.is_some() {
                     return Err(format!(
                         "dependency `{alias}` is already provided by the compiler"
@@ -130,7 +255,7 @@ impl Resolution {
                     .into());
                 }
                 self.visit(
-                    &checkout,
+                    &dependency,
                     dependency_source.clone(),
                     &manifest,
                     cache,
@@ -144,22 +269,64 @@ impl Resolution {
         Ok(())
     }
 
-    /// Whether the bundled directory source covers all declared Rust crates.
-    pub fn include_std(&mut self) -> Result<bool> {
-        let path = Path::new("bundled Std/Aremgo.toml");
-        let manifest = Manifest::parse(aremc::stdlib::STD_MANIFEST, path)?;
-        let std_only = !manifest.rust_dependencies.is_empty()
-            && self
-                .rust
-                .keys()
-                .all(|name| manifest.rust_dependencies.contains_key(name));
-        self.merge_rust(path, &manifest, None)?;
-        Ok(std_only)
+    pub fn rust_dependencies(
+        &self,
+        usage: &RustUsage,
+        local_std: bool,
+        vendor_snapshot: bool,
+    ) -> Result<RustDependencies> {
+        let mut crates = BTreeMap::new();
+        for package in self.rust_packages.values() {
+            package.merge(&mut crates, usage, vendor_snapshot)?;
+        }
+        let mut bundled_vendor = false;
+        if usage.uses_std && !local_std {
+            let path = PathBuf::from("bundled Std/Aremgo.toml");
+            let manifest = Manifest::parse(aremc::stdlib::STD_MANIFEST, &path)?;
+            let bundled = RustPackage {
+                root: path,
+                dependencies: manifest.rust_dependencies,
+                checkout: None,
+            };
+            bundled.merge(&mut crates, usage, false)?;
+            bundled_vendor = !crates.is_empty()
+                && crates.iter().all(|(name, specification)| {
+                    bundled.dependencies.get(name) == Some(specification)
+                });
+        }
+        Ok(RustDependencies {
+            crates,
+            bundled_vendor,
+        })
     }
+}
 
-    fn merge_rust(&mut self, root: &Path, manifest: &Manifest, cache: Option<&Path>) -> Result<()> {
-        for (name, dependency) in &manifest.rust_dependencies {
+impl RustPackage {
+    fn merge(
+        &self,
+        crates: &mut BTreeMap<String, toml::Value>,
+        usage: &RustUsage,
+        include_all: bool,
+    ) -> Result<()> {
+        let root = &self.root;
+        for (name, dependency) in &self.dependencies {
             let mut dependency = dependency.clone();
+            let keep = dependency
+                .as_table_mut()
+                .and_then(|table| table.remove("arem-keep"))
+                .map(|value| {
+                    value.as_bool().ok_or_else(|| {
+                        format!(
+                            "{}: Rust dependency `{name}` arem-keep must be a boolean",
+                            root.display()
+                        )
+                    })
+                })
+                .transpose()?
+                .unwrap_or(false);
+            if !include_all && !keep && !usage.references(name) {
+                continue;
+            }
             match &mut dependency {
                 toml::Value::String(_) => {}
                 toml::Value::Table(table) => {
@@ -168,7 +335,7 @@ impl Resolution {
                             "{}: Rust dependency `{name}` path must be a string", root.display()
                         ))?;
                         let absolute = canonical(&root.join(relative))?;
-                        if cache.is_some_and(|cache| root.starts_with(cache)) && !absolute.starts_with(root) {
+                        if self.checkout.as_ref().is_some_and(|checkout| !absolute.starts_with(checkout)) {
                             return Err(format!("{}: Rust dependency `{name}` path leaves the Git checkout", root.display()).into());
                         }
                         *path = toml::Value::String(absolute.to_str().ok_or("Rust dependency path must be UTF-8")?.into());
@@ -176,17 +343,19 @@ impl Resolution {
                 }
                 _ => return Err(format!("{}: Rust dependency `{name}` must be a version string or a Cargo dependency table", root.display()).into()),
             }
-            if let Some(previous) = self.rust.get(name) {
+            if let Some(previous) = crates.get(name) {
                 if previous != &dependency {
                     return Err(format!("{}: conflicting Rust dependency `{name}`; Arem packages must agree on the Cargo dependency declaration", root.display()).into());
                 }
             } else {
-                self.rust.insert(name.clone(), dependency);
+                crates.insert(name.clone(), dependency);
             }
         }
         Ok(())
     }
+}
 
+impl Resolution {
     fn checkout(&mut self, spec: &GitSpec, cache: &Path) -> Result<PathBuf> {
         let pin = self.selected.get(spec).or_else(|| self.locked.get(spec));
         if let Some(commit) = pin {

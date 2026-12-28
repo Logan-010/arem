@@ -13,6 +13,8 @@ user before treating a proposed syntax or semantic rule as settled.
 - [x] Verify Nix package builds. All five packages (`aremc`, `aremgo`,
   `aremdoc`, `aremfmt`, `aremlsp`) build with `nix build` after moving
   `cargoBuildOptions` to naersk's function form.
+- [x] Expose the packaged Arem tools and an offline downstream package builder
+  from the Fenix/Naersk flake.
 
 ## 1. Language design (requires user input)
 
@@ -602,6 +604,10 @@ does not enable no_std executable emission.
   offline Cargo builds.
 - [x] Ship Std's locked Rust vendor snapshot with installed tools and verify
   offline use from an empty Cargo cache.
+- [x] Select Cargo dependencies from emitted Rust for executables, tests, and
+  editor checks; keep Std's full distribution lock separate from target builds.
+- [x] Support Arem workspace members, package selection, local package imports,
+  and shared build state with per-member Cargo resolution.
 
 ## 6. Formatter (`aremfmt`)
 
