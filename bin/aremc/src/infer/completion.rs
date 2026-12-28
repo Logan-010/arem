@@ -19,6 +19,7 @@ pub struct Completion {
     pub name: String,
     pub kind: CompletionKind,
     pub detail: Option<String>,
+    pub definition: Option<SourceLocation>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub struct CompletionScope {
     /// The current top-level item, and the end of the preceding item.
     pub declaration: Option<(usize, usize)>,
     pub opened: BTreeSet<Vec<String>>,
+    /// Source snapshots for the definitions returned in `items`.
+    pub modules: BTreeMap<PathBuf, crate::project::SourceModule>,
 }
 
 pub(super) struct CompletionQuery {
@@ -88,6 +91,7 @@ pub(crate) fn complete_exports(
                 name: name.clone(),
                 kind: value_kind(scheme, &ty),
                 detail: Some(ty.to_string()),
+                definition: scheme.definition.clone(),
             }
         })
         .collect())
@@ -105,24 +109,36 @@ fn value_kind(scheme: &Scheme, ty: &Type) -> CompletionKind {
     }
 }
 
-type Candidates = BTreeMap<String, (CompletionKind, Option<String>)>;
+type Candidates = BTreeMap<String, Completion>;
 
 fn add(
     items: &mut Candidates,
     name: &str,
     prefix: &str,
     kind: CompletionKind,
+    definition: Option<&SourceLocation>,
     detail: impl FnOnce() -> Option<String>,
 ) {
     let Some(member) = name.strip_prefix(prefix) else {
         return;
     };
     if let Some((namespace, _)) = member.split_once('.') {
-        items
-            .entry(namespace.into())
-            .or_insert((CompletionKind::Module, None));
+        items.entry(namespace.into()).or_insert_with(|| Completion {
+            name: namespace.into(),
+            kind: CompletionKind::Module,
+            detail: None,
+            definition: None,
+        });
     } else {
-        items.insert(member.into(), (kind, detail()));
+        items.insert(
+            member.into(),
+            Completion {
+                name: member.into(),
+                kind,
+                detail: detail(),
+                definition: definition.cloned(),
+            },
+        );
     }
 }
 
@@ -153,10 +169,7 @@ impl Inferencer {
     ) -> Result<Type, Diagnostic> {
         let scope = &mut self.completion.as_mut().unwrap().scope;
         scope.site = site;
-        scope.items = items
-            .into_iter()
-            .map(|(name, (kind, detail))| Completion { name, kind, detail })
-            .collect();
+        scope.items = items.into_values().collect();
         Err(self.error(span, "editor completion probe"))
     }
 
@@ -169,26 +182,40 @@ impl Inferencer {
         let prefix = qualifier(path);
         let mut items = Candidates::new();
         for (spelling, trait_name) in &self.trait_scope {
-            for (name, ty) in &self.traits[trait_name].methods {
+            let definition = &self.traits[trait_name];
+            for (name, ty) in &definition.methods {
                 add(
                     &mut items,
                     &format!("{spelling}.{name}"),
                     &prefix,
                     CompletionKind::Method,
+                    self.trait_method_locations
+                        .get(trait_name)
+                        .and_then(|locations| locations.get(name)),
                     || Some(ty.to_string()),
                 );
             }
         }
         for (name, scheme) in environment {
             let ty = self.resolve(&scheme.ty);
-            add(&mut items, name, &prefix, value_kind(scheme, &ty), || {
-                Some(ty.to_string())
-            });
+            add(
+                &mut items,
+                name,
+                &prefix,
+                value_kind(scheme, &ty),
+                scheme.definition.as_ref(),
+                || Some(ty.to_string()),
+            );
         }
         for name in self.macros.keys() {
-            add(&mut items, name, &prefix, CompletionKind::Function, || {
-                Some("foreign macro".into())
-            });
+            add(
+                &mut items,
+                name,
+                &prefix,
+                CompletionKind::Function,
+                None,
+                || Some("foreign macro".into()),
+            );
         }
         self.finish_completion(items, CompletionSite::Value, span)
     }
@@ -201,12 +228,24 @@ impl Inferencer {
         let mut items = Candidates::new();
         let prefix = qualifier(path);
         for ty in crate::stdlib::BUILTIN_TYPES {
-            add(&mut items, ty.name, &prefix, CompletionKind::Type, || None);
+            add(
+                &mut items,
+                ty.name,
+                &prefix,
+                CompletionKind::Type,
+                None,
+                || None,
+            );
         }
         for (name, qualified) in &self.type_scope {
-            add(&mut items, name, &prefix, CompletionKind::Type, || {
-                Some(qualified.clone())
-            });
+            add(
+                &mut items,
+                name,
+                &prefix,
+                CompletionKind::Type,
+                None,
+                || Some(qualified.clone()),
+            );
         }
         for (spelling, trait_name) in &self.trait_scope {
             for name in self.traits[trait_name].associated.keys() {
@@ -215,6 +254,7 @@ impl Inferencer {
                     &format!("{spelling}.{name}"),
                     &prefix,
                     CompletionKind::Type,
+                    None,
                     || None,
                 );
             }
@@ -259,7 +299,14 @@ impl Inferencer {
         {
             for (field, ty) in self.record_fields(inner) {
                 if self.record_access(name, &field, expression.span).is_ok() {
-                    items.insert(field.name, (CompletionKind::Field, Some(ty.to_string())));
+                    add(
+                        &mut items,
+                        &field.name,
+                        "",
+                        CompletionKind::Field,
+                        None,
+                        || Some(ty.to_string()),
+                    );
                 }
             }
         }

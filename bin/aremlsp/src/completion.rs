@@ -1,10 +1,12 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
 use aremc::infer::{COMPLETION_PROBE, Completion, CompletionKind, CompletionSite};
 use aremc::lexer::{Comment, CommentKind, Span, Token, TokenKind, lex, lex_with_comments};
+use aremc::project::SourceModule;
 use lsp_types::{
-    CompletionItem, CompletionItemKind, CompletionTextEdit, Range, TextDocumentPositionParams,
-    TextEdit,
+    CompletionItem, CompletionItemKind, CompletionTextEdit, Documentation, Range,
+    TextDocumentPositionParams, TextEdit,
 };
 
 use crate::{Server, text};
@@ -95,12 +97,14 @@ impl Server {
                 project.completion_scope(&overlays, probe)
             })
             .unwrap_or_default();
-        let mut items: Vec<_> = scope
-            .items
-            .into_iter()
-            .filter(|item| item.name.starts_with(prefix))
-            .map(|item| completion_item(item, range))
-            .collect();
+        let mut items = documented_items(
+            scope
+                .items
+                .into_iter()
+                .filter(|item| item.name.starts_with(prefix)),
+            &scope.modules,
+            range,
+        );
         if scope.site != CompletionSite::Value {
             return Some(items);
         }
@@ -124,11 +128,15 @@ impl Server {
             }
             let opened = scope.opened.contains(&module.name);
             let path = module.name.join(".");
-            for exported in project.module_values(&overlays, module, prefix) {
-                if in_scope.contains(&exported.name) {
-                    continue;
-                }
-                let mut item = completion_item(exported, range);
+            let exports = project.module_completion(&overlays, module, prefix);
+            for mut item in documented_items(
+                exports
+                    .items
+                    .into_iter()
+                    .filter(|item| !in_scope.contains(&item.name)),
+                &exports.modules,
+                range,
+            ) {
                 item.sort_text = Some(format!("2_{}_{}", item.label, path));
                 item.detail = Some(match item.detail {
                     Some(ty) => format!("{ty} — {path}"),
@@ -154,6 +162,29 @@ impl Server {
         }
         Some(items)
     }
+}
+
+fn documented_items(
+    items: impl Iterator<Item = Completion>,
+    modules: &BTreeMap<PathBuf, SourceModule>,
+    range: Range,
+) -> Vec<CompletionItem> {
+    let mut docs = BTreeMap::new();
+    items
+        .map(|item| {
+            let documentation = item.definition.as_ref().and_then(|definition| {
+                let module = modules.get(&definition.module)?;
+                docs.entry(module.path.as_path())
+                    .or_insert_with(|| aremdoc::FunctionDocs::new(module))
+                    .as_ref()?
+                    .at(definition.span)
+                    .map(Documentation::String)
+            });
+            let mut item = completion_item(item, range);
+            item.documentation = documentation;
+            item
+        })
+        .collect()
 }
 
 fn completion_item(item: Completion, range: Range) -> CompletionItem {
@@ -200,6 +231,7 @@ fn module_items<'a>(
                 name: name.clone(),
                 kind: CompletionKind::Module,
                 detail: None,
+                definition: None,
             },
             range,
         )

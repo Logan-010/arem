@@ -83,6 +83,11 @@ are interleaved.
 Documentation text remains plain text, with whitespace preserved; Markdown and
 semantic type/trait reference cross-links are not implemented.
 
+`aremlsp` shows the generated function signature and documentation in hover
+and completion details. It uses these same comment attachment rules and the
+declaration's current editor snapshot, including imported and auto-imported
+functions. Undocumented functions still show their inferred types.
+
 ## Checked signatures
 
 `--infer` checks the selected module and its reachable dependencies without running
@@ -90,6 +95,13 @@ code. It adds canonical inferred signatures for bindings, foreign functions, and
 implementation methods where checker metadata is available. Trait declarations
 already have explicit method signatures. Field/constructor/associated type displays
 use declared source types rather than inventing inferred layouts.
+
+For functions defined in Arem, the **Arguments** list pairs each source
+parameter name or destructuring pattern with its inferred type, in call order.
+This includes parameters introduced by a directly returned `fun` or `fun once`.
+The type variables use the same names as in the inferred signature. Foreign
+functions and trait declarations have no source argument names, so they show
+their signatures without an Arguments list.
 
 File imports resolve from the entry file's directory by default. Override this
 using `--infer --source-root DIR`; this option does not apply to `--core`. Bundled

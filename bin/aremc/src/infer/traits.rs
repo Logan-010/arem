@@ -335,6 +335,14 @@ impl Inferencer {
         self.type_scope = old_scope;
         self.trait_scope
             .insert(declaration.name.clone(), name.clone());
+        self.trait_method_locations.insert(
+            name.clone(),
+            declaration
+                .methods
+                .iter()
+                .map(|(name, signature)| (name.clone(), self.location(signature.span)))
+                .collect(),
+        );
         self.traits.insert(
             name.clone(),
             TraitDefinition {

@@ -145,6 +145,15 @@ impl DocumentProject {
     ) -> Vec<aremc::infer::Completion> {
         module.values(&self.entry, self.sources(overlays), prefix)
     }
+
+    pub fn module_completion(
+        &self,
+        overlays: &BTreeMap<PathBuf, String>,
+        module: &ImportableModule,
+        prefix: &str,
+    ) -> aremc::infer::CompletionScope {
+        module.complete_values(&self.entry, self.sources(overlays), prefix)
+    }
 }
 
 /// Frontend-only checking for callers that don't need Rust validation.

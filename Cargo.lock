@@ -49,6 +49,7 @@ name = "aremlsp"
 version = "0.1.0"
 dependencies = [
  "aremc",
+ "aremdoc",
  "aremgo",
  "crossbeam-channel",
  "lsp-server",

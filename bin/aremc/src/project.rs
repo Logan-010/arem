@@ -286,7 +286,9 @@ pub fn completion_scope(
     probe: Span,
 ) -> Result<crate::infer::CompletionScope, ProjectError> {
     let project = load_sources_through(entry, sources, Some(probe.end))?;
-    Ok(crate::infer::complete_project(&project, probe))
+    let mut scope = crate::infer::complete_project(&project, probe);
+    scope.modules = project.modules;
+    Ok(scope)
 }
 
 mod completion;

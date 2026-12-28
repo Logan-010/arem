@@ -406,6 +406,7 @@ impl Inferencer {
                 trait_exports,
                 bind_methods: std::mem::take(&mut self.bind_methods),
                 trait_methods: std::mem::take(&mut self.trait_methods),
+                trait_method_locations: self.trait_method_locations.clone(),
                 generic_trait_methods: std::mem::take(&mut self.generic_trait_methods),
                 traits: self.traits.clone(),
                 trait_instances: self.trait_instances.clone(),

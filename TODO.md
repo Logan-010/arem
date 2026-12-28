@@ -627,6 +627,7 @@ does not enable no_std executable emission.
 - [x] Test protocol exchanges, import resolution, shadowing, and unsaved edits.
 - [x] Complete in-scope names, qualified members, types, and record fields in unsaved buffers.
 - [x] Complete import paths and suggest public functions and values with selective auto-imports.
+- [x] Show generated function documentation in hover and completion using the HTML generator's comment attachment rules.
 - [x] Publish Rust type and borrow errors for unsaved Arem, using Aremgo's cached Git and Rust dependency resolution.
 
 ### Tree-sitter
@@ -652,6 +653,7 @@ does not enable no_std executable emission.
 - [x] Add opt-in `--infer` and file-based `--source-root` using the normal project checker.
 - [x] Check bundled Core entries with canonical module identities, without filesystem source lookup.
 - [x] Render inferred types and trait predicates by binding span, preserving explicit source signatures and existing anchors.
+- [x] List source argument names and patterns alongside inferred types for functions and implementation methods.
 - [x] Test imports, shadowing, escaping, deferred effects, and failure-before-output; update docs and validate.
 - [x] Validate 380 serial workspace tests, strict Clippy, workspace rustfmt, and
   `git diff --check`. Formatting the touched project.rs also resolves the previously

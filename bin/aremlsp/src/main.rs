@@ -239,12 +239,34 @@ impl Server {
             entry.expression_types.iter().chain(&entry.binding_types),
             offset,
         )?;
-        let value = entry
+        let mut value = entry
             .bindings
             .iter()
             .find(|binding| binding.span == *span)
             .map_or_else(|| ty.to_string(), ToString::to_string);
         let source = &checked.project.modules[&checked.project.entry].source;
+        let target = at(entry.references.iter().chain(&entry.trait_methods), offset)
+            .map(|(_, target)| target)
+            .or_else(|| {
+                let (_, method) = at(entry.generic_trait_methods.iter(), offset)?;
+                entry
+                    .trait_method_locations
+                    .get(&method.trait_name)?
+                    .get(&method.method)
+            });
+        let (module, declaration) = target.map_or((&checked.project.entry, *span), |target| {
+            (&target.module, target.span)
+        });
+        if let Some(docs) = checked
+            .project
+            .modules
+            .get(module)
+            .and_then(aremdoc::FunctionDocs::new)
+            .and_then(|docs| docs.at(declaration))
+        {
+            value.push_str("\n\n");
+            value.push_str(&docs);
+        }
         Some(Hover {
             contents: HoverContents::Markup(MarkupContent {
                 kind: MarkupKind::PlainText,

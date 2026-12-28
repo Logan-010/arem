@@ -95,9 +95,10 @@ client to run `aremlsp` over standard input/output for `.arem` files. It
 completes module paths in `open`, in-scope names, qualified members, types, and
 record fields. Typing a prefix in an expression also suggests public functions
 and values from project modules, cached dependencies, and the bundled library.
-Accepting one adds a selective `open` when needed. The server shows inferred
-types on hover and jumps to declarations. Diagnostics check
-unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
+Accepting one adds a selective `open` when needed. Hover and completion show
+inferred types and the same function documentation as `aremdoc`, including
+for bundled functions and unsaved edits. The server also jumps to declarations
+and checks unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
 
 For Aremgo projects, the server uses `Aremgo.toml` and `Aremgo.lock` and runs
 `cargo check --offline` in scratch space with the project's resolved Rust

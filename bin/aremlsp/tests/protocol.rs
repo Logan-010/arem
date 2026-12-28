@@ -241,6 +241,70 @@ fn hover_and_definition_respect_project_imports_and_lexical_shadowing() {
 }
 
 #[test]
+fn function_docs_follow_hover_and_completion_to_the_unsaved_definition() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let helper = root.join("Helper.arem");
+    fs::write(
+        &helper,
+        "(** Old documentation. *)\npub let scale (n : I32) = n + n\n",
+    )
+    .unwrap();
+    let helper_uri = uri(&helper);
+    let main_uri = uri(&root.join("Scratch.arem"));
+    let mut client = Client::new();
+    client.open(
+        &helper_uri,
+        "(** Double a number <without changing its type>. *)\n\
+         pub let scale (n : I32) = n + n\n\
+         (** Unrelated documentation. *)\n\
+         open Core.Function\n\
+         pub let unrelated (_ : Unit) = 0\n",
+    );
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    let source = "open Helper\nlet result = Helper.scale 21\n";
+    client.open(&main_uri, source);
+    client.diagnostics();
+    client.diagnostics();
+    let hover = client.request(13, "textDocument/hover", position(&main_uri, 1, 22));
+    let value = hover["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("I32 -> I32"), "{value}");
+    assert!(value.contains("pub let scale (n : I32)"), "{value}");
+    assert!(
+        value.contains("Double a number <without changing its type>."),
+        "{value}"
+    );
+    assert!(!value.contains("Old documentation."), "{value}");
+    let hover = client.request(14, "textDocument/hover", position(&helper_uri, 1, 10));
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .contains("Double a number <without changing its type>.")
+    );
+
+    let source = "open Helper\nlet result = Helper.sca\nlet broken = \"";
+    replace(&mut client, &main_uri, 2, source);
+    client.diagnostics();
+    client.diagnostics();
+    let items = completion(&mut client, &main_uri, source, "Helper.sca");
+    assert_eq!(items[0]["detail"], "I32 -> I32");
+    assert_eq!(
+        items[0]["documentation"],
+        "pub let scale (n : I32)\n\nDouble a number <without changing its type>."
+    );
+
+    let source = "open Helper\nlet result = unrel";
+    replace(&mut client, &main_uri, 3, source);
+    client.diagnostics();
+    client.diagnostics();
+    let items = completion(&mut client, &main_uri, source, "= unrel");
+    assert_eq!(items[0]["label"], "unrelated");
+    assert!(items[0]["documentation"].is_null());
+    client.close();
+}
+
+#[test]
 fn completion_uses_lexical_scope_and_utf16_replacement_in_incomplete_buffers() {
     let directory = tempfile::tempdir().unwrap();
     let uri = uri(&directory.path().join("Scratch.arem"));
@@ -414,7 +478,11 @@ fn completion_auto_imports_functions_and_values_from_unsaved_modules() {
 fn completion_can_open_a_qualified_module_and_find_re_exports() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
-    fs::write(root.join("Helper.arem"), "pub let answer = 42\n").unwrap();
+    fs::write(
+        root.join("Helper.arem"),
+        "(** The example answer. *)\npub let answer = 42\n",
+    )
+    .unwrap();
     fs::write(root.join("Facade.arem"), "open public Helper\n").unwrap();
     let uri = uri(&root.join("Scratch.arem"));
     let mut client = Client::new();
@@ -424,6 +492,10 @@ fn completion_can_open_a_qualified_module_and_find_re_exports() {
     let items = completion(&mut client, &uri, source, "Facade.an");
     assert_eq!(items[0]["textEdit"]["newText"], "answer");
     assert_eq!(
+        items[0]["documentation"],
+        "pub let answer\n\nThe example answer."
+    );
+    assert_eq!(
         items[0]["additionalTextEdits"][0]["newText"],
         "open Facade (answer)\n"
     );
@@ -432,10 +504,24 @@ fn completion_can_open_a_qualified_module_and_find_re_exports() {
     client.diagnostics();
     let items = completion(&mut client, &uri, source, "= ident");
     assert_eq!(items[0]["label"], "identity");
+    assert!(
+        items[0]["documentation"]
+            .as_str()
+            .unwrap()
+            .contains("Return a value unchanged")
+    );
     assert_eq!(
         items[0]["additionalTextEdits"][0]["newText"],
         "open Core.Function (identity)\n"
     );
+    let source = "let result = hash_ra";
+    replace(&mut client, &uri, 3, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "= hash_ra");
+    assert_eq!(items[0]["label"], "hash_raw");
+    let docs = items[0]["documentation"].as_str().unwrap();
+    assert!(docs.contains("pub foreign hash_raw"), "{docs}");
+    assert!(docs.contains("Returns 32 raw bytes"), "{docs}");
     client.close();
 }
 

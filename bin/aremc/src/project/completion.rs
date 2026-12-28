@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::infer::Completion;
+use crate::infer::{Completion, CompletionScope};
 use crate::lexer::{Token, TokenKind, lex};
 use crate::stdlib::{self, BUNDLED_TIERS};
 
@@ -118,13 +118,22 @@ fn files(root: &Path, sources: Sources<'_>) -> Vec<(Vec<String>, PathBuf)> {
 impl ImportableModule {
     /// Use the ordinary checker for types, final visibility, and re-exports.
     pub fn values(&self, entry: &Path, sources: Sources<'_>, prefix: &str) -> Vec<Completion> {
+        self.complete_values(entry, sources, prefix).items
+    }
+
+    pub fn complete_values(
+        &self,
+        entry: &Path,
+        sources: Sources<'_>,
+        prefix: &str,
+    ) -> CompletionScope {
         let bundled = stdlib::by_path(&self.path);
         let text = bundled
             .map(|module| module.source.into())
             .or_else(|| sources.overlays?.get(&self.path).cloned())
             .or_else(|| fs::read_to_string(&self.path).ok());
         if !text.is_some_and(|text| may_export(&text, prefix)) {
-            return Vec::new();
+            return CompletionScope::default();
         }
         let project = if bundled.is_some() {
             load_bundled(&self.name)
@@ -134,7 +143,14 @@ impl ImportableModule {
         project
             .ok()
             .filter(|project| !project.modules.contains_key(entry))
-            .and_then(|project| crate::infer::complete_exports(&project, prefix).ok())
+            .and_then(|project| {
+                let items = crate::infer::complete_exports(&project, prefix).ok()?;
+                Some(CompletionScope {
+                    items,
+                    modules: project.modules,
+                    ..CompletionScope::default()
+                })
+            })
             .unwrap_or_default()
     }
 }

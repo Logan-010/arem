@@ -62,6 +62,24 @@ impl Type {
             _ => None,
         }
     }
+
+    /// Display the first `count` callable arguments with the same type
+    /// variable names as the full signature.
+    pub fn display_arguments(&self, count: usize) -> Vec<String> {
+        let mut names = BTreeMap::new();
+        let mut ty = self;
+        let mut arguments = Vec::new();
+        for _ in 0..count {
+            let Some((argument, result, _)) = ty.callable_parts() else {
+                break;
+            };
+            let mut text = String::new();
+            argument.format(&mut text, &mut names, false).unwrap();
+            arguments.push(text);
+            ty = result;
+        }
+        arguments
+    }
     fn named(name: &str) -> Self {
         Self::Named {
             name: name.into(),
@@ -111,7 +129,7 @@ impl Type {
 
     fn format(
         &self,
-        f: &mut fmt::Formatter<'_>,
+        f: &mut impl fmt::Write,
         names: &mut BTreeMap<u32, usize>,
         parenthesize: bool,
     ) -> fmt::Result {
@@ -309,6 +327,7 @@ pub struct CheckedModule {
     pub trait_exports: BTreeMap<String, String>,
     pub bind_methods: BTreeMap<Span, BindTarget>,
     pub trait_methods: BTreeMap<Span, MethodRef>,
+    pub trait_method_locations: BTreeMap<String, BTreeMap<String, SourceLocation>>,
     pub generic_trait_methods: BTreeMap<Span, GenericTraitMethod>,
     pub traits: BTreeMap<String, TraitDefinition>,
     pub trait_instances: BTreeMap<(String, String, Vec<Type>), TraitInstance>,
@@ -463,6 +482,7 @@ struct Inferencer {
     binding_types: BTreeMap<Span, Type>,
     references: BTreeMap<Span, SourceLocation>,
     type_definitions: BTreeMap<String, SourceLocation>,
+    trait_method_locations: BTreeMap<String, BTreeMap<String, SourceLocation>>,
     binding_outlives: BTreeMap<Span, Vec<(Type, Type)>>,
     checked_patterns: BTreeMap<Span, CheckedPattern>,
     numeric_constraints: BTreeMap<u32, u16>,

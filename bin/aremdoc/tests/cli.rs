@@ -428,6 +428,32 @@ fn inferred_docs_accept_generic_records_and_preserve_declaration_doc_boundaries(
 }
 
 #[test]
+fn checked_docs_pair_source_arguments_with_inferred_types() {
+    let fixture = Fixture::new();
+    fixture.source(
+        "pub let keep (first : 'a) second = (first, second)\n\
+         pub let choose (left, (* internal *) right) = fun once _ -> left\n\
+         pub let forward = keep\n",
+    );
+    let output = fixture.command(&["--infer", "Example.arem", "-o", "docs"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
+    let sections: Vec<_> = html.split("<section id=").collect();
+    assert!(sections[1].contains("<code>first</code></dt><dd><code>&#39;a</code>"));
+    assert!(sections[1].contains("<code>second</code></dt><dd><code>&#39;b</code>"));
+    assert!(
+        sections[2].contains("<code>(left,   right)</code></dt><dd><code>&#39;a * &#39;b</code>")
+    );
+    assert!(sections[2].contains("<code>_</code></dt><dd><code>&#39;c</code>"));
+    assert!(!sections[2].contains("internal"));
+    assert!(!sections[3].contains("Function arguments"));
+}
+
+#[test]
 fn checked_declaration_example_includes_foreign_and_impl_signatures_without_hidden_members() {
     let fixture = Fixture::new();
     fixture.source(include_str!("../../../examples/Documentation.arem"));
@@ -439,6 +465,7 @@ fn checked_declaration_example_includes_foreign_and_impl_signatures_without_hidd
     );
     let html = fs::read_to_string(fixture.root.join("docs/index.html")).unwrap();
     assert!(html.contains("describe : Example.Person -&gt; String"));
+    assert!(html.contains("<code>person</code></dt><dd><code>Example.Person</code>"));
     assert!(html.contains("read_text : String -&gt; IO&lt;Core.Result.Result&lt;String,"));
     assert!(html.contains("Result&lt;String, ReadError&gt;"));
     assert!(html.contains("Explicit Rust implementation evidence."));

@@ -2,11 +2,11 @@
 
 use std::fmt::Write;
 
-use aremc::infer::CheckedModule;
+use aremc::infer::{CheckedModule, Type};
 use aremc::lexer::{Comment, CommentKind, LexedSource, Span, TokenKind, lex_with_comments};
 use aremc::parser::{ParseError, parse};
-use aremc::project::CheckedProject;
-use aremc::syntax::Binding;
+use aremc::project::{CheckedProject, SourceModule};
+use aremc::syntax::{Binding, ExprKind, Item, Pattern, PatternKind};
 
 mod declarations;
 
@@ -101,6 +101,15 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                         escape_html(&inferred.to_string())
                     )
                     .unwrap();
+                if let Item::Let(bindings) = item {
+                    render_arguments(
+                        &mut html,
+                        &bindings[member_index],
+                        &inferred.ty,
+                        source,
+                        &lexed.comments,
+                    );
+                }
             }
             // A group member's documentation window starts where the previous
             // member began, so a doc comment placed between two `and`-joined
@@ -152,6 +161,14 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                             checked.and_then(|module| module.binding_types.get(&member.span))
                     {
                         writeln!(html, "<pre class=\"inferred\" aria-label=\"Inferred signature\"><code>{}</code></pre>", escape_html(&format!("{} : {ty}", member.name))).unwrap();
+                        if let Item::Impl(implementation) = item
+                            && let Some(method) = implementation
+                                .methods
+                                .iter()
+                                .find(|method| method.span == member.span)
+                        {
+                            render_arguments(&mut html, method, ty, source, &lexed.comments);
+                        }
                     }
                     html.push_str("</div>\n");
                     visible_index += 1;
@@ -165,6 +182,50 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
     }
     html.push_str("</main>\n</body>\n</html>\n");
     Ok(html)
+}
+
+fn render_arguments(
+    html: &mut String,
+    binding: &Binding,
+    ty: &Type,
+    source: &str,
+    comments: &[Comment],
+) {
+    let mut parameters: Vec<_> = binding.parameters.iter().collect();
+    let mut value = binding.value.as_ref();
+    while let ExprKind::Function {
+        parameters: next,
+        body,
+        ..
+    } = &value.kind
+    {
+        parameters.extend(next);
+        value = body;
+    }
+    if parameters.is_empty() {
+        return;
+    }
+    let types = ty.display_arguments(parameters.len());
+    html.push_str("<p>Arguments</p>\n<dl aria-label=\"Function arguments\">\n");
+    for (parameter, ty) in parameters.into_iter().zip(types) {
+        let name = parameter_name(parameter, source, comments);
+        writeln!(
+            html,
+            "<dt><code>{}</code></dt><dd><code>{}</code></dd>",
+            escape_html(&name),
+            escape_html(&ty)
+        )
+        .unwrap();
+    }
+    html.push_str("</dl>\n");
+}
+
+fn parameter_name(pattern: &Pattern, source: &str, comments: &[Comment]) -> String {
+    match &pattern.kind {
+        PatternKind::Binding(parameter) => parameter.name.clone(),
+        PatternKind::Annotated { pattern, .. } => parameter_name(pattern, source, comments),
+        _ => snippet(source, pattern.span, comments),
+    }
 }
 
 /// Build a stable, unique anchor for a declaration. A lone declaration keeps
@@ -191,42 +252,142 @@ fn render_docs(
     start: usize,
     member: bool,
 ) {
-    let first = lexed
-        .comments
-        .partition_point(|comment| comment.span.start < previous_end);
-    for comment in lexed.comments[first..]
-        .iter()
-        .take_while(|comment| comment.span.start <= start)
-    {
-        if comment.kind != CommentKind::Documentation || comment.span.end > start {
-            continue;
-        }
-        let line_start = source[..comment.span.start]
-            .rfind('\n')
-            .map_or(0, |index| index + 1);
-        let prefix = source[line_start..comment.span.start].trim();
-        if (!prefix.is_empty() && !(member && prefix == "|"))
-            || lexed.tokens[lexed
-                .tokens
-                .partition_point(|token| token.span.start < comment.span.end)..]
-                .iter()
-                .take_while(|token| token.span.start < start)
-                .any(|token| {
-                    !(member
-                        && matches!(
-                            token.kind,
-                            TokenKind::Pipe | TokenKind::Semicolon | TokenKind::Comma
-                        ))
-                })
-        {
-            continue;
-        }
+    for comment in leading_docs(source, lexed, previous_end, start, member) {
         writeln!(
             html,
             "<p class=\"documentation\">{}</p>",
-            escape_html(comment.text.trim())
+            escape_html(comment)
         )
         .unwrap();
+    }
+}
+
+fn leading_docs<'a>(
+    source: &'a str,
+    lexed: &'a LexedSource,
+    previous_end: usize,
+    start: usize,
+    member: bool,
+) -> impl Iterator<Item = &'a str> {
+    let first = lexed
+        .comments
+        .partition_point(|comment| comment.span.start < previous_end);
+    lexed.comments[first..]
+        .iter()
+        .take_while(move |comment| comment.span.start <= start)
+        .filter_map(move |comment| {
+            if comment.kind != CommentKind::Documentation || comment.span.end > start {
+                return None;
+            }
+            let line_start = source[..comment.span.start]
+                .rfind('\n')
+                .map_or(0, |index| index + 1);
+            let prefix = source[line_start..comment.span.start].trim();
+            if (!prefix.is_empty() && !(member && prefix == "|"))
+                || lexed.tokens[lexed
+                    .tokens
+                    .partition_point(|token| token.span.start < comment.span.end)..]
+                    .iter()
+                    .take_while(|token| token.span.start < start)
+                    .any(|token| {
+                        !(member
+                            && matches!(
+                                token.kind,
+                                TokenKind::Pipe | TokenKind::Semicolon | TokenKind::Comma
+                            ))
+                    })
+            {
+                return None;
+            }
+            Some(comment.text.trim())
+        })
+}
+
+/// Plain-text function documentation from the same signatures and comment
+/// attachment rules as the HTML renderer. Use the compiler's parsed source so
+/// editor completions can use overlays and a successfully parsed prefix.
+pub struct FunctionDocs<'a> {
+    module: &'a SourceModule,
+    lexed: LexedSource,
+}
+
+impl<'a> FunctionDocs<'a> {
+    pub fn new(module: &'a SourceModule) -> Option<Self> {
+        Some(Self {
+            module,
+            lexed: lex_with_comments(&module.source).ok()?,
+        })
+    }
+
+    pub fn at(&self, span: Span) -> Option<String> {
+        let items = &self.module.syntax.items;
+        let index = items.partition_point(|item| item.span().end <= span.start);
+        let item = items.get(index)?;
+        if span.start < item.span().start || span.end > item.span().end {
+            return None;
+        }
+        let source = &self.module.source;
+        let declarations = declarations::describe(item, source, &self.lexed);
+        let previous = index
+            .checked_sub(1)
+            .map_or(0, |index| items[index].span().end);
+        let (signature, note, previous, start, member) = match item {
+            Item::Let(bindings) => {
+                let index = bindings
+                    .iter()
+                    .position(|binding| span == binding.name_span || span == binding.span)?;
+                let declaration = &declarations[index];
+                let previous = index
+                    .checked_sub(1)
+                    .map_or(previous, |index| declarations[index].span.start);
+                (
+                    &declaration.signature,
+                    declaration.note,
+                    previous,
+                    declaration.span.start,
+                    false,
+                )
+            }
+            Item::Foreign(foreign) if span == foreign.name_span || span == foreign.span => {
+                let declaration = &declarations[0];
+                (
+                    &declaration.signature,
+                    declaration.note,
+                    previous,
+                    declaration.span.start,
+                    false,
+                )
+            }
+            Item::Trait(_) | Item::Impl(_) => {
+                let declaration = &declarations[0];
+                let index = declaration.members.iter().position(|member| {
+                    member.kind == "method"
+                        && member.span.start <= span.start
+                        && span.end <= member.span.end
+                })?;
+                let member = &declaration.members[index];
+                let previous = index
+                    .checked_sub(1)
+                    .map_or(declaration.span.start, |index| {
+                        declaration.members[index].span.end
+                    });
+                (&member.signature, "", previous, member.span.start, true)
+            }
+            _ => return None,
+        };
+        let mut docs = leading_docs(source, &self.lexed, previous, start, member)
+            .filter(|comment| !comment.is_empty())
+            .peekable();
+        if docs.peek().is_none() && note.is_empty() {
+            return None;
+        }
+        Some(
+            std::iter::once(signature.as_str())
+                .chain(docs)
+                .chain(std::iter::once(note).filter(|note| !note.is_empty()))
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+        )
     }
 }
 
