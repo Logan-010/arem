@@ -5,7 +5,7 @@ open Core.Cmp.Ord (Ord)
 open Core.Cmp.PartialEq (PartialEq)
 open Core.Cmp.PartialOrd (PartialOrd)
 open Core.IO (IO, unsafe_perform_io)
-open Alloc.List (List)
+open Alloc.List (List, fold_left)
 open Alloc.Vec (Vec, to_list)
 
 foreign impl Clone for String {}
@@ -15,10 +15,34 @@ foreign impl PartialEq<Str> for String {}
 foreign impl PartialEq<String> for Str {}
 foreign impl PartialOrd<String> for String {}
 
-(** Copy borrowed literal text into an owned string. *)
-pub pure foreign from : Str -> String = rust "core::convert::From::from"
+(** Convert an owned value to text; implemented for String as the destination. *)
+pub trait From<'source> {
+  let from : 'source -> Self
+}
 
+pure foreign copy_str : Str -> String = rust "core::convert::From::from"
+pure foreign char_to_string : Char -> String = rust "core::convert::From::from"
+pure foreign push_char : String * Char -> String = rust "__arem::push_char"
 pure foreign concat_pair : (String * String) -> String = rust "__arem::concat"
+
+impl From<Str> for String {
+  let from text = copy_str text
+}
+
+impl From<String> for String {
+  let from text = text
+}
+
+impl From<Char> for String {
+  let from character = char_to_string character
+}
+
+impl From<List<Char>> for String {
+  let from characters = fold_left push_char (copy_str "", characters)
+}
+
+(** Convert a supported value into an owned string. *)
+pub let from value : String = From.from value
 
 (** Concatenate two owned strings in order. *)
 pub let concat (left : String) =

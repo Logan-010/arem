@@ -11,6 +11,7 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | --- | --- |
 | `Core` | Namespace root; open child modules explicitly |
 | `Core.Bool` | `not`, `and_`, `or_` |
+| `Core.Char` | ASCII `to_str` and case conversion, Unicode classification, code-point conversion, and inline UTF-8 encoding |
 | `Core.Function` | `identity`, `apply`, `apply_once`, `compose`, `compose_once`, `constant`, `constant_ref`, `flip` |
 | `Core.Cmp` | Generic consuming `min`, `max` through Rust Ord (no floats) |
 | `Core.Num` | `Signed`, generic `abs` and `signum` for signed integers and floats |
@@ -25,6 +26,12 @@ installed copy of this source tree. Rebuild `aremc` after editing these files.
 | `Core.Option` | `Option` (`None`, `Some`), `map`, `and_then`, `unwrap_or`, `unwrap_or_else`, `ok_or_else`, `zip`, `is_some`, `is_none` |
 | `Core.Result` | `Result` (`Ok`, `Err`), `map`, `map_err`, `and_then`, `or_else`, `unwrap_or`, `unwrap_or_else`, `is_ok`, `is_err` |
 | `Core.Prelude` | Default forwarding bindings for `not`, `min`, `max`, `abs`, `signum` |
+
+`Core.Char.to_str` returns `Some` static `Str` for any ASCII character and
+`None` otherwise. `encode_utf8` works for every `Char`, returning an inline
+`Utf8` value (`One`, `Two`, `Three`, or `Four`) with exactly its encoded bytes.
+`len_utf8` reports that width. `from_u32` validates Unicode scalar values;
+`to_u32` returns the code point. All these functions are pure and allocation-free.
 
 ```ocaml
 pub let bounded_magnitude x limit = min (abs x) limit

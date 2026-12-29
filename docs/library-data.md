@@ -290,6 +290,8 @@ let values : List<String> =
 
 `open Alloc.String` also provides `chars`, which decodes an owned `String` into
 an owned `List<Char>`, preserving the order of Unicode scalar values.
+`String.from` consumes a `List<Char>` to produce an owned UTF-8 `String` in
+the same order.
 
 ## Examples and limits
 

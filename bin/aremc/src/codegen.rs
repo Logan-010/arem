@@ -282,6 +282,7 @@ pub(crate) fn bundled_foreign_call(
         return Some(format!("{parent}{local}::{function}({inputs})"));
     }
     let source = match module {
+        Some("Core/Char.arem") => Some(include_str!("../../../Arem/Core/ffi/char.rs")),
         Some("Alloc/String.arem") => Some(include_str!("../../../Arem/Alloc/ffi/string.rs")),
         Some("Alloc/Vec.arem") => Some(include_str!("../../../Arem/Alloc/ffi/vec.rs")),
         Some("Std/Archive/Tar.arem") => Some(include_str!("../../../Arem/Std/ffi/tar.rs")),

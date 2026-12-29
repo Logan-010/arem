@@ -1,0 +1,28 @@
+open Core.Char
+open Core.Option (Option (None, Some))
+
+foreign pure macro assert = rust "core::assert"
+
+test to_str_returns_static_ascii_text =
+  match (to_str 'A', to_str '\n', to_str 'é') with
+  | (Some "A", Some "\n", None) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
+
+test code_point_conversion_checks_unicode_scalar_bounds =
+  -- U+10FFFF, the first surrogate, and the first out-of-range code point.
+  match (from_u32 1114111u32, from_u32 55296u32, from_u32 1114112u32) with
+  | (Some last, None, None) -> (assert (to_u32 last = 1114111u32) : Unit)
+  | _ -> (assert false : Unit)
+
+test encode_utf8_returns_all_four_widths =
+  match (encode_utf8 'A', encode_utf8 'é', encode_utf8 '界', encode_utf8 '🙂') with
+  | (One 65u8, Two (195u8, 169u8), Three (231u8, 149u8, 140u8), Four (240u8, 159u8, 153u8, 130u8)) ->
+    (assert (len_utf8 '🙂' = 4u8) : Unit)
+  | _ -> (assert false : Unit)
+
+test classification_is_unicode_and_case_conversion_is_ascii_only =
+  let letters = (is_alphabetic 'é') && (is_alphanumeric '٣') in
+  let categories = (is_numeric '٣') && (is_whitespace '　') && (is_control '\n') in
+  let cases = (is_lowercase 'é') && (is_uppercase 'É') in
+  let converted = (to_ascii_lowercase 'A' = 'a') && (to_ascii_uppercase 'z' = 'Z') in
+  (assert (letters && categories && cases && converted && (to_ascii_uppercase 'é' = 'é')) : Unit)

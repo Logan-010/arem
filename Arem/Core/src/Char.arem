@@ -1,0 +1,71 @@
+unopen Core.Prelude
+
+open Core.Option (Option, Option (None, Some))
+
+(** The one to four bytes of a Unicode scalar value in UTF-8 order. *)
+pub type Utf8 =
+  | One of U8
+  | Two of U8 * U8
+  | Three of U8 * U8 * U8
+  | Four of U8 * U8 * U8 * U8
+
+(** Return the Unicode scalar value as a code point. *)
+pub pure foreign to_u32 : Char -> U32 = rust "core::convert::From::from"
+
+pure foreign checked_scalar : U32 -> Bool * Char = rust "__arem::checked_scalar"
+
+(** Reject surrogate code points and values above U+10FFFF. *)
+pub let from_u32 (code_point : U32) : Option<Char> =
+  match checked_scalar code_point with
+  | (true, character) -> Some character
+  | (false, _) -> None
+
+(** Test whether the scalar lies in the ASCII range. *)
+pub pure foreign is_ascii : Char -> Bool = rust "__arem::is_ascii"
+
+pure foreign ascii_str : Char -> Str = rust "__arem::ascii_str"
+
+(** Return an allocation-free static string for an ASCII character.
+    For non-ASCII characters, use encode_utf8. *)
+pub let to_str (character : Char) : Option<Str> =
+  if is_ascii character then Some (ascii_str character) else None
+
+(** Return the number of bytes needed to encode the scalar as UTF-8. *)
+pub pure foreign len_utf8 : Char -> U8 = rust "__arem::len_utf8"
+
+pure foreign utf8_bytes : Char -> U8 * U8 * U8 * U8 * U8 = rust "__arem::utf8_bytes"
+
+(** Encode any Unicode scalar as UTF-8 without allocating. *)
+pub let encode_utf8 (character : Char) : Utf8 =
+  match utf8_bytes character with
+  | (1u8, first, _, _, _) -> One first
+  | (2u8, first, second, _, _) -> Two (first, second)
+  | (3u8, first, second, third, _) -> Three (first, second, third)
+  | (_, first, second, third, fourth) -> Four (first, second, third, fourth)
+
+(** Test Unicode's Alphabetic property. *)
+pub pure foreign is_alphabetic : Char -> Bool = rust "core::primitive::char::is_alphabetic"
+
+(** Test whether the character is alphabetic or numeric in Unicode. *)
+pub pure foreign is_alphanumeric : Char -> Bool = rust "core::primitive::char::is_alphanumeric"
+
+(** Test Unicode numeric categories, including digits and fractions. *)
+pub pure foreign is_numeric : Char -> Bool = rust "core::primitive::char::is_numeric"
+
+(** Test Unicode's White_Space property. *)
+pub pure foreign is_whitespace : Char -> Bool = rust "core::primitive::char::is_whitespace"
+
+(** Test whether the character is a Unicode control character. *)
+pub pure foreign is_control : Char -> Bool = rust "core::primitive::char::is_control"
+
+(** Test Unicode's Lowercase property. *)
+pub pure foreign is_lowercase : Char -> Bool = rust "core::primitive::char::is_lowercase"
+
+(** Test Unicode's Uppercase property. *)
+pub pure foreign is_uppercase : Char -> Bool = rust "core::primitive::char::is_uppercase"
+
+(** Convert ASCII letters to lowercase, leaving every other character unchanged. *)
+pub pure foreign to_ascii_lowercase : Char -> Char = rust "__arem::to_ascii_lowercase"
+
+(** Convert ASCII letters to uppercase, leaving every other character unchanged. *)
+pub pure foreign to_ascii_uppercase : Char -> Char = rust "__arem::to_ascii_uppercase"

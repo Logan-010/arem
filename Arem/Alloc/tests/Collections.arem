@@ -6,6 +6,12 @@ open Core.Result (Result (Ok, Err))
 
 foreign pure macro assert = rust "core::assert"
 
+type Label = Label of Str
+
+impl From<Label> for String {
+  let from label = match label with | Label text -> String.from text
+}
+
 test list_map_and_fold_preserve_order =
   let input = Cons (1, Cons (2, Cons (3, Nil))) in
   let mapped = map (fun value -> value + 1) input in
@@ -84,3 +90,18 @@ test string_chars_decodes_multibyte_unicode =
   match list with
   | Cons ('c', Cons ('a', Cons ('f', Cons ('é', Nil)))) -> (assert true : Unit)
   | _ -> (assert false : Unit)
+
+test string_from_character_list_preserves_unicode_and_order =
+  let text = String.from (Cons ('é', Cons ('界', Cons ('🙂', Nil)))) in
+  (assert (text = "é界🙂") : Unit)
+
+test string_from_empty_character_list =
+  let text = String.from (Nil : List<Char>) in
+  (assert (text = "") : Unit)
+
+test string_from_accepts_owned_strings_characters_and_custom_sources =
+  let convert value = String.from value in
+  let label = convert (Label "label") in
+  let character = convert 'λ' in
+  let owned = convert label in
+  (assert ((character = "λ") && (owned = "label")) : Unit)

@@ -417,6 +417,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 - [x] Add lazy recovery and conversion helpers to Core.Option and Core.Result.
 - [x] Add consuming list traversal and portable UTF-8 buffer conversion to Alloc.
+- [x] Add allocation-free `Core.Char` conversions, UTF-8 encoding, and Unicode classification.
 - [x] Add pure, consuming `Alloc.List.append` for joining two lists in order.
 - [x] Add boolean and borrowed equality assertions to Test.
 - [x] Add and vendor the first Std bridges for filesystem, environment, printing,
@@ -514,6 +515,7 @@ does not enable no_std executable emission.
   the portable foreign allowlist for the new vector primitives.
 - [x] Return values directly from pure Alloc and Std operations, keeping
   file access, clocks, randomness, and shared-state operations in `IO`.
+- [x] Make `String.from` trait-based and provide a consuming `List<Char>` conversion.
 - [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
 - [ ] Settle automatic prelude contents and long-term module/API compatibility.
 

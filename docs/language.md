@@ -666,8 +666,12 @@ there is no safe source-level runner.
 
 A quoted string literal has type `Str` and lowers to a Rust `&'static str`
 literal without allocating. `String` is owned UTF-8 text. After
-`open Alloc.String`, write `String.from "text"` for the explicit Rust `From`
-conversion. `String.concat` takes two owned strings and consumes both.
+`open Alloc.String`, write `String.from "text"` to copy a `Str` into an owned
+string. `String.from` also accepts `String`, `Char`, and `List<Char>` through
+the `Alloc.String.From` trait. `String.concat` consumes two owned strings.
+`Core.Char.to_str` returns an optional static `Str` for ASCII characters.
+Use `Core.Char.encode_utf8` for allocation-free UTF-8 bytes from any `Char`;
+see [Core's character functions](../Arem/Core/README.md#modules).
 
 [Arithmetic and comparisons](operators.md) infer ordinary Core predicates with
 independent operand types; arithmetic retains its associated output. Equality

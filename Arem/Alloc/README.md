@@ -16,6 +16,10 @@ Arem's portable allocation-backed namespace. It may depend on Rust `core` and
   element order and moving every element. These functions are pure and can
   be used without hosted `std`.
 - `Alloc.String`: owned String evidence for Clone, Ord, PartialOrd, and PartialEq.
+  `String.from` accepts `Str`, `String`, `Char`, and `List<Char>`. It consumes
+  character lists in order and encodes them as UTF-8. To support another input
+  type, import the `From` trait from `Alloc.String` and define
+  `impl From<YourType> for String`.
   `chars` returns a `List<Char>` directly from an owned `String`, preserving
   Unicode scalar value order.
 
