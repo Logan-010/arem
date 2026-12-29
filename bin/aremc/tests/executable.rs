@@ -15,6 +15,8 @@ fn hosted_library_emits_native_async_operations_and_unit_binds() {
         r#"
 open Core.IO (IO, pure)
 foreign async marker : Unit -> I32 = rust "crate::marker"
+pub pure foreign trait DebugValue = rust "core::fmt::Debug" {}
+foreign async show<'a : DebugValue> : 'a -> String = rust "crate::show"
 let async echo (message : String) : String = message
 pub let async start (message : String) : String =
   let pending = async (await (echo message)) in
@@ -22,6 +24,8 @@ pub let async start (message : String) : String =
 pub let async ready (value : 'a) : 'a =
   let _ = await (marker ()) in
   value
+pub let async bounded<'a : DebugValue> (value : 'a) : String =
+  await (show value)
 pub let ignore (number : I32) : IO<Unit> =
   let* _ = pure number in
   let* () = pure () in
@@ -33,6 +37,7 @@ pub let ignore (number : I32) : IO<Unit> =
     rust.push_str(
         r#"
 async fn marker() -> i32 { 42 }
+async fn show<T: std::fmt::Debug>(value: T) -> String { format!("{value:?}") }
 
 fn main() {
     use std::future::Future;
@@ -42,6 +47,8 @@ fn main() {
     assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(String::from("Arem")));
     let mut pending = std::pin::pin!(__arem_future::into_future(ready(42u32)));
     assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(42));
+    let mut pending = std::pin::pin!(__arem_future::into_future(bounded(42u32)));
+    assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(String::from("42")));
     __arem_io::unsafe_perform_io(ignore(42));
 }
 "#,

@@ -41,6 +41,7 @@ impl<'a> Generator<'a> {
             used_records: BTreeSet::new(),
             checked_patterns: &module.checked_patterns,
             variables: BTreeMap::new(),
+            predicates: Vec::new(),
             callables: Vec::new(),
             async_definitions: BTreeMap::new(),
         }
@@ -53,6 +54,7 @@ impl<'a> Generator<'a> {
     ) -> Result<(Option<String>, String), ProjectError> {
         let definition = &self.definitions[&function];
         self.initializing = initializer;
+        self.predicates = definition.predicates.to_vec();
         let lowered = if initializer {
             (|| {
                 let ty = self.native_type(definition.ty, definition.binding.span)?;

@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 aremc = { path = "../aremc" }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }

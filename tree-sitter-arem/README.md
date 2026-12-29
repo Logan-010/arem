@@ -24,6 +24,12 @@ node descriptions under `src/`; the native build produces `arem.so` on Linux
 (`arem.dylib` on macOS, `arem.dll` on Windows). These outputs are generated
 locally, not committed.
 
+The tests check parse trees and the highlight captures asserted in
+`test/highlight/`. Highlights distinguish built-in types, parameters, calls,
+constructors, fields, and attributes. They also distinguish nested pattern
+bindings from constructors, lifetimes from type variables, import and async
+keywords, and escapes inside strings and characters.
+
 To inspect a file and verify its highlights on Linux:
 
 ```sh
@@ -65,7 +71,6 @@ scope = "source.arem"
 file-types = ["arem"]
 comment-token = "--"
 language-servers = ["aremlsp"]
-formatter = { command = "aremfmt" }
 ```
 
 From the repository root, install the highlight query and build the grammar:

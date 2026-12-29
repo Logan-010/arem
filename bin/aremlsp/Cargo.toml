@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 aremc = { path = "../aremc" }
 aremdoc = { path = "../aremdoc" }
+aremfmt = { path = "../aremfmt" }
 aremgo = { path = "../aremgo" }
 crossbeam-channel = "0.5"
 lsp-server = "0.10"

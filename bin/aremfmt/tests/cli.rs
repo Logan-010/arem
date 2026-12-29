@@ -40,6 +40,77 @@ fn malformed_input_is_reported_without_rewriting() {
 }
 
 #[test]
+fn indentation_follows_blocks_instead_of_input_columns() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Layout.arem");
+    let source = "\
+        type Row = {\n count:I32;\n}\n\
+          let classify value =\n\
+        match value with\n\
+        | 0 ->\n\
+        {count = - 1i32}\n\
+        | x -> {count=x}\n";
+    let expected = "\
+        type Row = {\n  count : I32;\n}\n\
+        let classify value =\n  match value with\n  | 0 ->\n    { count = -1i32 }\n  | x -> { count = x }\n";
+    fs::write(&path, source).unwrap();
+    let result = run(&[Path::new("--write"), &path]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), expected);
+    assert!(run(&[Path::new("--check"), &path]).status.success());
+}
+
+#[test]
+fn spaces_comparisons_without_spreading_generic_arguments_or_negative_patterns() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Operators.arem");
+    fs::write(
+        &path,
+        "\
+        type Box < 'a > = Box of 'a\n\
+        let is_small (n : I32) = n< 5 && n>=0\n\
+        let f (x : Box <I32 >) = match x with\n| Box (- 1) -> true\n| _ -> false\n\
+        foreign narrow : Box<Box<I32>>= rust \"fixture::narrow\"\n",
+    )
+    .unwrap();
+    let result = run(&[Path::new("--write"), &path]);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "\
+        type Box<'a> = Box of 'a\n\
+        let is_small (n : I32) = n < 5 && n >= 0\n\
+        let f (x : Box<I32>) = match x with\n  | Box (-1) -> true\n  | _ -> false\n\
+        foreign narrow : Box<Box<I32>>= rust \"fixture::narrow\"\n"
+    );
+    assert!(run(&[Path::new("--check"), &path]).status.success());
+}
+
+#[test]
+fn diff_previews_each_changed_file_without_writing() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("One.arem");
+    let second = directory.path().join("Two.arem");
+    fs::write(&first, "let a=1\n").unwrap();
+    fs::write(&second, "let b=2").unwrap();
+    let output = run(&[Path::new("--diff"), &first, &second]);
+    assert_eq!(output.status.code(), Some(1));
+    let diff = String::from_utf8(output.stdout).unwrap();
+    assert!(diff.contains("@@ -1 +1 @@\n-let a=1\n+let a = 1\n"));
+    assert!(diff.contains("-let b=2\n\\ No newline at end of file\n+let b = 2\n"));
+    assert_eq!(fs::read_to_string(&first).unwrap(), "let a=1\n");
+    assert_eq!(fs::read_to_string(&second).unwrap(), "let b=2");
+    assert!(
+        run(&[Path::new("--write"), &first, &second])
+            .status
+            .success()
+    );
+    let unchanged = run(&[Path::new("--diff"), &first, &second]);
+    assert!(unchanged.status.success());
+    assert!(unchanged.stdout.is_empty());
+}
+
+#[test]
 fn examples_format_twice_and_keep_compiler_meaning() {
     let directory = tempfile::tempdir().unwrap();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");

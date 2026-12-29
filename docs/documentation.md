@@ -35,9 +35,9 @@ syntax-only and checked modes.
 - **Foreign functions:** explicit signatures and Rust paths, with a reminder
   that calls construct deferred IO actions and return Rust Result as a value.
 
-All source-provided text is HTML-escaped, including comments, types, Rust paths,
-and declaration titles. Ordinary comments and documentation comments embedded
-inside signature annotations or implementation bodies are not displayed.
+Signatures, Rust paths, and declaration titles are HTML-escaped. Ordinary
+comments and documentation comments embedded inside signature annotations or
+implementation bodies are not displayed.
 
 ## Opacity and field visibility
 
@@ -80,8 +80,15 @@ accidentally appear on the next public field or function. Trait and implementati
 members retain their original source order, even when associated types and methods
 are interleaved.
 
-Documentation text remains plain text, with whitespace preserved; Markdown and
-semantic type/trait reference cross-links are not implemented.
+### Markdown and links
+
+Documentation comments support CommonMark paragraphs, emphasis, lists, tables,
+links, and fenced code blocks. Fences tagged `arem` use compiler-token coloring.
+Use `[description](arem:name)` to link to a declaration on the same page or
+`[description](arem:Type.member)` for a visible field, variant, or trait member.
+An ambiguous, hidden, or unknown destination leaves the label as ordinary text.
+Raw HTML is displayed as text and images display only their alternative text.
+External link schemes are limited to HTTP, HTTPS, and mailto.
 
 `aremlsp` shows the generated function signature and documentation in hover
 and completion details. It uses these same comment attachment rules and the
@@ -120,5 +127,5 @@ and optional checking finish before any output directory is created or existing
 page changed. Parsing/checking failures preserve the previous page and report source locations.
 Generating documentation never executes IO actions or unsafe initializers.
 
-Project-wide page generation, semantic cross-links, Markdown rendering, and
-documentation tests remain future work. See [the complete example](../examples/Documentation.arem).
+Project-wide page generation, cross-module links, and documentation tests
+remain future work. See [the complete example](../examples/Documentation.arem).

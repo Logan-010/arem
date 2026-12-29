@@ -5,7 +5,7 @@ each module explicitly; `open Std` does not import its children.
 
 | Import | Available operations | Rust backing |
 | --- | --- | --- |
-| `Std.IO` | `print_line`, `print_line_or_panic`, and `IoError` | `std` |
+| `Std.IO` | `stdin`, `stdout`, `stderr`, `Read`, `Write`, `read`, `write`, `flush`, and line printing | `std::io` |
 | `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
 | `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
 | `Std.Fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
@@ -22,6 +22,7 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Archive.Tar`, `Std.Archive.Zip` | Create an archive with one regular file, or read one named entry with a byte limit | `tar`, `zip` |
 | `Std.Async` | Tokio runtime, `block_on`, `forkAsync`, `forkIO`, timer futures, `join`, cancellation, and one-shot channels | `tokio` |
 | `Std.Async.Fs` | Futures that read or write file bytes | `tokio` |
+| `Std.Async.IO` | Standard-stream handles and futures for reading, writing, and flushing | `tokio::io` |
 | `Std.Async.HTTP` | Timed HTTP(S) client and bounded GET futures | `reqwest`, `tokio` |
 | `Std.Concurrent` | Single-slot `MVar`, `available_parallelism`, `forkOS`, and `join_thread` | `std::sync`, `std::thread` |
 | `Std.Concurrent.IOVar` | Shared cell with `read`, `swap`, and `write` | `std::sync::Mutex` |
@@ -46,6 +47,42 @@ text. Std is rejected by `--emit-rust --no-std`; see
 [portability and backend limits](../../docs/no-std.md).
 
 Rebuild the tools after changing any bundled source or dependency.
+
+## Standard streams
+
+`stdin ()`, `stdout ()`, and `stderr ()` obtain handles through `IO` in both
+modules. Stdin implements `Read`; stdout and stderr implement `Write`.
+These bounds map to the corresponding native Rust traits, so the same
+functions can use other Rust handles with matching trait evidence.
+
+`read handle n` returns at most `n` bytes in one chunk (capped at 8192 bytes).
+For a nonzero request, `Ok` with an empty buffer signals EOF. `write handle
+bytes` writes the entire buffer or returns an error; `flush handle` drains
+buffered output. Each operation returns the result paired with the handle,
+even on error, so successive calls can reuse it.
+
+```ocaml
+open Alloc.Vec (from_utf8_text)
+open Alloc.String (from)
+open Core.IO (pure)
+open Std.IO (stdout, write, flush)
+open Test (assert_ok)
+
+let main =
+  let* output = stdout () in
+  let* (written, output) = write output (from_utf8_text (String.from "hello\n")) in
+  let () = assert_ok written in
+  let* (flushed, _) = flush output in
+  pure (assert_ok flushed)
+```
+
+The `Std.Async.IO` operations return unstarted futures instead. Use `await`
+inside an async body or drive them with `Std.Async.block_on`. Async handles
+need `Unpin` so the future can return them. Tokio performs stdin reads on a
+blocking worker; once such a read starts it cannot be cancelled, and runtime
+shutdown can wait for it. Piped input is the usual use for Tokio stdin.
+
+## Regex example
 
 ```ocaml
 open Core.IO (IO, pure)

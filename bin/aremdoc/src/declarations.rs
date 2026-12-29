@@ -253,13 +253,7 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
                     declaration
                         .type_parameters
                         .iter()
-                        .map(|parameter| {
-                            if parameter.lifetime {
-                                format!("lifetime '{name}", name = parameter.name)
-                            } else {
-                                format!("'{name}", name = parameter.name)
-                            }
-                        })
+                        .map(|parameter| super::snippet(source, parameter.span, &lexed.comments))
                         .collect::<Vec<_>>()
                         .join(", ")
                 )
@@ -268,9 +262,14 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
                 "foreign",
                 declaration.name.clone(),
                 format!(
-                    "{}{}foreign {}{} : {} = rust {:?}",
+                    "{}{}foreign {}{}{} : {} = rust {:?}",
                     visibility(declaration.public),
                     if declaration.pure { "pure " } else { "" },
+                    if declaration.asynchronous {
+                        "async "
+                    } else {
+                        ""
+                    },
                     declaration.name,
                     header,
                     type_signature(&declaration.signature),
@@ -278,6 +277,8 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
                 ),
                 if declaration.pure {
                     "Explicit purity promise for a Rust scalar function; rustc validates the signature."
+                } else if declaration.asynchronous {
+                    "Rust async operations must be awaited inside an Arem async body."
                 } else {
                     "Rust calls construct deferred IO actions; a Rust Result is returned as an ordinary value."
                 },

@@ -67,12 +67,35 @@ impl Generator<'_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         let generics = generic_arguments(&parameters);
-        let bounds = generic_arguments(
-            &parameters
-                .iter()
-                .map(|name| format!("{name}: Send"))
-                .collect::<Vec<_>>(),
-        );
+        let mut captured_variables = BTreeSet::new();
+        for argument in arguments {
+            type_variables(argument, &mut captured_variables);
+        }
+        let mut bounds: BTreeSet<_> = parameters
+            .iter()
+            .map(|name| format!("{name}: Send"))
+            .collect();
+        // The operation is emitted outside the binding's lexical scope, so
+        // its impl must carry the checked bounds on its own type parameters.
+        for predicate in self.predicates.clone() {
+            let mut variables = BTreeSet::new();
+            for ty in predicate.types() {
+                type_variables(ty, &mut variables);
+            }
+            if !variables.is_empty() && variables.is_subset(&captured_variables) {
+                let subject = self.native_type(&predicate.self_type, span)?;
+                let bound = self.trait_bound_path(&predicate, span)?;
+                bounds.insert(format!("{subject}: {bound}"));
+            }
+        }
+        let bounds = if bounds.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " where {}",
+                bounds.into_iter().collect::<Vec<_>>().join(", ")
+            )
+        };
         let output = self.native_type(output, span)?;
         let code = self.expression(body, environment)?;
         let identifiers = rust_identifiers(&code);
@@ -131,7 +154,7 @@ impl Generator<'_> {
                 format!(
                     "pub struct {name}{generics}({fields});\n\
              #[allow(unused_variables, unused_braces, unused_parens)]\n\
-              impl{bounds} super::__arem_future::Operation<{output}> for {name}{generics} {{\n\
+              impl{generics} super::__arem_future::Operation<{output}> for {name}{generics}{bounds} {{\n\
                async fn into_future(self) -> {output} {{ let Self({locals}) = self; {code} }}\n\
              }}\n"
                 )

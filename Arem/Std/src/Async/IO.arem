@@ -1,0 +1,47 @@
+unopen Core.Prelude
+
+open Alloc.Vec (Vec)
+open Core.IO (IO)
+open Core.Result (Result)
+open Std.IO (IoError)
+
+pub foreign type Stdin = rust "tokio::io::Stdin"
+pub foreign type Stdout = rust "tokio::io::Stdout"
+pub foreign type Stderr = rust "tokio::io::Stderr"
+
+(** Native async input and output bounds. *)
+pub pure foreign trait Read = rust "tokio::io::AsyncRead" {}
+pub pure foreign trait Write = rust "tokio::io::AsyncWrite" {}
+(** The handle may be moved out of the future after the operation finishes. *)
+pub pure foreign trait Unpin = rust "core::marker::Unpin" {}
+
+foreign impl Read for Stdin {}
+foreign impl Write for Stdout {}
+foreign impl Write for Stderr {}
+foreign impl Unpin for Stdin {}
+foreign impl Unpin for Stdout {}
+foreign impl Unpin for Stderr {}
+
+pub foreign stdin : Unit -> IO<Stdin> = rust "tokio::io::stdin"
+pub foreign stdout : Unit -> IO<Stdout> = rust "tokio::io::stdout"
+pub foreign stderr : Unit -> IO<Stderr> = rust "tokio::io::stderr"
+
+foreign async read_inner<'a : Read + Unpin> : 'a -> U32 -> Result<Vec<U8>, IoError> * 'a =
+  rust "__arem::read"
+foreign async write_inner<'a : Write + Unpin> : 'a -> Vec<U8> -> Result<Unit, IoError> * 'a =
+  rust "__arem::write"
+foreign async flush_inner<'a : Write + Unpin> : 'a -> Result<Unit, IoError> * 'a =
+  rust "__arem::flush"
+
+(** Build an unstarted bounded read. An empty chunk means EOF for a nonzero
+    request. The result is paired with the handle even on error. *)
+pub let read<'a : Read + Unpin> (reader : 'a) =
+  fun once (limit : U32) -> async (await (read_inner reader limit))
+
+(** Build an unstarted write of all bytes, returning the handle with the result. *)
+pub let write<'a : Write + Unpin> (writer : 'a) =
+  fun once (bytes : Vec<U8>) -> async (await (write_inner writer bytes))
+
+(** Build an unstarted flush, returning the handle with the result. *)
+pub let async flush<'a : Write + Unpin> (writer : 'a) : Result<Unit, IoError> * 'a =
+  await (flush_inner writer)

@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 aremc = { path = "../aremc" }
+similar = "3"
 tempfile = "3"

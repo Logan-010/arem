@@ -17,6 +17,10 @@ struct Client {
 
 impl Client {
     fn new() -> Self {
+        Self::with_capabilities(json!({}))
+    }
+
+    fn with_capabilities(capabilities: Value) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_aremlsp"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -37,14 +41,28 @@ impl Client {
             input,
             messages,
         };
-        let initialize = client.request(1, "initialize", json!({"capabilities": {}}));
+        let initialize = client.request(1, "initialize", json!({"capabilities": capabilities}));
         assert_eq!(initialize["capabilities"]["positionEncoding"], "utf-16");
         assert_eq!(initialize["capabilities"]["textDocumentSync"]["change"], 2);
         assert_eq!(initialize["capabilities"]["hoverProvider"], true);
         assert_eq!(initialize["capabilities"]["definitionProvider"], true);
         assert_eq!(
+            initialize["capabilities"]["documentHighlightProvider"],
+            true
+        );
+        assert_eq!(
+            initialize["capabilities"]["documentFormattingProvider"],
+            true
+        );
+        assert_eq!(initialize["capabilities"]["documentSymbolProvider"], true);
+        assert_eq!(initialize["capabilities"]["foldingRangeProvider"], true);
+        assert_eq!(
+            initialize["capabilities"]["codeActionProvider"]["codeActionKinds"],
+            json!(["quickfix", "source.organizeImports"])
+        );
+        assert_eq!(
             initialize["capabilities"]["completionProvider"]["triggerCharacters"],
-            json!(["."])
+            json!([".", "(", ","])
         );
         client.notify("initialized", json!({}));
         client
@@ -137,6 +155,108 @@ fn completion(client: &mut Client, uri: &str, source: &str, before: &str) -> Val
     let line = head.lines().count() as u32 - 1;
     let column = head.lines().last().unwrap().encode_utf16().count() as u32;
     client.request(20, "textDocument/completion", position(uri, line, column))
+}
+
+#[test]
+fn formatting_uses_unsaved_text_and_does_not_edit_unchanged_lines() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Format.arem");
+    fs::write(&path, "let on_disk = 0\n").unwrap();
+    let uri = uri(&path);
+    let mut client = Client::new();
+    client.open(&uri, "let prefix = \"🎵\"\nlet n= - 3\nlet tail = 4\n");
+    client.diagnostics();
+    let params =
+        json!({"textDocument": {"uri": uri}, "options": {"tabSize": 4, "insertSpaces": false}});
+    assert_eq!(
+        client.request(2, "textDocument/formatting", params.clone()),
+        json!([{
+            "range": {"start": {"line": 1, "character": 0}, "end": {"line": 2, "character": 0}},
+            "newText": "let n = -3\n"
+        }])
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), "let on_disk = 0\n");
+    replace(&mut client, &uri, 2, "let n = -3\n");
+    client.diagnostics();
+    assert_eq!(
+        client.request(3, "textDocument/formatting", params.clone()),
+        json!([])
+    );
+    replace(&mut client, &uri, 3, "let n = (");
+    client.diagnostics();
+    assert!(
+        client
+            .request(4, "textDocument/formatting", params)
+            .is_null()
+    );
+    client.close();
+}
+
+#[test]
+fn outline_and_folding_work_without_successful_type_checking() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Outline.arem"));
+    let source = "open Core.IO\nopen Core.Option\n(** 🎵\n  documentation *)\n\
+                  pub type Row = {\n  count : I32\n}\n\
+                  trait Size {\n  type Output;\n  let size : Self -> Output\n}\n\
+                  let broken = nope\n";
+    let mut client = Client::new();
+    client.open(&uri, source);
+    let diagnostics = client.diagnostics();
+    assert!(!diagnostics["diagnostics"].as_array().unwrap().is_empty());
+    let params = json!({"textDocument": {"uri": uri}});
+    let symbols = client.request(2, "textDocument/documentSymbol", params.clone());
+    assert_eq!(symbols[0]["name"], "Row");
+    assert_eq!(symbols[0]["children"][0]["name"], "count");
+    assert_eq!(
+        symbols[0]["selectionRange"],
+        json!({"start": {"line": 4, "character": 9}, "end": {"line": 4, "character": 12}})
+    );
+    assert_eq!(symbols[1]["name"], "Size");
+    assert_eq!(symbols[1]["children"][0]["name"], "Output");
+    assert_eq!(symbols[1]["children"][1]["name"], "size");
+    assert_eq!(symbols[2]["name"], "broken");
+    let folds = client.request(3, "textDocument/foldingRange", params);
+    assert_eq!(
+        folds[0],
+        json!({"startLine": 0, "endLine": 1, "kind": "imports"})
+    );
+    assert_eq!(
+        folds[1],
+        json!({"startLine": 2, "endLine": 3, "kind": "comment"})
+    );
+    assert_eq!(folds[2], json!({"startLine": 4, "endLine": 6}));
+    client.close();
+}
+
+#[test]
+fn document_highlights_follow_binding_identity_across_shadowing() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Highlight.arem"));
+    let mut client = Client::new();
+    client.open(
+        &uri,
+        "let shade = 1\nlet result = let shade = 2 in shade + shade\nlet outer = shade\n",
+    );
+    client.diagnostics();
+    let inner = client.request(2, "textDocument/documentHighlight", position(&uri, 1, 30));
+    assert_eq!(
+        inner,
+        json!([
+            {"kind": 3, "range": {"start": {"line": 1, "character": 17}, "end": {"line": 1, "character": 22}}},
+            {"kind": 2, "range": {"start": {"line": 1, "character": 30}, "end": {"line": 1, "character": 35}}},
+            {"kind": 2, "range": {"start": {"line": 1, "character": 38}, "end": {"line": 1, "character": 43}}}
+        ])
+    );
+    let outer = client.request(3, "textDocument/documentHighlight", position(&uri, 0, 4));
+    assert_eq!(
+        outer,
+        json!([
+            {"kind": 3, "range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 9}}},
+            {"kind": 2, "range": {"start": {"line": 2, "character": 12}, "end": {"line": 2, "character": 17}}}
+        ])
+    );
+    client.close();
 }
 
 #[test]
@@ -469,8 +589,239 @@ fn completion_auto_imports_functions_and_values_from_unsaved_modules() {
     client.diagnostics();
     client.diagnostics();
     let items = completion(&mut client, &main_uri, source, "= zz_f");
-    assert_eq!(items[0]["textEdit"]["newText"], "Helper.zz_func");
-    assert!(items[0]["additionalTextEdits"].is_null());
+    assert_eq!(items[0]["textEdit"]["newText"], "zz_func");
+    assert_eq!(items[0]["additionalTextEdits"][0]["newText"], ", zz_func");
+    client.close();
+}
+
+#[test]
+fn import_selectors_complete_types_constructors_and_public_exports() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path().join("Library.arem");
+    fs::write(
+        &library,
+        "pub type Box = Box of I32 | Empty\npub opaque type Secret = Secret of I32\n\
+         pub trait Score { let score : Self -> I32 }\npub let shown = 7\nlet hidden = 3\n",
+    )
+    .unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let mut client = Client::new();
+    let source = "open Library (Bo";
+    client.open(&uri, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "(Bo");
+    let edits: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["textEdit"]["newText"].as_str().unwrap())
+        .collect();
+    assert_eq!(edits, ["Box (Box)", "Box"]);
+    let source = "open Library (Box (Empty, B))\nlet result = 0";
+    replace(&mut client, &uri, 2, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, ", B");
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["textEdit"]["newText"], "Box");
+    let target = client.request(21, "textDocument/definition", position(&uri, 0, 8));
+    assert_eq!(
+        target["uri"],
+        Url::from_file_path(&library).unwrap().as_str()
+    );
+    let source = "open Library (Bo (Empty))";
+    replace(&mut client, &uri, 3, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "(Bo");
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["textEdit"]["newText"], "Box");
+    let source = "open public Library (Sc";
+    replace(&mut client, &uri, 4, source);
+    client.diagnostics();
+    assert_eq!(completion(&mut client, &uri, source, "(Sc"), json!([]));
+    let source = "open Library (shown)\nunopen Lib";
+    replace(&mut client, &uri, 5, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, "unopen Lib");
+    assert_eq!(items[0]["label"], "Library");
+    client.close();
+}
+
+#[test]
+fn type_and_trait_completion_offer_the_right_imports_in_each_namespace() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("Library.arem"),
+        "pub type RowShape = RowShape of I32\npub trait RowScore { let score : Self -> I32 }\n",
+    )
+    .unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let mut client = Client::new();
+    let source = "let carry (shape : RowSh) = shape\n";
+    client.open(&uri, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, ": RowSh");
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["label"], "RowShape");
+    assert_eq!(
+        items[0]["additionalTextEdits"][0]["newText"],
+        "open Library (RowShape)\n"
+    );
+    let source = "let carry<'a : RowSc> (shape : 'a) = shape\n";
+    replace(&mut client, &uri, 2, source);
+    client.diagnostics();
+    let items = completion(&mut client, &uri, source, ": RowSc");
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["kind"], 8);
+    assert_eq!(
+        items[0]["additionalTextEdits"][0]["newText"],
+        "open Library (RowScore)\n"
+    );
+    let source = "let carry<'a : RowScore> (shape : 'a) = shape\n";
+    replace(&mut client, &uri, 3, source);
+    let diagnostic = client.diagnostics()["diagnostics"][0].clone();
+    let actions = client.request(
+        21,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri}, "range": diagnostic["range"],
+            "context": {"only": ["quickfix"], "diagnostics": [diagnostic]}
+        }),
+    );
+    assert_eq!(
+        actions[0]["edit"]["changes"][&uri][0]["newText"],
+        "open Library (RowScore)\n"
+    );
+    replace(
+        &mut client,
+        &uri,
+        4,
+        "open Library (RowScore)\nlet carry<'a : RowScore> (shape : 'a) = shape\n",
+    );
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    client.close();
+}
+
+#[test]
+fn constructor_quick_fix_extends_an_import_and_versions_the_edit() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("Palette.arem"),
+        "pub type Shade = CrimsonTint | DeepBlue\n",
+    )
+    .unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let mut client = Client::with_capabilities(
+        json!({"workspace": {"workspaceEdit": {"documentChanges": true}}}),
+    );
+    client.open(&uri, "open Palette (Shade)\nlet tint = CrimsonTint\n");
+    let diagnostic = client.diagnostics()["diagnostics"][0].clone();
+    let params = json!({
+        "textDocument": {"uri": uri},
+        "range": diagnostic["range"],
+        "context": {"only": ["quickfix"], "diagnostics": [diagnostic]}
+    });
+    let actions = client.request(2, "textDocument/codeAction", params.clone());
+    assert_eq!(actions.as_array().unwrap().len(), 1);
+    assert_eq!(actions[0]["title"], "Import `CrimsonTint` from `Palette`");
+    assert_eq!(actions[0]["isPreferred"], true);
+    let change = &actions[0]["edit"]["documentChanges"][0];
+    assert_eq!(change["textDocument"], json!({"uri": uri, "version": 1}));
+    assert_eq!(
+        change["edits"],
+        json!([{
+            "range": {"start": {"line": 0, "character": 19}, "end": {"line": 0, "character": 19}},
+            "newText": ", Shade (CrimsonTint)"
+        }])
+    );
+    replace(
+        &mut client,
+        &uri,
+        2,
+        "open Palette (Shade, Shade (CrimsonTint))\nlet tint = CrimsonTint\n",
+    );
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    assert_eq!(
+        client.request(3, "textDocument/codeAction", params),
+        json!([])
+    );
+    client.close();
+}
+
+#[test]
+fn a_module_typo_quick_fix_changes_only_the_misspelled_segment() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::create_dir(directory.path().join("Package")).unwrap();
+    fs::write(
+        directory.path().join("Package/Numbers.arem"),
+        "pub let answer = 42\n",
+    )
+    .unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let mut client = Client::new();
+    client.open(&uri, "open Package.Numebrs (answer)\nlet result = answer\n");
+    let diagnostic = client.diagnostics()["diagnostics"][0].clone();
+    let actions = client.request(
+        2,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]}
+        }),
+    );
+    assert_eq!(actions.as_array().unwrap().len(), 1);
+    assert_eq!(actions[0]["title"], "Use module `Package.Numbers`");
+    assert_eq!(
+        actions[0]["edit"]["changes"][&uri],
+        json!([{
+            "range": {"start": {"line": 0, "character": 13}, "end": {"line": 0, "character": 20}},
+            "newText": "Numbers"
+        }])
+    );
+    replace(
+        &mut client,
+        &uri,
+        2,
+        "open Package.Numbers (answer)\nlet result = answer\n",
+    );
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    client.close();
+}
+
+#[test]
+fn organize_imports_sorts_selectors_without_moving_opens_or_comments() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let mut client = Client::new();
+    client.open(
+        &uri,
+        "open Core.Option (Option (Some), Option, Option (None, Some))\n\
+                       open Core.Bool (or_, (* keep *) not)\n\
+                       open Core.Result (is_ok, is_err, is_ok)\n",
+    );
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    let actions = client.request(
+        2,
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+            "context": {"only": ["source.organizeImports"], "diagnostics": []}
+        }),
+    );
+    assert_eq!(actions.as_array().unwrap().len(), 1);
+    let edits = actions[0]["edit"]["changes"][&uri].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        edits[0]["range"]["start"],
+        json!({"line": 0, "character": 17})
+    );
+    assert_eq!(edits[0]["newText"], "(Option, Option (None, Some))");
+    assert_eq!(
+        edits[1]["range"]["start"],
+        json!({"line": 2, "character": 17})
+    );
+    assert_eq!(edits[1]["newText"], "(is_err, is_ok)");
     client.close();
 }
 

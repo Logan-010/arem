@@ -1,0 +1,49 @@
+(** Documented value. *)
+-- ^ comment.documentation
+open Alloc.List
+--   ^ module
+pub type Choice = Empty | Present of I32
+--       ^ type
+--                        ^ constructor
+--                                   ^ type.builtin
+pub let choose (n : I32) =
+--      ^ function
+--              ^ variable.parameter
+--                  ^ type.builtin
+  Present n
+--^ constructor
+
+let label = "a\nb"
+--             ^ string.escape
+
+let markers = "----- and (* still text *)"
+--               ^ string
+
+let selected = Core.Char.to_u32 'λ'
+--                       ^ function.call
+--                              ^ character
+
+  open Core.Option (Option (Some, None))
+--^ keyword.import
+--                  ^ type
+--                          ^ constructor
+
+let patterns value = match value with
+  | Some (whole as (Left, right)) -> right
+--        ^ variable
+--                  ^ constructor
+--                        ^ variable
+  | None -> 'x'
+--  ^ constructor
+
+let curried = fun first second -> first
+--                ^ variable.parameter
+--                      ^ variable.parameter
+
+foreign async receive : String -> String = rust "sample::receive"
+--      ^ keyword.coroutine
+foreign empty<lifetime 'a> : &'a String -> IO<Bool> = rust "sample::empty"
+--                      ^ label
+--                            ^ label
+let escaped = '\n'
+--              ^ string.escape

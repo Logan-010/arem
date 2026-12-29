@@ -347,11 +347,10 @@ trailing on a code line, or separated from a binding by an import or `;;` does
 not attach to that binding. Decorative `(*** ... *)` blocks remain ordinary
 comments. This convention can be extended when module/type/trait syntax lands.
 
-The first `aremdoc` command renders one parsed module as static HTML with binding
-navigation, explicit signatures, and escaped plain-text comments. It does not
-resolve imports or validate types; output must not be mistaken for a successful
-compilation. Inferred signatures, Markdown, cross-links, project-wide discovery,
-type/trait documentation, and documentation tests remain planned work.
+`aremdoc` renders one parsed module as static HTML with declaration navigation,
+explicit signatures, Markdown comments, and local documentation links.
+Its default syntax-only mode does not resolve imports or validate types;
+`--infer` also uses the front-end checker. See [API documentation](documentation.md).
 
 ### Traits (core requirement)
 

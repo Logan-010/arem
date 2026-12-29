@@ -9,11 +9,12 @@ use aremc::project::{CheckedProject, SourceModule};
 use aremc::syntax::{Binding, ExprKind, Item, Pattern, PatternKind};
 
 mod declarations;
+mod markdown;
 
 /// Render a single source module. This is syntax-based, not type-checked docs:
 /// signatures contain explicit annotations only. All top-level declarations
 /// appear, including private ones, but opaque representations remain hidden.
-/// Leading standalone `(** ... *)` comments provide plain-text documentation.
+/// Leading standalone `(** ... *)` comments provide Markdown documentation.
 pub fn render_module(name: &str, source: &str) -> Result<String, ParseError> {
     render(name, source, None)
 }
@@ -33,6 +34,7 @@ fn render(name: &str, source: &str, checked: Option<&CheckedModule>) -> Result<S
         .iter()
         .map(|item| declarations::describe(item, source, &lexed))
         .collect::<Vec<_>>();
+    let links = documentation_links(&entries);
     let title = escape_html(name);
     let description = if checked.is_some() {
         "Source signatures are followed by inferred types and trait constraints."
@@ -49,7 +51,13 @@ fn render(name: &str, source: &str, checked: Option<&CheckedModule>) -> Result<S
 <style>
 body {{ max-width: 64rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.6 system-ui, sans-serif; }}
 pre {{ padding: 1rem; background: #f2f3f5; overflow: auto; }}
-.documentation {{ white-space: pre-wrap; }}
+.documentation table {{ border-collapse: collapse; }}
+.documentation th, .documentation td {{ padding: .25rem .6rem; border: 1px solid #ccc; }}
+.syntax-comment {{ color: #5c626b; }}
+.syntax-keyword {{ color: #633293; }}
+.syntax-type {{ color: #175b85; }}
+.syntax-string {{ color: #246533; }}
+.syntax-literal {{ color: #853b08; }}
 section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
 .member {{ border-left: 2px solid #ddd; padding-left: 1rem; margin-top: 1.5rem; }}
 .kind {{ font-size: .85rem; color: #555; }}
@@ -126,6 +134,7 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                 window_start,
                 declaration.span.start,
                 false,
+                &links,
             );
             if !declaration.note.is_empty() {
                 writeln!(html, "<p>{}</p>", escape_html(declaration.note)).unwrap();
@@ -155,6 +164,7 @@ section {{ border-top: 1px solid #ddd; margin-top: 2rem; }}
                         member_end,
                         member.span.start,
                         true,
+                        &links,
                     );
                     if member.checked
                         && let Some(ty) =
@@ -244,6 +254,28 @@ fn anchor_for(
     }
 }
 
+fn documentation_links(entries: &[Vec<declarations::Declaration>]) -> markdown::Links {
+    let mut links = markdown::Links::default();
+    for (index, entry) in entries.iter().enumerate() {
+        for (member_index, declaration) in entry.iter().enumerate() {
+            let anchor = anchor_for(declaration, index, member_index, entry.len());
+            links.insert(declaration.title.clone(), anchor.clone());
+            for (visible_index, member) in declaration
+                .members
+                .iter()
+                .filter(|member| member.visible)
+                .enumerate()
+            {
+                links.insert(
+                    format!("{}.{}", declaration.title, member.name),
+                    format!("{anchor}-{}-{visible_index}", member.kind),
+                );
+            }
+        }
+    }
+    links
+}
+
 fn render_docs(
     html: &mut String,
     source: &str,
@@ -251,14 +283,12 @@ fn render_docs(
     previous_end: usize,
     start: usize,
     member: bool,
+    links: &markdown::Links,
 ) {
     for comment in leading_docs(source, lexed, previous_end, start, member) {
-        writeln!(
-            html,
-            "<p class=\"documentation\">{}</p>",
-            escape_html(comment)
-        )
-        .unwrap();
+        html.push_str("<div class=\"documentation\">\n");
+        markdown::render(html, source, comment, links);
+        html.push_str("</div>\n");
     }
 }
 
@@ -268,23 +298,23 @@ fn leading_docs<'a>(
     previous_end: usize,
     start: usize,
     member: bool,
-) -> impl Iterator<Item = &'a str> {
+) -> impl Iterator<Item = &'a Comment> {
     let first = lexed
         .comments
         .partition_point(|comment| comment.span.start < previous_end);
     lexed.comments[first..]
         .iter()
         .take_while(move |comment| comment.span.start <= start)
-        .filter_map(move |comment| {
+        .filter(move |comment| {
             if comment.kind != CommentKind::Documentation || comment.span.end > start {
-                return None;
+                return false;
             }
             let line_start = source[..comment.span.start]
                 .rfind('\n')
                 .map_or(0, |index| index + 1);
             let prefix = source[line_start..comment.span.start].trim();
-            if (!prefix.is_empty() && !(member && prefix == "|"))
-                || lexed.tokens[lexed
+            (prefix.is_empty() || member && prefix == "|")
+                && !lexed.tokens[lexed
                     .tokens
                     .partition_point(|token| token.span.start < comment.span.end)..]
                     .iter()
@@ -296,10 +326,6 @@ fn leading_docs<'a>(
                                 TokenKind::Pipe | TokenKind::Semicolon | TokenKind::Comma
                             ))
                     })
-            {
-                return None;
-            }
-            Some(comment.text.trim())
         })
 }
 
@@ -376,6 +402,7 @@ impl<'a> FunctionDocs<'a> {
             _ => return None,
         };
         let mut docs = leading_docs(source, &self.lexed, previous, start, member)
+            .map(|comment| comment.text.trim())
             .filter(|comment| !comment.is_empty())
             .peekable();
         if docs.peek().is_none() && note.is_empty() {
@@ -539,6 +566,74 @@ mod tests {
         .unwrap();
         assert!(html.contains("λ\nSecond line."));
         assert!(html.contains("More docs."));
+    }
+
+    #[test]
+    fn renders_markdown_and_links_only_to_visible_unambiguous_members() {
+        let source = r#"
+(** Read **UTF-8** with [the field](arem:Row.label).
+    See [helper](arem:helper), [hidden](arem:Secret.Hidden), and [ambiguous](arem:duplicate).
+
+    - An item with `inline code`.
+    - [Reference](https://example.org/docs).
+
+    ```arem
+    let text = "<example>"
+    ```
+*)
+type Row = { pub label : String }
+opaque type Secret = Hidden of I32
+let duplicate = 1
+let duplicate = 2
+let helper = ()
+"#;
+        let html = render_module("Markdown", source).unwrap();
+        assert!(html.contains("<strong>UTF-8</strong>"));
+        assert!(html.contains("<a href=\"#type-0-field-0\">the field</a>"));
+        assert!(html.contains("<a href=\"#binding-4\">helper</a>"));
+        assert!(!html.contains(">hidden</a>"));
+        assert!(!html.contains(">ambiguous</a>"));
+        assert!(html.contains("<li>An item with <code>inline code</code>.</li>"));
+        assert!(html.contains("<a href=\"https://example.org/docs\">Reference</a>"));
+        assert!(
+            html.contains(
+                "<code class=\"language-arem\"><span class=\"syntax-keyword\">let</span>"
+            )
+        );
+        assert!(html.contains("&quot;&lt;example&gt;&quot;"));
+    }
+
+    #[test]
+    fn markdown_cannot_inject_markup_or_load_images() {
+        let source = r#"
+(** <img src=x onerror=alert(1)>
+
+[unsafe](javascript:alert%281%29) [encoded](jav&#x61;script:alert%281%29)
+![image description](https://example.org/tracker)
+*)
+let x = 1
+"#;
+        let html = render_module("Safe", source).unwrap();
+        assert!(!html.contains("<img"));
+        assert!(html.contains("&lt;img"));
+        assert!(html.contains("image description"));
+        assert!(!html.contains("href=\"javascript:"));
+        assert!(!html.contains("example.org/tracker"));
+    }
+
+    #[test]
+    fn syntax_docs_keep_foreign_async_and_generic_bounds() {
+        let html = render_module(
+            "Foreign",
+            r#"
+foreign async read : String -> String = rust "sample::read"
+foreign encode<'a : Serialize> : 'a -> IO<String> = rust "sample::encode"
+"#,
+        )
+        .unwrap();
+        assert!(html.contains("foreign async read : String -&gt; String"));
+        assert!(html.contains("must be awaited"));
+        assert!(html.contains("encode&lt;&#39;a : Serialize&gt;"));
     }
 
     #[test]

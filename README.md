@@ -80,25 +80,38 @@ consuming, deferred console-output actions and Monad-dispatched `let*`. See
 
 Install with `cargo install --path bin/aremfmt --locked`. `aremfmt Main.arem`
 prints formatted source, `aremfmt --write Main.arem` updates it, and
-`aremfmt --check Main.arem` exits nonzero if formatting is needed. `--write`
-and `--check` accept multiple files; `aremfmt` without a file reads stdin.
+`aremfmt --check Main.arem` exits nonzero if formatting is needed.
+`aremfmt --diff Main.arem` previews edits as a unified diff with the same exit
+status as `--check`. All three modes accept multiple files; `aremfmt` without
+a file reads stdin.
 
-The formatter preserves existing line breaks within code, uses two spaces per
-indentation level, normalizes horizontal spacing, and keeps comments and
-literal spellings intact. It checks syntax before writing and does not change
-the program's tokens.
+The formatter preserves existing line breaks within code and derives two-space
+indentation from declarations, delimiters, and expression bodies, so it can
+repair incorrectly indented blocks. It normalizes horizontal spacing and keeps
+comments and literal spellings intact. It checks syntax before writing and
+does not change the program's tokens.
 
 ### Editor support
 
 Install with `cargo install --path bin/aremlsp --locked` and configure your LSP
 client to run `aremlsp` over standard input/output for `.arem` files. It
-completes module paths in `open`, in-scope names, qualified members, types, and
-record fields. Typing a prefix in an expression also suggests public functions
-and values from project modules, cached dependencies, and the bundled library.
-Accepting one adds a selective `open` when needed. Hover and completion show
+completes module paths in `open` and `unopen`, import selectors (including
+constructors), in-scope names, qualified members, types, trait bounds, and
+record fields. It suggests public exports from project modules, cached
+dependencies, and bundled libraries, and adds or extends a selective `open`
+when needed. Go to Definition also opens project and dependency modules from
+their import paths. Hover and completion show
 inferred types and the same function documentation as `aremdoc`, including
 for bundled functions and unsaved edits. The server also jumps to declarations
 and checks unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
+Editor commands can format an unsaved document with the same rules as
+`aremfmt`, show its declaration outline, fold imports, comments and declarations,
+and highlight occurrences of a resolved name in the current file.
+
+Quick fixes can import or qualify unresolved names and correct misspelled
+module paths. **Organize Imports** sorts and deduplicates selectors in
+single-line, comment-free import lists. It preserves the order of `open` and
+`unopen` directives, which affects name resolution and module initialization.
 
 For Aremgo projects, the server uses `Aremgo.toml` and `Aremgo.lock` and runs
 `cargo check --offline` in scratch space with the project's resolved Rust

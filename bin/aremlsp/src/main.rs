@@ -1,5 +1,8 @@
+mod actions;
 mod completion;
 mod diagnostics;
+mod imports;
+mod outline;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,10 +17,12 @@ use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response
 use lsp_types::notification::{self, Notification as _};
 use lsp_types::request::{self, Request as _};
 use lsp_types::{
-    CompletionOptions, GotoDefinitionParams, Hover, HoverContents, HoverParams, Location,
-    MarkupContent, MarkupKind, PositionEncodingKind, ServerCapabilities,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
-    TextDocumentSyncOptions, Uri,
+    CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
+    CompletionOptions, DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind,
+    DocumentHighlightParams, DocumentSymbolParams, FoldingRangeParams, GotoDefinitionParams, Hover,
+    HoverContents, HoverParams, Location, MarkupContent, MarkupKind, PositionEncodingKind,
+    ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
+    TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, Uri,
 };
 use serde_json::json;
 use url::Url;
@@ -36,7 +41,7 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let (connection, io) = Connection::stdio();
-    connection.initialize(serde_json::to_value(ServerCapabilities {
+    let client = connection.initialize(serde_json::to_value(ServerCapabilities {
         position_encoding: Some(PositionEncodingKind::UTF16),
         text_document_sync: Some(TextDocumentSyncCapability::Options(
             TextDocumentSyncOptions {
@@ -48,13 +53,30 @@ fn run() -> Result<()> {
         )),
         hover_provider: Some(lsp_types::HoverProviderCapability::Simple(true)),
         definition_provider: Some(lsp_types::OneOf::Left(true)),
+        document_highlight_provider: Some(lsp_types::OneOf::Left(true)),
+        document_formatting_provider: Some(lsp_types::OneOf::Left(true)),
+        document_symbol_provider: Some(lsp_types::OneOf::Left(true)),
+        folding_range_provider: Some(lsp_types::FoldingRangeProviderCapability::Simple(true)),
+        code_action_provider: Some(CodeActionProviderCapability::Options(CodeActionOptions {
+            code_action_kinds: Some(vec![
+                CodeActionKind::QUICKFIX,
+                CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
+            ]),
+            ..CodeActionOptions::default()
+        })),
         completion_provider: Some(CompletionOptions {
-            trigger_characters: Some(vec![".".into()]),
+            trigger_characters: Some(vec![".".into(), "(".into(), ",".into()]),
             ..CompletionOptions::default()
         }),
         ..ServerCapabilities::default()
     })?)?;
-    let mut server = Server::default();
+    let mut server = Server {
+        versioned_edits: client
+            .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        ..Server::default()
+    };
     let (jobs, results, worker) = diagnostics::worker()?;
     let mut revision = 0;
     loop {
@@ -111,6 +133,7 @@ struct Server {
     documents: BTreeMap<String, Document>,
     checked: BTreeMap<String, Arc<CheckedProject>>,
     published: BTreeSet<String>,
+    versioned_edits: bool,
 }
 
 impl Server {
@@ -207,6 +230,36 @@ impl Server {
                 serde_json::from_value::<lsp_types::CompletionParams>(request.params)
                     .map(|params| json!(self.complete(params.text_document_position)))
             }
+            request::CodeActionRequest::METHOD => {
+                serde_json::from_value::<CodeActionParams>(request.params)
+                    .map(|params| json!(self.code_actions(params)))
+            }
+            request::DocumentHighlightRequest::METHOD => {
+                serde_json::from_value::<DocumentHighlightParams>(request.params)
+                    .map(|params| json!(self.highlights(params.text_document_position_params)))
+            }
+            request::Formatting::METHOD => {
+                serde_json::from_value::<DocumentFormattingParams>(request.params)
+                    .map(|params| json!(self.formatting(&params.text_document.uri)))
+            }
+            request::DocumentSymbolRequest::METHOD => {
+                serde_json::from_value::<DocumentSymbolParams>(request.params).map(|params| {
+                    json!(
+                        self.documents
+                            .get(params.text_document.uri.as_str())
+                            .and_then(|document| outline::symbols(&document.text))
+                    )
+                })
+            }
+            request::FoldingRangeRequest::METHOD => {
+                serde_json::from_value::<FoldingRangeParams>(request.params).map(|params| {
+                    json!(
+                        self.documents
+                            .get(params.text_document.uri.as_str())
+                            .and_then(|document| outline::folds(&document.text))
+                    )
+                })
+            }
             _ => {
                 return Response::new_err(
                     request.id,
@@ -223,6 +276,16 @@ impl Server {
                 error.to_string(),
             ),
         }
+    }
+
+    fn formatting(&self, uri: &Uri) -> Option<Vec<TextEdit>> {
+        let source = &self.documents.get(uri.as_str())?.text;
+        let formatted = aremfmt::format(source).ok()?;
+        Some(
+            text::formatting_edit(source, &formatted)
+                .into_iter()
+                .collect(),
+        )
     }
 
     fn query(&self, params: TextDocumentPositionParams) -> Option<(&CheckedProject, usize)> {
@@ -277,6 +340,9 @@ impl Server {
     }
 
     fn definition(&self, params: TextDocumentPositionParams) -> Option<Location> {
+        if let Some(location) = self.import_definition(&params) {
+            return Some(location);
+        }
         let (checked, offset) = self.query(params)?;
         let entry = checked.entry();
         let (_, target) = at(entry.references.iter().chain(&entry.trait_methods), offset)?;
@@ -285,6 +351,63 @@ impl Server {
             self.uri(&target.module)?,
             text::range(source, target.span),
         ))
+    }
+
+    fn import_definition(&self, params: &TextDocumentPositionParams) -> Option<Location> {
+        let document = self.documents.get(params.text_document.uri.as_str())?;
+        let cursor = text::offset_at(&document.text, params.position)?;
+        let tokens = aremc::lexer::lex(&document.text).ok()?;
+        let before = tokens.partition_point(|token| token.span.start <= cursor);
+        let start = tokens[..before].iter().rposition(imports::is_directive)?;
+        let directive = imports::directive(&tokens[start..])?;
+        if cursor < directive.path_span.start || cursor >= directive.path_span.end {
+            return None;
+        }
+        let project = aremgo::DocumentProject::for_completion(&document.path);
+        let module = project
+            .importable_modules(&self.overlays())
+            .into_iter()
+            .find(|module| module.name == directive.path)?;
+        Some(Location::new(
+            self.uri(module.path())?,
+            lsp_types::Range::default(),
+        ))
+    }
+
+    fn highlights(&self, params: TextDocumentPositionParams) -> Option<Vec<DocumentHighlight>> {
+        let (checked, offset) = self.query(params)?;
+        let references = &checked.entry().references;
+        let target = at(references.iter(), offset)
+            .map(|(_, target)| target)
+            .or_else(|| {
+                references
+                    .values()
+                    .filter(|target| {
+                        target.module == checked.project.entry
+                            && target.span.start <= offset
+                            && offset < target.span.end
+                    })
+                    .min_by_key(|target| target.span.end - target.span.start)
+            })?;
+        let mut occurrences: BTreeMap<_, _> = references
+            .iter()
+            .filter(|(_, resolved)| *resolved == target)
+            .map(|(span, _)| (*span, DocumentHighlightKind::READ))
+            .collect();
+        if target.module == checked.project.entry {
+            occurrences.insert(target.span, DocumentHighlightKind::WRITE);
+        }
+        let source = &checked.project.modules[&checked.project.entry].source;
+        let lines = text::LineIndex::new(source);
+        Some(
+            occurrences
+                .into_iter()
+                .map(|(span, kind)| DocumentHighlight {
+                    range: lines.range(span),
+                    kind: Some(kind),
+                })
+                .collect(),
+        )
     }
 
     fn uri(&self, path: &Path) -> Option<Uri> {

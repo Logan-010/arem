@@ -1,6 +1,7 @@
 use std::fs;
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 fn aremgo(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_aremgo"))
@@ -59,6 +60,100 @@ fn scaffold_check_build_and_run_from_a_nested_directory() {
     assert!(!root.join("Cargo.toml").exists());
     assert!(!root.join("Cargo.lock").exists());
     assert!(root.join("target/aremgo/cargo/src/main.rs").is_file());
+}
+
+#[test]
+fn standard_stream_handles_read_write_and_flush_in_sync_and_async() {
+    let temporary = tempfile::tempdir().unwrap();
+    let sync = r#"
+open Alloc.String (from)
+open Alloc.Vec (from_utf8_text, into_utf8_text)
+open Core.IO
+open Std.IO
+open Test (assert_ok, assert_true)
+
+let main =
+  let* input = stdin () in
+  let* (first, input) = read input 1u32 in
+  let* (second, input) = read input 1u32 in
+  let* (eof, _) = read input 1u32 in
+  let first = assert_ok (into_utf8_text (assert_ok first)) in
+  let second = assert_ok (into_utf8_text (assert_ok second)) in
+  let () = assert_true (assert_ok (into_utf8_text (assert_ok eof)) = "") in
+  let* output = stdout () in
+  let* (written, output) = write output (from_utf8_text first) in
+  let () = assert_ok written in
+  let* (flushed, _) = flush output in
+  let () = assert_ok flushed in
+  let* errors = stderr () in
+  let* (written, errors) = write errors (from_utf8_text second) in
+  let () = assert_ok written in
+  let* (flushed, _) = flush errors in
+  pure (assert_ok flushed)
+"#;
+    let asynchronous = r#"
+open Alloc.String (from)
+open Alloc.Vec (from_utf8_text, into_utf8_text)
+open Core.IO
+open Std.Async (runtime, block_on)
+open Std.Async.IO
+open Test (assert_ok, assert_true)
+
+let main =
+  let* started = runtime 1u32 in
+  let rt = assert_ok started in
+  let rt_ref = &rt in
+  let* input = stdin () in
+  let* first = block_on rt_ref (read input 1u32) in
+  let (first, input) = assert_ok first in
+  let* second = block_on rt_ref (read input 1u32) in
+  let (second, input) = assert_ok second in
+  let* eof = block_on rt_ref (read input 1u32) in
+  let (eof, _) = assert_ok eof in
+  let first = assert_ok (into_utf8_text (assert_ok first)) in
+  let second = assert_ok (into_utf8_text (assert_ok second)) in
+  let () = assert_true (assert_ok (into_utf8_text (assert_ok eof)) = "") in
+  let* unused_output = stdout () in
+  let _ = write unused_output (from_utf8_text (String.from "unpolled")) in
+  let* output = stdout () in
+  let* written = block_on rt_ref (write output (from_utf8_text first)) in
+  let (result, output) = assert_ok written in
+  let () = assert_ok result in
+  let* flushed = block_on rt_ref (flush output) in
+  let (result, _) = assert_ok flushed in
+  let () = assert_ok result in
+  let* errors = stderr () in
+  let* written = block_on rt_ref (write errors (from_utf8_text second)) in
+  let (result, errors) = assert_ok written in
+  let () = assert_ok result in
+  let* flushed = block_on rt_ref (flush errors) in
+  let (result, _) = assert_ok flushed in
+  pure (assert_ok result)
+"#;
+    for (name, source) in [("sync-streams", sync), ("async-streams", asynchronous)] {
+        let root = temporary.path().join(name);
+        write(
+            &root,
+            "Aremgo.toml",
+            &format!("[package]\nname = '{name}'\n"),
+        );
+        write(&root, "src/Main.arem", source);
+        let mut child = Command::new(env!("CARGO_BIN_EXE_aremgo"))
+            .current_dir(&root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .arg("run")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"io").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{name}: {output:?}");
+        assert_eq!(output.stdout, b"i");
+        // Cargo's build messages may precede the program's stderr.
+        assert!(output.stderr.ends_with(b"\no"), "{output:?}");
+    }
 }
 
 #[test]

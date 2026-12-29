@@ -2,14 +2,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use aremc::infer::{COMPLETION_PROBE, Completion, CompletionKind, CompletionSite};
-use aremc::lexer::{Comment, CommentKind, Span, Token, TokenKind, lex, lex_with_comments};
+use aremc::lexer::{CommentKind, Span, Token, TokenKind, lex, lex_with_comments};
 use aremc::project::SourceModule;
 use lsp_types::{
     CompletionItem, CompletionItemKind, CompletionTextEdit, Documentation, Range,
     TextDocumentPositionParams, TextEdit,
 };
 
-use crate::{Server, text};
+use crate::{Server, imports, text};
 
 impl Server {
     pub(super) fn complete(
@@ -52,6 +52,81 @@ impl Server {
         let (qualifier, before) = qualifier(before);
         let mut overlays = self.overlays();
         let project = aremgo::DocumentProject::for_completion(&document.path);
+        if qualifier.is_empty()
+            && let Some(index) = before.iter().rposition(imports::is_directive)
+            && let Some(directive) = imports::directive(&lexed.tokens[index..])
+            && let Some(selection) = Selection::at(directive.rest, start, end)
+        {
+            let module = project
+                .importable_modules(&overlays)
+                .into_iter()
+                .find(|module| module.name == directive.path)?;
+            let exports = project.module_completion(
+                &overlays,
+                &module,
+                if selection.type_members.is_some() {
+                    ""
+                } else {
+                    prefix
+                },
+            );
+            let owners: BTreeSet<_> =
+                selection
+                    .type_members
+                    .as_ref()
+                    .map_or_else(BTreeSet::new, |members| {
+                        let mut owners = BTreeMap::<_, BTreeSet<_>>::new();
+                        for item in &exports.items {
+                            if let Some(owner) = &item.constructor_of {
+                                owners
+                                    .entry(owner.clone())
+                                    .or_default()
+                                    .insert(item.name.clone());
+                            }
+                        }
+                        owners
+                            .into_iter()
+                            .filter_map(|(owner, constructors)| {
+                                members.is_subset(&constructors).then_some(owner)
+                            })
+                            .collect()
+                    });
+            let mut candidates = Vec::new();
+            let mut replacements = Vec::new();
+            for item in exports.items {
+                if !item.name.starts_with(prefix)
+                    || directive.public && item.kind == CompletionKind::Trait
+                {
+                    continue;
+                }
+                let selector = if selection.type_members.is_some() {
+                    if item.kind != CompletionKind::Type || !owners.contains(&item.name) {
+                        continue;
+                    }
+                    item.name.clone()
+                } else {
+                    let selector = match (&selection.owner, &item.constructor_of) {
+                        (Some(owner), Some(exported)) if owner == exported => item.name.clone(),
+                        (Some(_), _) => continue,
+                        (None, _) => selector(&item),
+                    };
+                    if selection
+                        .selected
+                        .contains(&(item.constructor_of.clone(), item.name.clone()))
+                    {
+                        continue;
+                    }
+                    selector
+                };
+                replacements.push(selector);
+                candidates.push(item);
+            }
+            let mut items = documented_items(candidates.into_iter(), &exports.modules, range);
+            for (item, replacement) in items.iter_mut().zip(replacements) {
+                item.text_edit = Some(replace(range, replacement));
+            }
+            return Some(items);
+        }
         let before = if let Some((
             Token {
                 kind: TokenKind::Public,
@@ -77,6 +152,23 @@ impl Server {
             if token.kind == TokenKind::Open {
                 let modules = project.importable_modules(&overlays);
                 return Some(module_items(&modules, &qualifier, prefix, range).collect());
+            }
+            if token.kind == TokenKind::Unopen {
+                let mut modules: BTreeSet<_> = before[..before.len() - 1]
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, token)| token.kind == TokenKind::Open)
+                    .filter_map(|(index, _)| {
+                        imports::directive(&before[index..]).map(|open| open.path)
+                    })
+                    .collect();
+                modules.insert(vec!["Core".into(), "Prelude".into()]);
+                return Some(path_items(
+                    modules.iter().map(Vec::as_slice),
+                    &qualifier,
+                    prefix,
+                    range,
+                ));
             }
         }
         let mut probe_text = source.clone();
@@ -105,7 +197,10 @@ impl Server {
             &scope.modules,
             range,
         );
-        if scope.site != CompletionSite::Value {
+        if !matches!(
+            scope.site,
+            CompletionSite::Type | CompletionSite::Trait | CompletionSite::Value
+        ) {
             return Some(items);
         }
 
@@ -129,38 +224,146 @@ impl Server {
             let opened = scope.opened.contains(&module.name);
             let path = module.name.join(".");
             let exports = project.module_completion(&overlays, module, prefix);
-            for mut item in documented_items(
-                exports
-                    .items
-                    .into_iter()
-                    .filter(|item| !in_scope.contains(&item.name)),
-                &exports.modules,
-                range,
-            ) {
+            let mut selectors = BTreeMap::new();
+            let candidates: Vec<_> = exports
+                .items
+                .into_iter()
+                .filter(|item| {
+                    !in_scope.contains(&item.name)
+                        && match scope.site {
+                            CompletionSite::Type => item.kind == CompletionKind::Type,
+                            CompletionSite::Trait => item.kind == CompletionKind::Trait,
+                            _ => matches!(
+                                item.kind,
+                                CompletionKind::Value
+                                    | CompletionKind::Function
+                                    | CompletionKind::Constructor
+                            ),
+                        }
+                })
+                .inspect(|item| {
+                    selectors.insert(item.name.clone(), selector(item));
+                })
+                .collect();
+            for mut item in documented_items(candidates.into_iter(), &exports.modules, range) {
                 item.sort_text = Some(format!("2_{}_{}", item.label, path));
+                item.data = Some(serde_json::json!({ "module": path }));
                 item.detail = Some(match item.detail {
                     Some(ty) => format!("{ty} — {path}"),
                     None => path.clone(),
                 });
                 if opened && qualifier.is_empty() {
-                    item.text_edit = Some(CompletionTextEdit::Edit(TextEdit {
-                        range,
-                        new_text: format!("{path}.{}", item.label),
-                    }));
+                    if let Some(edit) = imports::extend_selector(
+                        source,
+                        &lexed.tokens,
+                        previous_end,
+                        &path,
+                        &selectors[&item.label],
+                    ) {
+                        item.additional_text_edits = Some(vec![edit]);
+                    } else {
+                        item.text_edit = Some(replace(range, format!("{path}.{}", item.label)));
+                    }
                 } else if !opened {
-                    item.additional_text_edits = Some(vec![import_edit(
+                    item.additional_text_edits = Some(vec![imports::add_selector(
                         source,
                         &lexed.comments,
                         previous_end,
                         declaration,
                         &path,
-                        &item.label,
+                        &selectors[&item.label],
                     )]);
                 }
                 items.push(item);
             }
         }
         Some(items)
+    }
+}
+
+fn selector(item: &Completion) -> String {
+    item.constructor_of.as_ref().map_or_else(
+        || item.name.clone(),
+        |owner| format!("{owner} ({})", item.name),
+    )
+}
+
+fn replace(range: Range, new_text: String) -> CompletionTextEdit {
+    CompletionTextEdit::Edit(TextEdit::new(range, new_text))
+}
+
+struct Selection {
+    owner: Option<String>,
+    selected: BTreeSet<(Option<String>, String)>,
+    type_members: Option<BTreeSet<String>>,
+}
+
+impl Selection {
+    fn at(tokens: &[Token], start: usize, end: usize) -> Option<Self> {
+        let [
+            Token {
+                kind: TokenKind::LeftParen,
+                ..
+            },
+            rest @ ..,
+        ] = tokens
+        else {
+            return None;
+        };
+        let mut selected = BTreeSet::new();
+        let mut owner = None;
+        let mut cursor_owner = None;
+        let mut type_members = None;
+        for (index, token) in rest.iter().enumerate() {
+            if token.span.start >= start && cursor_owner.is_none() {
+                let previous = &tokens[index];
+                if !matches!(previous.kind, TokenKind::LeftParen | TokenKind::Comma) {
+                    return None;
+                }
+                cursor_owner = Some(owner.clone());
+            }
+            match &token.kind {
+                TokenKind::Identifier(name) => {
+                    if owner.is_none()
+                        && rest
+                            .get(index + 1)
+                            .is_some_and(|next| next.kind == TokenKind::LeftParen)
+                    {
+                        if token.span.start == start {
+                            type_members = Some(
+                                rest[index + 2..]
+                                    .iter()
+                                    .take_while(|token| token.kind != TokenKind::RightParen)
+                                    .filter_map(|token| match &token.kind {
+                                        TokenKind::Identifier(name) => Some(name.clone()),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                            );
+                        }
+                        owner = Some(name.clone());
+                    } else if token.span.end <= start || token.span.start >= end {
+                        selected.insert((owner.clone(), name.clone()));
+                    }
+                }
+                TokenKind::LeftParen if owner.is_some() => {}
+                TokenKind::RightParen if owner.is_some() => owner = None,
+                TokenKind::RightParen if cursor_owner.is_some() => break,
+                TokenKind::RightParen => return None,
+                TokenKind::Comma => {}
+                _ => return None,
+            }
+        }
+        let owner = match cursor_owner {
+            Some(owner) => owner,
+            None if matches!(tokens.last()?.kind, TokenKind::Comma | TokenKind::LeftParen) => owner,
+            None => return None,
+        };
+        Some(Self {
+            owner,
+            selected,
+            type_members,
+        })
     }
 }
 
@@ -193,6 +396,7 @@ fn completion_item(item: Completion, range: Range) -> CompletionItem {
         CompletionKind::Function => CompletionItemKind::FUNCTION,
         CompletionKind::Constructor => CompletionItemKind::CONSTRUCTOR,
         CompletionKind::Type => CompletionItemKind::CLASS,
+        CompletionKind::Trait => CompletionItemKind::INTERFACE,
         CompletionKind::Module => CompletionItemKind::MODULE,
         CompletionKind::Method => CompletionItemKind::METHOD,
         CompletionKind::Field => CompletionItemKind::FIELD,
@@ -220,22 +424,40 @@ fn module_items<'a>(
     prefix: &'a str,
     range: Range,
 ) -> impl Iterator<Item = CompletionItem> + 'a {
-    let names: BTreeSet<_> = modules
-        .iter()
-        .filter_map(|module| module.name.strip_prefix(qualifier)?.first())
+    path_items(
+        modules.iter().map(|module| module.name.as_slice()),
+        qualifier,
+        prefix,
+        range,
+    )
+    .into_iter()
+}
+
+fn path_items<'a>(
+    paths: impl Iterator<Item = &'a [String]>,
+    qualifier: &[String],
+    prefix: &str,
+    range: Range,
+) -> Vec<CompletionItem> {
+    let names: BTreeSet<_> = paths
+        .filter_map(|module| module.strip_prefix(qualifier)?.first())
         .filter(|name| name.starts_with(prefix))
         .collect();
-    names.into_iter().map(move |name| {
-        completion_item(
-            Completion {
-                name: name.clone(),
-                kind: CompletionKind::Module,
-                detail: None,
-                definition: None,
-            },
-            range,
-        )
-    })
+    names
+        .into_iter()
+        .map(move |name| {
+            completion_item(
+                Completion {
+                    name: name.clone(),
+                    kind: CompletionKind::Module,
+                    detail: None,
+                    definition: None,
+                    constructor_of: None,
+                },
+                range,
+            )
+        })
+        .collect()
 }
 
 fn qualifier(mut tokens: &[Token]) -> (Vec<String>, &[Token]) {
@@ -257,50 +479,6 @@ fn qualifier(mut tokens: &[Token]) -> (Vec<String>, &[Token]) {
     }
     path.reverse();
     (path, tokens)
-}
-
-fn import_edit(
-    source: &str,
-    comments: &[Comment],
-    previous_end: usize,
-    declaration: usize,
-    path: &str,
-    name: &str,
-) -> TextEdit {
-    let newline = if source.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let anchor = comments
-        .iter()
-        .find(|comment| {
-            comment.span.start >= previous_end
-                && comment.span.end <= declaration
-                && (comment.kind == CommentKind::Documentation
-                    || source[previous_end..comment.span.start].contains(['\r', '\n']))
-        })
-        .map_or(declaration, |comment| comment.span.start);
-    let line_start = source[..anchor]
-        .rfind(['\r', '\n'])
-        .map_or(0, |end| end + 1);
-    let (offset, leading) = if previous_end == 0 {
-        (0, "")
-    } else if line_start >= previous_end && source[line_start..anchor].trim().is_empty() {
-        (line_start, "")
-    } else {
-        (anchor, newline)
-    };
-    TextEdit {
-        range: text::range(
-            source,
-            Span {
-                start: offset,
-                end: offset,
-            },
-        ),
-        new_text: format!("{leading}open {path} ({name}){newline}"),
-    }
 }
 
 fn identifier_char(ch: char) -> bool {

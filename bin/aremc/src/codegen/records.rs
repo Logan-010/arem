@@ -153,6 +153,7 @@ pub(super) fn emit(
                 .copied()
                 .zip(parameters.iter().cloned())
                 .collect(),
+            predicates: Vec::new(),
             callables: Vec::new(),
             async_definitions: BTreeMap::new(),
         };

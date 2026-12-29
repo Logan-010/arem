@@ -285,6 +285,12 @@ pub(crate) fn bundled_foreign_call(
         Some("Core/Char.arem") => Some(include_str!("../../../Arem/Core/ffi/char.rs")),
         Some("Alloc/String.arem") => Some(include_str!("../../../Arem/Alloc/ffi/string.rs")),
         Some("Alloc/Vec.arem") => Some(include_str!("../../../Arem/Alloc/ffi/vec.rs")),
+        Some("Std/IO.arem")
+            if matches!(path, "__arem::read" | "__arem::write" | "__arem::flush") =>
+        {
+            Some(include_str!("../../../Arem/Std/ffi/io.rs"))
+        }
+        Some("Std/Async/IO.arem") => Some(include_str!("../../../Arem/Std/ffi/async_io.rs")),
         Some("Std/Archive/Tar.arem") => Some(include_str!("../../../Arem/Std/ffi/tar.rs")),
         Some("Std/Archive/Zip.arem") => Some(include_str!("../../../Arem/Std/ffi/zip.rs")),
         Some(
@@ -1388,6 +1394,7 @@ struct Generator<'a> {
     used_records: BTreeSet<String>,
     checked_patterns: &'a BTreeMap<Span, crate::infer::CheckedPattern>,
     variables: BTreeMap<u32, String>,
+    predicates: Vec<crate::infer::Predicate>,
     callables: Vec<(String, String)>,
     async_definitions: BTreeMap<String, String>,
 }

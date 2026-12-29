@@ -74,6 +74,7 @@ replace `catch` with a match on the result. Rust panics retain Rust behavior.
 deliberately want Rust's panic-on-console-failure behavior,
 `Std.IO.print_line_or_panic` is the explicit convenience function. `Core.IO`
 does not depend on strings or hosted facilities.
+For handle-based input and output, see [standard streams](../Arem/Std/README.md#standard-streams).
 
 Foreign action construction still defers Rust calls. Explicit pure trait
 bridges are available under their separate [trust contract](traits.md).

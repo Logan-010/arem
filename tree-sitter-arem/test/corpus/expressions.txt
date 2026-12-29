@@ -79,7 +79,8 @@ let converted (x, y : I32 * Bool) = (y, x : Bool * I32)
                 (path
                   (identifier))
                 (tuple_pattern
-                  (identifier)
+                  (pattern_name
+                    (identifier))
                   (wildcard_pattern))))
             (alias_pattern
               (identifier)
@@ -87,7 +88,8 @@ let converted (x, y : I32 * Bool) = (y, x : Bool * I32)
                 (path
                   (identifier))
                 (tuple_pattern
-                  (identifier)
+                  (pattern_name
+                    (identifier))
                   (wildcard_pattern)))))
           (binary_expression
             (identifier)
@@ -95,8 +97,10 @@ let converted (x, y : I32 * Bool) = (y, x : Bool * I32)
           (let_expression
             (pattern_binding
               (tuple_pattern
-                (identifier)
-                (identifier))
+                (pattern_name
+                  (identifier))
+                (pattern_name
+                  (identifier)))
               (tuple_expression
                 (identifier)
                 (binary_expression
@@ -120,7 +124,8 @@ let converted (x, y : I32 * Bool) = (y, x : Bool * I32)
                   (identifier)
                   (identifier))))))
         (match_arm
-          (identifier)
+          (pattern_name
+            (identifier))
           (application
             (identifier)
             (record_expression
@@ -146,8 +151,10 @@ let converted (x, y : I32 * Bool) = (y, x : Bool * I32)
       (identifier)
       (annotated_pattern
         (tuple_pattern
-          (identifier)
-          (identifier))
+          (pattern_name
+            (identifier))
+          (pattern_name
+            (identifier)))
         (product_type
           (type_name
             (path
@@ -197,12 +204,14 @@ let letter = 'λ'
   (let_declaration
     (binding
       (identifier)
-      (character)))
+      (character
+        (escape_sequence))))
   (block_comment)
   (let_declaration
     (binding
       (identifier)
       (character))))
+
 ==================
 Async functions, async blocks, await, and unit bind
 ==================

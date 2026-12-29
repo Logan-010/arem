@@ -429,6 +429,7 @@ exclusive compiler privileges or treat general let operators as a goal.
   and payload assertions in `Test`.
 - [x] Bridge all six SHA-2 digest variants and Ed25519 signing and raw signature
   export through already-vendored crates.
+- [x] Add hosted and Tokio standard-stream handles, `Read`/`Write` bounds, and byte IO.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
   Argon2id, and AEAD bridges. Validate the package tests, generated Rust libraries,
   and an offline consumer using HTTP and async filesystem IO.
@@ -644,6 +645,8 @@ does not enable no_std executable emission.
 - [x] Provide stdout/stdin, `--write`, and `--check` modes.
 - [x] Test comment-preserving output, invalid input, and idempotent formatting
   with unchanged tokens across the examples.
+- [x] Derive indentation from compiler syntax and reuse the formatter in editors.
+- [x] Normalize comparison and generic spacing and add unified diff previews.
 
 ## 7. Language server (`aremlsp`)
 
@@ -655,11 +658,16 @@ does not enable no_std executable emission.
 - [x] Complete import paths and suggest public functions and values with selective auto-imports.
 - [x] Show generated function documentation in hover and completion using the HTML generator's comment attachment rules.
 - [x] Publish Rust type and borrow errors for unsaved Arem, using Aremgo's cached Git and Rust dependency resolution.
+- [x] Add document formatting, declaration outlines, folding, and resolved-name highlights.
+- [x] Complete import selectors, constructors, and trait bounds; navigate to imported modules.
+- [x] Add import and module-name quick fixes, and sort selectors without reordering opens.
 
 ### Tree-sitter
 
 - [x] Build the standalone `tree-sitter-arem` grammar and highlighting queries.
 - [x] Test the grammar corpus and parse the bundled Arem sources and examples in CI.
+- [x] Test highlight captures for declarations, types, calls, parameters, and string escapes.
+- [x] Highlight nested pattern roles, character escapes, lifetimes, and effect syntax.
 
 ## 8. Documentation generator (`aremdoc`)
 
@@ -691,7 +699,7 @@ does not enable no_std executable emission.
 - [x] Escape HTML and provide binding navigation anchors.
 - [x] Add CLI help, version, input/output handling, and failure exit codes.
 - [x] Test comment attachment, escaping, regeneration, diagnostics, and CLI failures.
-- [ ] Render Markdown and resolve documentation cross-links.
+- [x] Render Markdown, highlight fenced Arem examples, and resolve local documentation links.
 - [ ] Add project/module discovery and multi-module output.
 - [x] Include inferred signatures once type inference is available (`--infer`).
 - [x] Document types, native traits, implementations, and foreign interfaces, including visible member documentation.

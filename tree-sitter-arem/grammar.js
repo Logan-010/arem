@@ -22,7 +22,10 @@ module.exports = grammar({
       field("module", $.path),
       optional(seq("(", separated($.import_selector, ","), ")")),
     ),
-    import_selector: ($) => seq(field("name", $.identifier), optional(seq("(", separated($.identifier, ","), ")"))),
+    import_selector: ($) => seq(
+      field("name", $.identifier),
+      optional(seq("(", separated(field("constructor", $.identifier), ","), ")")),
+    ),
 
     let_declaration: ($) => seq(optional("pub"), $._let_group),
     _let_group: ($) => seq("let", choice($.binding, seq("rec", separated($.binding, "and")))),
@@ -109,9 +112,10 @@ module.exports = grammar({
     _pattern: ($) => choice($._single_pattern, $.alternative_pattern),
     _single_pattern: ($) => choice($._pattern_atom, $.constructor_pattern, $.alias_pattern),
     _pattern_atom: ($) => choice(
-      $.identifier, $.qualified_path, $.wildcard_pattern, $._literal, $.negative_pattern,
+      $.pattern_name, $.qualified_path, $.wildcard_pattern, $._literal, $.negative_pattern,
       $.record_pattern, $.parenthesized_pattern, $.tuple_pattern, $.annotated_pattern,
     ),
+    pattern_name: ($) => $.identifier,
     constructor_pattern: ($) => seq(field("constructor", $.path), field("payload", $._pattern_atom)),
     alias_pattern: ($) => prec.right(seq(field("name", $.identifier), "as", field("pattern", $._single_pattern))),
     alternative_pattern: ($) => prec.left(seq($._single_pattern, repeat1(seq("|", $._single_pattern)))),
@@ -171,7 +175,11 @@ module.exports = grammar({
     )),
     function_expression: ($) => prec.right(seq(
       "fun",
-      choice(seq("once", repeat1($._parameter)), alias("once", $.identifier), repeat1($._parameter)),
+      choice(
+        seq("once", repeat1(field("parameter", $._parameter))),
+        field("parameter", alias("once", $.identifier)),
+        repeat1(field("parameter", $._parameter)),
+      ),
       "->", field("body", $._expression),
     )),
     let_expression: ($) => prec.right(seq(
@@ -204,8 +212,17 @@ module.exports = grammar({
       /[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9_]*[0-9][0-9_]*)?([f](32|64))?/,
       /[0-9][0-9_]*[iu](8|16|32|64)/,
     )),
-    string: () => token(seq('"', repeat(choice(/[^"\\]+/, /\\[nrtb\\"' ]/)), '"')),
-    character: () => token(prec(1, seq("'", choice(/[^\\]/, /\\[nrtb\\"' ]/), "'"))),
+    string: ($) => seq(
+      '"',
+      repeat(choice(token.immediate(prec(1, /[^"\\]+/)), $.escape_sequence)),
+      token.immediate('"'),
+    ),
+    escape_sequence: () => token.immediate(/\\[nrtb\\"' ]/),
+    character: ($) => seq(
+      token(prec(1, "'")),
+      choice(token.immediate(prec(1, /[^\\]/)), $.escape_sequence),
+      token.immediate("'"),
+    ),
     boolean: () => choice("true", "false"),
     unit: () => seq("(", ")"),
     line_comment: () => token(seq("--", /[^\r\n]*/)),

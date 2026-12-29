@@ -159,6 +159,7 @@ impl Generator<'_> {
             used_records: BTreeSet::new(),
             checked_patterns: &module.checked_patterns,
             variables: self.variables.clone(),
+            predicates: self.predicates.clone(),
             callables: Vec::new(),
             async_definitions: BTreeMap::new(),
         };

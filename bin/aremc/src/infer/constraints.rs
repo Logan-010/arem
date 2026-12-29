@@ -178,6 +178,11 @@ impl Inferencer {
         let mut predicates = Vec::new();
         for parameter in &binding.type_parameters {
             for bound in &parameter.bounds {
+                if let Some(name) = bound.path.last()
+                    && self.at_completion(bound.span, name)
+                {
+                    return self.complete_trait(&bound.path, bound.span);
+                }
                 let spelling = bound.path.join(".");
                 let trait_name = self.trait_scope.get(&spelling).cloned().ok_or_else(|| {
                     self.error(bound.span, format!("unknown trait bound `{spelling}`"))

@@ -92,7 +92,8 @@ test first = (assert_eq (odd 3) true : Unit);; test second = ()
     (binding
       (identifier)
       (annotated_pattern
-        (identifier)
+        (pattern_name
+          (identifier))
         (type_name
           (path
             (identifier))))
@@ -110,7 +111,8 @@ test first = (assert_eq (odd 3) true : Unit);; test second = ()
     (binding
       (identifier)
       (annotated_pattern
-        (identifier)
+        (pattern_name
+          (identifier))
         (type_name
           (path
             (identifier))))
@@ -326,15 +328,28 @@ type Variant = | #[rust("helper")] Empty
 
 (source_file
   (type_declaration
-    (rust_attribute (string) (string))
-    (derive_attribute (string) (string))
+    (rust_attribute
+      (string)
+      (string))
+    (derive_attribute
+      (string)
+      (string))
     (identifier)
     (record_type
       (field_declaration
-        (rust_attribute (string) (string))
+        (rust_attribute
+          (string)
+          (string
+            (escape_sequence)
+            (escape_sequence)))
         (identifier)
-        (type_name (path (identifier))))))
+        (type_name
+          (path
+            (identifier))))))
   (type_declaration
     (identifier)
     (variant_list
-      (variant (rust_attribute (string)) (identifier)))))
+      (variant
+        (rust_attribute
+          (string))
+        (identifier)))))

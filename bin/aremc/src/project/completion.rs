@@ -116,9 +116,22 @@ fn files(root: &Path, sources: Sources<'_>) -> Vec<(Vec<String>, PathBuf)> {
 }
 
 impl ImportableModule {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Use the ordinary checker for types, final visibility, and re-exports.
     pub fn values(&self, entry: &Path, sources: Sources<'_>, prefix: &str) -> Vec<Completion> {
-        self.complete_values(entry, sources, prefix).items
+        self.complete_values(entry, sources, prefix)
+            .items
+            .into_iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    crate::infer::CompletionKind::Value | crate::infer::CompletionKind::Function
+                )
+            })
+            .collect()
     }
 
     pub fn complete_values(
@@ -167,15 +180,30 @@ fn may_export(source: &str, prefix: &str) -> bool {
             Item::Foreign(declaration) => {
                 declaration.public && declaration.name.starts_with(prefix)
             }
+            Item::Type(declaration) => {
+                declaration.public
+                    && (declaration.name.starts_with(prefix)
+                        || !declaration.opaque
+                            && declaration
+                                .constructors
+                                .iter()
+                                .any(|constructor| constructor.name.starts_with(prefix)))
+            }
+            Item::Trait(declaration) => declaration.public && declaration.name.starts_with(prefix),
             Item::Open {
                 public: true,
                 rust: false,
                 selectors,
                 ..
             } => selectors.as_ref().is_none_or(|selectors| {
-                selectors.iter().any(|selector| {
-                    selector.constructors.is_none() && selector.name.starts_with(prefix)
-                })
+                selectors
+                    .iter()
+                    .any(|selector| match &selector.constructors {
+                        None => selector.name.starts_with(prefix),
+                        Some(constructors) => {
+                            constructors.iter().any(|name| name.starts_with(prefix))
+                        }
+                    })
             }),
             _ => false,
         })

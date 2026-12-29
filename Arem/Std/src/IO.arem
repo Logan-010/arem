@@ -3,11 +3,41 @@ unopen Core.Prelude
 open Core.IO
 open Core.Result (Result)
 open Alloc.String
+open Alloc.Vec (Vec)
 
 (** Hosted Rust IO errors. Portable Core.IO does not depend on std::io. *)
 pub foreign type IoError = rust "std::io::Error"
 
 pub pure foreign trait Display = rust "core::fmt::Display" {}
+
+pub foreign type Stdin = rust "std::io::Stdin"
+pub foreign type Stdout = rust "std::io::Stdout"
+pub foreign type Stderr = rust "std::io::Stderr"
+
+(** Native input and output bounds. Operations on these handles remain deferred IO. *)
+pub pure foreign trait Read = rust "std::io::Read" {}
+pub pure foreign trait Write = rust "std::io::Write" {}
+
+foreign impl Read for Stdin {}
+foreign impl Write for Stdout {}
+foreign impl Write for Stderr {}
+
+pub foreign stdin : Unit -> IO<Stdin> = rust "std::io::stdin"
+pub foreign stdout : Unit -> IO<Stdout> = rust "std::io::stdout"
+pub foreign stderr : Unit -> IO<Stderr> = rust "std::io::stderr"
+
+(** Read up to the requested number of bytes in one bounded chunk. An empty
+    chunk means EOF for a nonzero request. Return the handle even on error. *)
+pub foreign read<'a : Read> : 'a -> FnOnce<U32, IO<Result<Vec<U8>, IoError> * 'a>> =
+  rust "__arem::read"
+
+(** Write every byte, or return the write error, together with the handle. *)
+pub foreign write<'a : Write> : 'a -> FnOnce<Vec<U8>, IO<Result<Unit, IoError> * 'a>> =
+  rust "__arem::write"
+
+(** Flush buffered output and return the handle. *)
+pub foreign flush<'a : Write> : 'a -> IO<Result<Unit, IoError> * 'a> =
+  rust "__arem::flush"
 
 (** Construct a deferred stdout write. The string and newline are written and
     flushed only when the action runs. An error is returned as Err. *)

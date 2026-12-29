@@ -1,17 +1,16 @@
-mod format;
-
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: aremfmt [--check | --write] [FILE ... | -]";
+const USAGE: &str = "usage: aremfmt [--check | --diff | --write] [FILE ... | -]";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Print,
     Check,
+    Diff,
     Write,
 }
 
@@ -38,6 +37,7 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
                 return Ok(true);
             }
             Some("--check") if mode == Mode::Print => mode = Mode::Check,
+            Some("--diff") if mode == Mode::Print => mode = Mode::Diff,
             Some("--write") if mode == Mode::Print => mode = Mode::Write,
             Some(flag) if flag.starts_with('-') && flag != "-" => return Err(USAGE.into()),
             _ => files.push(PathBuf::from(arg)),
@@ -62,11 +62,21 @@ fn run() -> Result<bool, Box<dyn std::error::Error>> {
         } else {
             fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?
         };
-        let formatted = format::format(&source).map_err(|error| error.render(&path, &source))?;
+        let formatted = aremfmt::format(&source).map_err(|error| error.render(&path, &source))?;
         match mode {
             Mode::Print => io::stdout().lock().write_all(formatted.as_bytes())?,
             Mode::Check if formatted != source => {
                 eprintln!("{}: formatting differs", path.display());
+                unchanged = false;
+            }
+            Mode::Diff if formatted != source => {
+                let label = path.to_string_lossy();
+                let diff = similar::TextDiff::from_lines(&source, &formatted);
+                write!(
+                    io::stdout().lock(),
+                    "{}",
+                    diff.unified_diff().header(&label, &label)
+                )?;
                 unchanged = false;
             }
             Mode::Write if formatted != source => {

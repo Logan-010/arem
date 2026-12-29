@@ -68,6 +68,7 @@ pub(super) fn native_trait(
         used_records: BTreeSet::new(),
         checked_patterns: &checked.entry().checked_patterns,
         variables: BTreeMap::new(),
+        predicates: Vec::new(),
         callables: Vec::new(),
         async_definitions: BTreeMap::new(),
     };
@@ -495,6 +496,7 @@ pub(super) fn evidence(
         used_records: BTreeSet::new(),
         checked_patterns: &checked.entry().checked_patterns,
         variables: BTreeMap::new(),
+        predicates: Vec::new(),
         callables: Vec::new(),
         async_definitions: BTreeMap::new(),
     };

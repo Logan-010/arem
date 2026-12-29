@@ -10,6 +10,7 @@ pub enum CompletionKind {
     Function,
     Constructor,
     Type,
+    Trait,
     Module,
     Method,
     Field,
@@ -20,6 +21,8 @@ pub struct Completion {
     pub kind: CompletionKind,
     pub detail: Option<String>,
     pub definition: Option<SourceLocation>,
+    /// The exported type selector for a constructor, if the module also exports its type.
+    pub constructor_of: Option<String>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub enum CompletionSite {
     Unknown,
     Value,
     Type,
+    Trait,
     Field,
 }
 
@@ -81,10 +85,11 @@ pub(crate) fn complete_exports(
     prefix: &str,
 ) -> Result<Vec<Completion>, ProjectError> {
     let mut inferencer = Inferencer::default();
-    let (_, exports) = inferencer.project_with_exports(project, false)?;
-    Ok(exports[&project.entry]
+    let (checked, exports) = inferencer.project_with_exports(project, false)?;
+    let entry = &checked[&project.entry];
+    let mut items: Vec<_> = exports[&project.entry]
         .iter()
-        .filter(|(name, scheme)| name.starts_with(prefix) && scheme.constructor.is_none())
+        .filter(|(name, _)| name.starts_with(prefix))
         .map(|(name, scheme)| {
             let ty = inferencer.resolve(&scheme.ty);
             Completion {
@@ -92,9 +97,33 @@ pub(crate) fn complete_exports(
                 kind: value_kind(scheme, &ty),
                 detail: Some(ty.to_string()),
                 definition: scheme.definition.clone(),
+                constructor_of: scheme.constructor.as_ref().and_then(|owner| {
+                    entry
+                        .type_exports
+                        .iter()
+                        .find_map(|(name, canonical)| (canonical == owner).then(|| name.clone()))
+                }),
             }
         })
-        .collect())
+        .collect();
+    for (exports, kind) in [
+        (&entry.type_exports, CompletionKind::Type),
+        (&entry.trait_exports, CompletionKind::Trait),
+    ] {
+        items.extend(
+            exports
+                .iter()
+                .filter(|(name, _)| name.starts_with(prefix))
+                .map(|(name, canonical)| Completion {
+                    name: name.clone(),
+                    kind,
+                    detail: Some(canonical.clone()),
+                    definition: None,
+                    constructor_of: None,
+                }),
+        );
+    }
+    Ok(items)
 }
 
 fn value_kind(scheme: &Scheme, ty: &Type) -> CompletionKind {
@@ -128,6 +157,7 @@ fn add(
             kind: CompletionKind::Module,
             detail: None,
             definition: None,
+            constructor_of: None,
         });
     } else {
         items.insert(
@@ -137,6 +167,7 @@ fn add(
                 kind,
                 detail: detail(),
                 definition: definition.cloned(),
+                constructor_of: None,
             },
         );
     }
@@ -161,12 +192,12 @@ impl Inferencer {
             })
     }
 
-    fn finish_completion(
+    fn finish_completion<T>(
         &mut self,
         items: Candidates,
         site: CompletionSite,
         span: Span,
-    ) -> Result<Type, Diagnostic> {
+    ) -> Result<T, Diagnostic> {
         let scope = &mut self.completion.as_mut().unwrap().scope;
         scope.site = site;
         scope.items = items.into_values().collect();
@@ -260,6 +291,26 @@ impl Inferencer {
             }
         }
         self.finish_completion(items, CompletionSite::Type, span)
+    }
+
+    pub(super) fn complete_trait<T>(
+        &mut self,
+        path: &[String],
+        span: Span,
+    ) -> Result<T, Diagnostic> {
+        let mut items = Candidates::new();
+        let prefix = qualifier(path);
+        for (name, qualified) in &self.trait_scope {
+            add(
+                &mut items,
+                name,
+                &prefix,
+                CompletionKind::Trait,
+                None,
+                || Some(qualified.clone()),
+            );
+        }
+        self.finish_completion(items, CompletionSite::Trait, span)
     }
 
     pub(super) fn complete_field(

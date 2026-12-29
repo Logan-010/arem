@@ -54,7 +54,7 @@ fn recursive_product_patterns_support_nested_variants_and_guards() {
     let source = "open Alloc.List\nopen Core.Option\npub let build (_ : Unit) : List<Option<I32>> = Cons (Some 42, Cons (None, Nil))\npub let read (list : &List<Option<I32>>) : I32 = match list with | Cons (Some value, Cons (None, Nil)) when *value > 0 -> *value | _ -> 0";
     let fixture = Fixture::new(source);
     fixture.run("fn main() { let list = records::build(()); assert_eq!(records::read(&list), 42); assert_eq!(records::read(&list), 42); }", true);
-    let output = fixture.executable(&format!("{source}\nopen Core.IO\nopen Std.IO\nlet main = if read &(build ()) = 42 then print_line \"nested product\" else pure ()"));
+    let output = fixture.executable(&format!("{source}\nopen Core.IO\nopen Std.IO (print_line)\nlet main = if read &(build ()) = 42 then print_line \"nested product\" else pure ()"));
     assert_eq!(String::from_utf8_lossy(&output.stdout), "nested product\n");
     succeeds(output);
 }

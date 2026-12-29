@@ -2,8 +2,10 @@ use aremc::diagnostic::Diagnostic;
 use aremc::lexer::{Span, TokenKind, lex_with_comments};
 use aremc::parser::{ParseError, parse};
 
+use crate::layout::Layout;
+
 pub fn format(source: &str) -> Result<String, Diagnostic> {
-    parse(source).map_err(Diagnostic::from)?;
+    let module = parse(source).map_err(Diagnostic::from)?;
     let lexed = lex_with_comments(source)
         .map_err(ParseError::from)
         .map_err(Diagnostic::from)?;
@@ -21,9 +23,18 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
         .collect();
     pieces.sort_unstable_by_key(|piece| piece.span.start);
 
+    let layout = Layout::new(source, &lexed.tokens, &module);
+    let mut changes = layout.indent_changes().into_iter().peekable();
+    let mut indentation = 0;
     let mut output = String::with_capacity(source.len());
-    let mut indentation = Vec::new();
     for (index, piece) in pieces.iter().enumerate() {
+        while let Some((_, increase)) = changes.next_if(|(offset, _)| *offset <= piece.span.start) {
+            if increase {
+                indentation += 1;
+            } else {
+                indentation -= 1;
+            }
+        }
         let text = &source[piece.span.start..piece.span.end];
         if let Some(previous) = index.checked_sub(1).map(|index| &pieces[index]) {
             let gap = &source[previous.span.end..piece.span.start];
@@ -35,21 +46,12 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
                 if line_breaks > 1 {
                     output.push('\n');
                 }
-                let indent = column(gap);
-                while indentation.last().is_some_and(|&level| level > indent) {
-                    indentation.pop();
-                }
-                if indentation.last() != Some(&indent) {
-                    indentation.push(indent);
-                }
-                for _ in 1..indentation.len() {
+                for _ in 0..indentation {
                     output.push_str("  ");
                 }
-            } else if separated(previous, piece, gap) {
+            } else if separated(previous, piece, gap, &layout) {
                 output.push(' ');
             }
-        } else {
-            indentation.push(column(&source[..piece.span.start]));
         }
         output.push_str(text);
     }
@@ -85,29 +87,25 @@ pub fn format(source: &str) -> Result<String, Diagnostic> {
     Ok(output)
 }
 
-fn column(gap: &str) -> usize {
-    gap.rsplit(['\r', '\n'])
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .map(|ch| if ch == '\t' { 4 } else { 1 })
-        .sum()
-}
-
 struct Piece<'a> {
     span: Span,
     token: Option<&'a TokenKind>,
 }
 
-fn separated(left: &Piece<'_>, right: &Piece<'_>, gap: &str) -> bool {
+fn separated(left: &Piece<'_>, right: &Piece<'_>, gap: &str, layout: &Layout<'_>) -> bool {
     use TokenKind::*;
     match (left.token, right.token) {
-        // Preserve joint angle tokens: generics share these with comparisons,
-        // and the parser can split adjacent generic closers from `=`.
-        (Some(Operator(op)), _) | (_, Some(Operator(op))) if op.starts_with(['<', '>']) => {
-            !gap.is_empty()
-        }
+        // Do not join operator tokens: the parser can split `>>=` in type
+        // signatures, but this formatter preserves the lexer's tokenization.
         (Some(Operator(_)), Some(Operator(_))) => !gap.is_empty(),
+        (Some(_), Some(_))
+            if layout.comparisons.contains(&left.span.start)
+                || layout.comparisons.contains(&right.span.start) =>
+        {
+            true
+        }
+        (Some(Operator(op)), Some(_)) | (Some(_), Some(Operator(op))) if op == "<" => false,
+        (Some(_), Some(Operator(op))) if op.starts_with('>') => false,
         (Some(LeftParen), Some(Operator(op))) if op.starts_with('*') => true,
         (Some(Number(_)), Some(Dot)) | (Some(Dot), Some(Number(_))) => !gap.is_empty(),
         (Some(Semicolon | DoubleSemicolon), Some(Semicolon | DoubleSemicolon)) => true,
@@ -115,7 +113,11 @@ fn separated(left: &Piece<'_>, right: &Piece<'_>, gap: &str) -> bool {
         (_, Some(Comma | Semicolon | DoubleSemicolon | Dot | RightParen | RightBracket))
         | (Some(Dot | LeftParen | LeftBracket), _)
         | (Some(LeftBrace), Some(RightBrace)) => false,
-        (Some(Operator(op)), _) if op == "&" => false,
+        (Some(Operator(op)), Some(_))
+            if layout.prefix_operators.contains(&left.span.start) || op == "&" =>
+        {
+            false
+        }
         _ => true,
     }
 }
