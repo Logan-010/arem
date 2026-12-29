@@ -422,7 +422,7 @@ exclusive compiler privileges or treat general let operators as a goal.
   time, regex, Base64, JSON, TOML, CBOR, zlib, PNG/JPEG, BLAKE3, and Ed25519 verification.
 - [x] Supply Serde derives through Std and add typed Postcard, JSON, TOML, and CBOR codecs.
 - [x] Run native IO continuations inside the scopes of their borrowed locals in both backends.
-- [x] Add deferred `Core.IO.map`, native buffer constructors in `Alloc.Bytes`,
+- [x] Add deferred `Core.IO.map`, native buffer constructors in `Alloc.Vec`,
   and payload assertions in `Test`.
 - [x] Bridge all six SHA-2 digest variants and Ed25519 signing and raw signature
   export through already-vendored crates.
@@ -508,6 +508,9 @@ does not enable no_std executable emission.
 - [x] Lower text literals as Rust `&'static str`, provide explicit owned
   conversion and concatenation in `Alloc.String`, and collect `Std.Env.argv`
   in one pass.
+- [x] Rename `Alloc.Bytes` to `Alloc.Vec`, add owned `Vec`/`List` conversion
+  (`to_list`, `from_list`) and `String.chars` character decoding, and extend
+  the portable foreign allowlist for the new vector primitives.
 - [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
 - [ ] Settle automatic prelude contents and long-term module/API compatibility.
 

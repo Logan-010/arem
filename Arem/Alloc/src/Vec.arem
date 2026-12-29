@@ -1,0 +1,73 @@
+unopen Core.Prelude
+
+open Core.IO (IO, pure)
+open Core.Result (Result)
+open Alloc.List (List, List (Nil, Cons), reverse)
+
+(** Native, owned allocation-backed buffers. Use Vec<U8> for binary data. *)
+pub foreign type Vec<'a> = rust "alloc::vec::Vec"
+
+(** The original bytes and UTF-8 validation error are retained by Rust. *)
+pub foreign type FromUtf8Error = rust "alloc::string::FromUtf8Error"
+
+(** Construct an empty native buffer without allocating. *)
+pub foreign empty<'a> : Unit -> IO<Vec<'a>> = rust "alloc::vec::Vec::new"
+
+foreign type Once<'a> = rust "core::iter::Once"
+foreign once<'a> : 'a -> IO<Once<'a>> = rust "core::iter::once"
+foreign collect_one<'a> : Once<'a> -> IO<Vec<'a>> =
+  rust "core::iter::FromIterator::from_iter"
+
+(** Construct a buffer with one element. *)
+pub let singleton (value : 'a) : IO<Vec<'a>> =
+  let* items = once value in
+  collect_one items
+
+(** Take ownership of the UTF-8 bytes in a String. *)
+pub foreign from_utf8_text : String -> IO<Vec<U8>> =
+  rust "alloc::string::String::into_bytes"
+
+(** Validate UTF-8 and take ownership of the bytes as a String. *)
+pub foreign into_utf8_text : Vec<U8> -> IO<Result<String, FromUtf8Error>> =
+  rust "alloc::string::String::from_utf8"
+
+(** Append an owned element to the end of a native buffer. *)
+foreign push<'a> : Vec<'a> * 'a -> IO<Vec<'a>> = rust "__arem::push"
+
+(** Count the elements in a buffer, returning the count with the buffer. *)
+foreign len<'a> : Vec<'a> -> IO<U64 * Vec<'a>> = rust "__arem::len"
+
+(** Remove the final element, returning it with the shortened buffer.
+    Call only on a non-empty buffer. *)
+foreign pop<'a> : Vec<'a> -> IO<'a * Vec<'a>> = rust "__arem::pop"
+
+(** Grow a buffer with the elements of a list, preserving element order. *)
+let rec accumulate (state : List<'a> * Vec<'a>) : IO<Vec<'a>> =
+  match state with
+  | (Nil, buffer) -> pure buffer
+  | (Cons (head, tail), buffer) ->
+    let* pushed = push (buffer, head) in
+    accumulate (tail, pushed)
+
+(** Convert an owned list into an owned buffer, preserving element order. *)
+pub let from_list (list : List<'a>) : IO<Vec<'a>> =
+  let* buffer = empty () in
+  accumulate (list, buffer)
+
+(** Build a list by repeatedly removing the final element of a buffer. The
+    removed elements become the list heads, so the result is reversed. *)
+let rec build_list (state : Vec<'a> * U64) : IO<List<'a>> =
+  let (vec, size) = state in
+  if size = 0u64 then
+    pure (Nil : List<'a>)
+  else
+    let* pair = pop vec in
+    let (item, rest) = pair in
+    let* tail = build_list (rest, size - 1u64) in
+    pure (Cons (item, tail))
+
+(** Convert an owned buffer into an owned list, preserving element order. *)
+pub let to_list (vec : Vec<'a>) : IO<List<'a>> =
+  let* (size, buffer) = len vec in
+  let* reversed = build_list (buffer, size) in
+  pure (reverse reversed)

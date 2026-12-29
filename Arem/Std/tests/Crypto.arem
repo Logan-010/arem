@@ -1,4 +1,4 @@
-open Alloc.Bytes
+open Alloc.Vec
 open Alloc.String
 open Core.Clone (clone)
 open Core.IO (pure)

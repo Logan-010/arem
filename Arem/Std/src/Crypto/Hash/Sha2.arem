@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Core.IO (IO)
 
 pure foreign trait Digest = rust "sha2::Digest" {}

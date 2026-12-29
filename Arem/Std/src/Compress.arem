@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Core.IO (IO, defer, pure, unsafe_perform_io)
 open Core.Num.Convert (TryFromIntError)
 open Core.Result (Result, Result (Ok, Err))

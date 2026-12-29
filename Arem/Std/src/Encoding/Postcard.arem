@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Core.IO (IO, defer, unsafe_perform_io)
 open Core.Result (Result)
 open Std.Encoding.Serde (Serialize, DeserializeOwned)

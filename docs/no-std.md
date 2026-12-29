@@ -22,7 +22,7 @@ so the Prelude's forwarding values remain `not`, `min`, `max`, `abs`, and
 `signum`; programs still open IO explicitly. Std is not implicitly imported.
 `Core`, `Alloc`, `Std`, and `Test` are reserved. Core can only import Core
 modules; Alloc can only import Core and Alloc modules. Use `open Alloc.List`
-for boxed lists, `open Alloc.Bytes` for Rust byte buffers and UTF-8 conversion,
+for boxed lists, `open Alloc.Vec` for Rust byte buffers and UTF-8 conversion,
 and `open Alloc.String` for owned String trait evidence.
 
 ## Emit a no_std library

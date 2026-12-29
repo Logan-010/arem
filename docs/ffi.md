@@ -41,7 +41,7 @@ polls the native future without boxing it. Use an Arem async function
 to expose the operation as a first-class Arem future:
 
 ```ocaml
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Core.Result (Result)
 open Std.IO (IoError)
 
@@ -148,7 +148,7 @@ borrowed slice. Const parameters are outside this syntax.
 ## Allocation boundaries
 
 Core uses Rust `core` only. Alloc may additionally use Rust `alloc`; it contains
-`Alloc.List`, `Alloc.Bytes`, and opt-in `Alloc.String` trait evidence. Std may use
+`Alloc.List`, `Alloc.Vec`, and opt-in `Alloc.String` trait evidence. Std may use
 both and the hosted Rust ecosystem. Project consumers can supply external crate
 linkage.
 

@@ -2,7 +2,7 @@ unopen Core.Prelude
 
 open Core.IO (IO)
 open Core.Result (Result)
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Std.IO (IoError)
 
 pub foreign type File = rust "std::fs::File"

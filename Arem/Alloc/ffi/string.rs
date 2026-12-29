@@ -6,3 +6,7 @@ pub(super) fn concat(
     left.push_str(&right);
     left
 }
+
+pub(super) fn chars(text: alloc::string::String) -> alloc::vec::Vec<char> {
+    text.chars().collect()
+}

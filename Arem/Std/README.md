@@ -39,7 +39,7 @@ each module explicitly; `open Std` does not import its children.
 
 Open `Core.IO` to sequence the deferred actions. Fallible calls return `Result`
 with native errors or a documented Arem error type. Binary inputs use
-`Alloc.Bytes.Vec<U8>`; use `Alloc.Bytes` to convert between buffers and UTF-8
+`Alloc.Vec.Vec<U8>`; use `Alloc.Vec` to convert between buffers and UTF-8
 text. Operations generally take ownership of their inputs so they can run
 after the action is built. Std is rejected by `--emit-rust --no-std`; see
 [portability and backend limits](../../docs/no-std.md).

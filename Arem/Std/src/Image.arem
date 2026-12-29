@@ -2,7 +2,7 @@ unopen Core.Prelude
 
 open Core.IO (IO, defer, unsafe_perform_io)
 open Core.Result (Result)
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 
 pub foreign type Image = rust "image::DynamicImage"
 pub foreign type ImageError = rust "image::ImageError"

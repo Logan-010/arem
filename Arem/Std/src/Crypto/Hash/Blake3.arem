@@ -1,7 +1,7 @@
 unopen Core.Prelude
 
 open Core.IO (IO, defer, unsafe_perform_io)
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 
 (** The native 256-bit BLAKE3 digest. *)
 pub foreign type Digest = rust "blake3::Hash"

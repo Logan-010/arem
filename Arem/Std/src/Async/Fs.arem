@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Core.Result (Result)
 open Std.IO (IoError)
 

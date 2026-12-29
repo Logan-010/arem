@@ -4,6 +4,9 @@ open Core.Clone (Clone)
 open Core.Cmp.Ord (Ord)
 open Core.Cmp.PartialEq (PartialEq)
 open Core.Cmp.PartialOrd (PartialOrd)
+open Core.IO (IO)
+open Alloc.List (List)
+open Alloc.Vec (Vec, to_list)
 
 foreign impl Clone for String {}
 foreign impl Ord for String {}
@@ -20,3 +23,11 @@ pure foreign concat_pair : (String * String) -> String = rust "__arem::concat"
 (** Concatenate two owned strings in order. *)
 pub let concat (left : String) =
   fun once (right : String) -> concat_pair (left, right)
+
+(** Take ownership of the string's characters as a native buffer. *)
+foreign char_buffer : String -> IO<Vec<Char>> = rust "__arem::chars"
+
+(** Decode a string into a list of its characters, preserving order. *)
+pub let chars (text : String) : IO<List<Char>> =
+  let* buffer = char_buffer text in
+  to_list buffer

@@ -283,6 +283,7 @@ pub(crate) fn bundled_foreign_call(
     }
     let source = match module {
         Some("Alloc/String.arem") => Some(include_str!("../../../Arem/Alloc/ffi/string.rs")),
+        Some("Alloc/Vec.arem") => Some(include_str!("../../../Arem/Alloc/ffi/vec.rs")),
         Some("Std/Archive/Tar.arem") => Some(include_str!("../../../Arem/Std/ffi/tar.rs")),
         Some("Std/Archive/Zip.arem") => Some(include_str!("../../../Arem/Std/ffi/zip.rs")),
         Some(

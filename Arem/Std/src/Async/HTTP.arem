@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Alloc.Bytes (Vec)
+open Alloc.Vec (Vec)
 open Core.Clone (Clone, clone)
 open Core.IO (IO)
 open Core.Result (Result)

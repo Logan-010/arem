@@ -1,4 +1,4 @@
-open Alloc.Bytes
+open Alloc.Vec
 open Alloc.String
 open Core.IO (IO, pure)
 open Core.Result (Result (Ok, Err))

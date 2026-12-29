@@ -28,10 +28,11 @@ This is akin to Rust's `core` crate. It's portable, and can run anywhere.
 ## Alloc
 
 Alloc uses Rust `core` and `alloc`. Open `Alloc.List` for boxed lists,
-`Alloc.Bytes` for owned Rust byte buffers and UTF-8 conversion, or
-`Alloc.String` for owned `String` conversion, comparison, clone evidence, and
-concatenation. Use `String.from "text"` to copy a borrowed literal into an owned
-string.
+`Alloc.Vec` for owned Rust byte buffers, UTF-8 conversion, and `Vec`/`List`
+conversion, or `Alloc.String` for owned `String` conversion, comparison, clone
+evidence, concatenation, and character decoding. Use `String.from "text"` to
+copy a borrowed literal into an owned string, and `String.chars` to decode it
+into a list of characters.
 
 This is akin to Rust's `alloc` crate. It's portable, and can run almost anywhere.
 
