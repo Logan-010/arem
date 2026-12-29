@@ -4,7 +4,8 @@ Arem's portable allocation-backed namespace. It may depend on Rust `core` and
 `alloc`, but not `std`.
 
 - `Alloc.List`: boxed, immutable linked lists. `uncons` moves the head and
-  tail out if present. `map` and `fold_left` consume each element in order. Pass
+  tail out if present. `append (left, right)` joins two owned lists in order.
+  `map` and `fold_left` consume each element in order. Pass
   `fold_left` a reusable callback and the pair `(initial, list)`; the callback
   receives `(accumulator, element)`. These functions use the native call stack.
 - `Alloc.Vec`: `Vec<U8>` maps directly to Rust's owned byte buffer.

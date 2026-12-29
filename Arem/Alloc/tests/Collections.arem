@@ -1,5 +1,5 @@
 open Alloc.Vec
-open Alloc.List (List, List (Nil, Cons), fold_left, map, uncons)
+open Alloc.List (List, List (Nil, Cons), append, fold_left, map, uncons)
 open Alloc.String
 open Core.Option (Option (None, Some))
 open Core.Result (Result (Ok, Err))
@@ -15,6 +15,20 @@ test list_map_and_fold_preserve_order =
 test uncons_moves_the_element_and_tail =
   match uncons (Cons ((String.from "first"), Nil)) with
   | Some (head, Nil) -> (assert (head = (String.from "first")) : Unit)
+  | _ -> (assert false : Unit)
+
+test append_preserves_both_lists_in_order =
+  let left = Cons (String.from "first", Cons (String.from "second", Nil)) in
+  let right = Cons (String.from "third", Cons (String.from "fourth", Nil)) in
+  match append (left, right) with
+  | Cons ("first", Cons ("second", Cons ("third", Cons ("fourth", Nil)))) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
+
+test append_has_empty_list_identity =
+  let left = append (Nil, Cons (1, Nil)) in
+  let right = append (Cons (2, Nil), Nil) in
+  match (left, right) with
+  | (Cons (1, Nil), Cons (2, Nil)) -> (assert true : Unit)
   | _ -> (assert false : Unit)
 
 test utf8_conversion_round_trips =

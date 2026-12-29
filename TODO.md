@@ -417,6 +417,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 
 - [x] Add lazy recovery and conversion helpers to Core.Option and Core.Result.
 - [x] Add consuming list traversal and portable UTF-8 buffer conversion to Alloc.
+- [x] Add pure, consuming `Alloc.List.append` for joining two lists in order.
 - [x] Add boolean and borrowed equality assertions to Test.
 - [x] Add and vendor the first Std bridges for filesystem, environment, printing,
   time, regex, Base64, JSON, TOML, CBOR, zlib, PNG/JPEG, BLAKE3, and Ed25519 verification.

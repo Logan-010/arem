@@ -13,6 +13,12 @@ pub let singleton (value : 'a) : List<'a> = Cons (value, Nil)
 (** Prepend an owned pair. Example: cons (value, list). *)
 pub let cons (pair : 'a * List<'a>) : List<'a> = Cons pair
 
+(** Join two owned lists in order without cloning their elements. *)
+pub let rec append (lists : List<'a> * List<'a>) : List<'a> =
+  match lists with
+  | (Nil, right) -> right
+  | (Cons (head, tail), right) -> Cons (head, append (tail, right))
+
 pub let is_empty (list : &List<'a>) : Bool =
   match list with
   | Nil -> true

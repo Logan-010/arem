@@ -253,7 +253,7 @@ execution and tail-call guarantees are not provided.
 ## Initial collections
 
 `open Alloc.List` provides `List<'a> = Nil | Cons of 'a * List<'a>`,
-plus `empty`, `singleton`, `cons`, `is_empty`, `length`, and `reverse`.
+plus `empty`, `singleton`, `cons`, `append`, `is_empty`, `length`, and `reverse`.
 
 ```ocaml
 open Alloc.List
@@ -267,6 +267,8 @@ let reversed = reverse values
 
 `cons` takes one owned `(head, tail)` tuple, avoiding a reusable curry stage that
 would have to clone its head. `length`/`is_empty` borrow; `reverse` moves elements.
+`append (left, right)` consumes both lists, placing the elements of `left`
+before those of `right` without cloning.
 Lists are linked, not vectors, and their traversal/drop currently use the stack.
 The previous Node workaround is removed; see [product types](products.md).
 
