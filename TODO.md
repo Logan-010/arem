@@ -419,6 +419,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Add consuming list traversal and portable UTF-8 buffer conversion to Alloc.
 - [x] Add allocation-free `Core.Char` conversions, UTF-8 encoding, and Unicode classification.
 - [x] Add pure, consuming `Alloc.List.append` for joining two lists in order.
+- [x] Add consuming `Alloc.List.take` and `drop` for selecting prefixes and suffixes.
 - [x] Add boolean and borrowed equality assertions to Test.
 - [x] Add and vendor the first Std bridges for filesystem, environment, printing,
   time, regex, Base64, JSON, TOML, CBOR, zlib, PNG/JPEG, BLAKE3, and Ed25519 verification.

@@ -5,6 +5,8 @@ Arem's portable allocation-backed namespace. It may depend on Rust `core` and
 
 - `Alloc.List`: boxed, immutable linked lists. `uncons` moves the head and
   tail out if present. `append (left, right)` joins two owned lists in order.
+  `take (count, list)` keeps up to `count` elements from the front;
+  `drop (count, list)` returns what remains after skipping them.
   `map` and `fold_left` consume each element in order. Pass
   `fold_left` a reusable callback and the pair `(initial, list)`; the callback
   receives `(accumulator, element)`. These functions use the native call stack.

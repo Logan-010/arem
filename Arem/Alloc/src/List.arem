@@ -19,6 +19,20 @@ pub let rec append (lists : List<'a> * List<'a>) : List<'a> =
   | (Nil, right) -> right
   | (Cons (head, tail), right) -> Cons (head, append (tail, right))
 
+(** Keep the first count elements, or all elements if the list is shorter. *)
+pub let rec take (state : U64 * List<'a>) : List<'a> =
+  match state with
+  | (0u64, _) -> Nil
+  | (_, Nil) -> Nil
+  | (count, Cons (head, tail)) -> Cons (head, take (count - 1u64, tail))
+
+(** Discard the first count elements and return the remaining list. *)
+pub let rec drop (state : U64 * List<'a>) : List<'a> =
+  match state with
+  | (0u64, list) -> list
+  | (_, Nil) -> Nil
+  | (count, Cons (_, tail)) -> drop (count - 1u64, tail)
+
 pub let is_empty (list : &List<'a>) : Bool =
   match list with
   | Nil -> true

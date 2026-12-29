@@ -1,5 +1,5 @@
 open Alloc.Vec
-open Alloc.List (List, List (Nil, Cons), append, fold_left, map, uncons)
+open Alloc.List (List, List (Nil, Cons), append, take, drop, fold_left, map, uncons)
 open Alloc.String
 open Core.Option (Option (None, Some))
 open Core.Result (Result (Ok, Err))
@@ -35,6 +35,21 @@ test append_has_empty_list_identity =
   let right = append (Cons (2, Nil), Nil) in
   match (left, right) with
   | (Cons (1, Nil), Cons (2, Nil)) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
+
+let sample_list (_ : Unit) : List<Char> = Cons ('a', Cons ('b', Cons ('c', Nil)))
+
+test take_keeps_the_prefix_and_drop_keeps_the_suffix =
+  match (take (2u64, sample_list ()), drop (2u64, sample_list ())) with
+  | (Cons ('a', Cons ('b', Nil)), Cons ('c', Nil)) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
+
+test take_and_drop_handle_zero_and_counts_beyond_length =
+  let kept = take (10u64, sample_list ()) in
+  let skipped = drop (0u64, sample_list ()) in
+  match (kept, skipped, take (0u64, sample_list ()), drop (10u64, sample_list ())) with
+  | (Cons ('a', Cons ('b', Cons ('c', Nil))), Cons ('a', Cons ('b', Cons ('c', Nil))), Nil, Nil) ->
+    (assert true : Unit)
   | _ -> (assert false : Unit)
 
 test utf8_conversion_round_trips =
