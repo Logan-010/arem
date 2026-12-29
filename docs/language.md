@@ -194,6 +194,9 @@ between `foreign` and `macro`:
 
 ```ocaml
 foreign pure macro assert_eq = rust "core::assert_eq"
+foreign pure macro format = rust "std::format"
+
+let banner = (format "Answer: {}" 42 : String)
 ```
 
 - The trust level is required: `pure`, `safe`, or `unsafe`. The compiler
@@ -210,10 +213,12 @@ foreign pure macro assert_eq = rust "core::assert_eq"
   name. The annotation is the type contract, because the checker never sees
   the expansion. A `pure` macro annotated as producing a `Core.IO.IO` action
   is rejected.
-- Arguments are strict expressions, evaluated exactly once, and passed to the
-  macro as generated bindings (runtime values, not source tokens). A macro
-  that repeats its arguments therefore cannot re-evaluate them, preserving
-  Arem's single-evaluation contract.
+- String literal arguments are passed as Rust string literal tokens. This lets
+  macros such as `println!` and `format!` use them as format strings. A variable
+  containing a `Str` is still a runtime value.
+- Other arguments are strict expressions, evaluated exactly once in source
+  order and passed as generated bindings. A macro that repeats an argument
+  cannot re-evaluate its expression.
 
 ### Rust derives and attributes
 

@@ -152,18 +152,46 @@ fn executable_emission_gates_test_rust_and_never_runs_tests_from_main() {
 #[test]
 fn macro_invocations_compile_into_strict_expansions() {
     let fixture = Fixture::new(
-        "foreign pure macro assert_eq = rust \"core::assert_eq\"\npub let checked_hello = (assert_eq \"hello\" \"hello\" : Unit)\npub let checked_world = (assert_eq \"world\" \"world\" : Unit)",
+        "foreign pure macro assert_eq = rust \"core::assert_eq\"\n\
+         let identity (value : Str) = value\n\
+         pub let checked_hello = (assert_eq \"hello\" (identity \"hello\") : Unit)\n\
+         pub let checked_world = (assert_eq \"world\" \"world\" : Unit)",
     );
-    // Arguments bind strictly in source order in the library backend too.
     let rust = fixture.emit(false);
-    assert!(rust.contains("let __macro_0 = \"hello\";"), "{rust}");
-    assert!(rust.contains("let __macro_1 = \"hello\";"), "{rust}");
+    assert!(rust.contains("let __macro_1 = "), "{rust}");
+    assert!(
+        rust.contains("core::assert_eq!(\"hello\", __macro_1)"),
+        "{rust}"
+    );
+    assert!(
+        rust.contains("core::assert_eq!(\"world\", \"world\")"),
+        "{rust}"
+    );
     for no_std in [false, true] {
         // Effectful bindings export as Instance methods in Rust libraries;
         // invoking them runs the strict macro expansion (panic on mismatch).
         fixture.run(
             no_std,
             "use macros::__arem_initialization::initialize;\nfn main() { let instance = initialize(); instance.checked_hello(); instance.checked_world(); }",
+        );
+    }
+}
+
+#[test]
+fn generated_rust_libraries_pass_format_strings_as_literals() {
+    for (no_std, path) in [(false, "std::format"), (true, "alloc::format")] {
+        let fixture = Fixture::new(&format!(
+            "foreign pure macro format = rust \"{path}\"\n\
+             pub let render (value : I32) : String = (format \"answer: {{}}\" value : String)"
+        ));
+        let rust = fixture.emit(no_std);
+        assert!(
+            rust.contains(&format!("{path}!(\"answer: {{}}\", __macro_1)")),
+            "{rust}"
+        );
+        fixture.run(
+            no_std,
+            "fn main() { assert_eq!(macros::render(42), \"answer: 42\"); }",
         );
     }
 }

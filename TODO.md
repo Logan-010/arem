@@ -309,6 +309,7 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
   (std/no_std) emission covered by `tests/rust_bridges.rs` and
   `tests/foreign_macros.rs`.
 - [x] Move macro trust into the declaration prefix (`foreign pure/safe/unsafe macro`).
+- [x] Pass string literals as Rust tokens to foreign macros without re-evaluating computed arguments.
 - [x] Exercise external declarative and function-like proc macros through
   Aremgo, and lower Rust derives and type attributes in both backends.
   Runnable examples: [Rust macros](examples/rust-macros) and

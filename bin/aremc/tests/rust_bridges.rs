@@ -60,16 +60,49 @@ fn pure_foreign_macros_expand_with_strict_arguments() {
 
 #[test]
 fn macro_arguments_bind_in_source_order() {
-    let fixture = Fixture::new(
-        "open Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq \"first\" \"second\" : Unit) in pure ()",
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+open Std.IO (print_line_or_panic)
+foreign pure macro assert_eq = rust "core::assert_eq"
+let traced (label : Str) =
+  unsafe_perform_io (let* () = print_line_or_panic label in pure 42)
+let main =
+  let () = (assert_eq (traced "first") (traced "second") : Unit) in
+  pure ()
+"#,
     );
     let rust = fixture.emit();
-    assert!(rust.contains("let __macro_0 = \"first\";"), "{rust}");
-    assert!(rust.contains("let __macro_1 = \"second\";"), "{rust}");
     assert!(
         rust.contains("core::assert_eq!(__macro_0, __macro_1)"),
         "{rust}"
     );
+    fixture.stdout("first\nsecond\n");
+}
+
+#[test]
+fn executable_format_and_println_receive_rust_string_literals() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro format = rust "std::format"
+foreign safe macro println = rust "std::println"
+let main =
+  let message = (format ("λ \"{}\" {{ok}}" : Str) 42 : String) in
+  let () = (println "formatted:\n{}" message : Unit) in
+  pure ()
+"#,
+    );
+    let rust = fixture.emit();
+    assert!(
+        rust.contains(r#"std::format!("λ \"{}\" {{ok}}", __macro_1)"#),
+        "{rust}"
+    );
+    assert!(
+        rust.contains(r#"std::println!("formatted:\n{}", __macro_1)"#),
+        "{rust}"
+    );
+    fixture.stdout("formatted:\nλ \"42\" {ok}\n");
 }
 
 #[test]

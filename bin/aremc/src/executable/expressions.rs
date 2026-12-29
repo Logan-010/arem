@@ -741,27 +741,10 @@ impl Generator<'_> {
                 if let Some((rust, trust, arguments)) =
                     self.macro_invocation(environment, expression)
                 {
-                    // Arguments are strict: bind each exactly once in source
-                    // order, then expand. The compiler never sees the
-                    // expansion; the declared trust level is the boundary.
-                    let mut names = Vec::new();
-                    let mut statements = String::new();
-                    for (index, argument) in arguments.iter().enumerate() {
-                        let value =
-                            self.expression(module, argument, environment, substitutions)?;
-                        let name = format!("__macro_{index}");
-                        statements.push_str(&format!("let {name} = {value};"));
-                        names.push(name);
-                    }
-                    let expansion = format!("{rust}!({})", names.join(", "));
-                    let expansion = if trust == MacroTrust::Unsafe {
-                        // The compiler emits this unsafe block as the trust
-                        // boundary; the user declared it, so allow the lint
-                        // when the macro happens not to use unsafe itself.
-                        format!("#[allow(unused_unsafe)] unsafe {{ {expansion} }}")
-                    } else {
-                        expansion
-                    };
+                    let (statements, expansion) =
+                        crate::codegen::rust_macro_call(&rust, trust, arguments, |argument| {
+                            self.expression(module, argument, environment, substitutions)
+                        })?;
                     return Ok(if run_action {
                         format!("{{ {statements}__arem::run({expansion}) }}")
                     } else {

@@ -359,6 +359,41 @@ pub(crate) fn foreign_await(
     format!("{{ {setup} let pending = {call}; pending.await }}")
 }
 
+pub(crate) fn rust_macro_call<'a, E>(
+    rust: &str,
+    trust: MacroTrust,
+    arguments: impl IntoIterator<Item = &'a Expr>,
+    mut lower: impl FnMut(&Expr) -> Result<String, E>,
+) -> Result<(String, String), E> {
+    let mut inputs = Vec::new();
+    let mut setup = String::new();
+    for (index, argument) in arguments.into_iter().enumerate() {
+        let mut literal = argument;
+        while let ExprKind::Annotated { expression, .. } = &literal.kind {
+            literal = expression;
+        }
+        if let ExprKind::String(text) = &literal.kind {
+            // Macros such as format! inspect the literal token. A string
+            // literal has no runtime work to evaluate or duplicate.
+            inputs.push(format!("{text:?}"));
+        } else {
+            let value = lower(argument)?;
+            let name = format!("__macro_{index}");
+            write!(setup, "let {name} = {value};").unwrap();
+            inputs.push(name);
+        }
+    }
+    let expansion = format!("{rust}!({})", inputs.join(", "));
+    let expansion = if trust == MacroTrust::Unsafe {
+        // The declared trust level is the boundary, even if the expanded
+        // macro happens not to require an unsafe block.
+        format!("#[allow(unused_unsafe)] unsafe {{ {expansion} }}")
+    } else {
+        expansion
+    };
+    Ok((setup, expansion))
+}
+
 fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
     // Core.IO's Rust-facing ABI exposes the thunk's concrete type so a host
     // can compose actions without the hosted backend's callable type erasure.
