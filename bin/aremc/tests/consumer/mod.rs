@@ -50,9 +50,10 @@ fn strings_characters_unit_and_repeated_values_use_native_rust_types() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
         r#"
+open Alloc.String (from)
 pub let choose flag (a : &String) (_ : Unit) = if flag then a else a
 pub let reuse (text : &String) = choose false (choose true text ()) ()
-pub let text (_ : Unit) = "quote: \"\nslash: \\ λ"
+pub let text (_ : Unit) = (String.from "quote: \"\nslash: \\ λ")
 pub let character (_ : Unit) = 'λ'
 pub let unit (_ : Unit) = ()
 "#,
@@ -166,7 +167,7 @@ fn unsupported_checked_features_get_backend_diagnostics() {
             "higher-order function types",
         ),
         (
-            "let owner = 42i32\npub let answer = (&owner, \"owned\")",
+            "open Alloc.String (from)\nlet owner = 42i32\npub let answer = (&owner, (String.from \"owned\"))",
             "top-level values",
         ),
         (

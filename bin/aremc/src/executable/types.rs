@@ -194,7 +194,7 @@ impl Generator<'_> {
         {
             return arguments.iter().all(Self::native_copy);
         }
-        matches!(ty, Type::Named { name, arguments } if name == "@ref" || (arguments.is_empty() && (crate::numeric::NumericType::from_name(name).is_some() || ["Bool", "Char", "Unit"].contains(&name.as_str()))))
+        matches!(ty, Type::Named { name, arguments } if name == "@ref" || (arguments.is_empty() && (crate::numeric::NumericType::from_name(name).is_some() || ["Bool", "Char", "Unit", "Str"].contains(&name.as_str()))))
     }
     pub(super) fn ty(&self, module: &PathBuf, span: Span, substitutions: &Substitutions) -> Type {
         let ty = substitute(

@@ -357,7 +357,7 @@ fn completion_respects_module_exports_and_record_visibility() {
     let root = directory.path();
     fs::write(
         root.join("Helper.arem"),
-        "pub type Row = { pub name: String; hidden: I32 }\n\
+        "pub type Row = { pub name: Str; hidden: I32 }\n\
          pub let data : Row = { name = \"hello\"; hidden = 2 }\n\
          let internal = true\n",
     )
@@ -530,8 +530,8 @@ fn rustc_reports_borrow_errors_in_unsaved_source_and_clears_them_after_edits() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("Scratch.arem");
     let uri = uri(&path);
-    let source = "type Row = { value: String }\n\
-                  let escape (_ : Unit) : &String = let row = { value = \"local\" } in (&row).value\n\
+    let source = "open Alloc.String (from)\ntype Row = { value: String }\n\
+                  let escape (_ : Unit) : &String = let row = { value = String.from \"local\" } in (&row).value\n\
                   let borrowed = escape ()";
     let mut client = Client::new();
     client.open(&uri, source);
@@ -546,7 +546,7 @@ fn rustc_reports_borrow_errors_in_unsaved_source_and_clears_them_after_edits() {
     assert!(error["range"]["start"]["line"].as_u64().unwrap() > 0);
     assert!(
         !client
-            .request(21, "textDocument/hover", position(&uri, 2, 17))
+            .request(21, "textDocument/hover", position(&uri, 3, 17))
             .is_null()
     );
     replace(&mut client, &uri, 2, "let value = \"fixed\"");

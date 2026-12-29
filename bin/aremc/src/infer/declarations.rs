@@ -396,8 +396,8 @@ impl Inferencer {
             return Ok((async_result(ty), predicates));
         }
         if declaration.pure {
-            if crate::infer::pure_scalar_signature(&ty).is_none() {
-                return Err(self.error(declaration.signature.span, "pure foreign functions currently require one concrete scalar argument and a concrete scalar result (use Unit for nullary calls)"));
+            if crate::infer::pure_signature(&ty, false).is_none() {
+                return Err(self.error(declaration.signature.span, "pure foreign functions require one concrete argument and result (scalars, strings, or tuples of supported types; use Unit for nullary calls)"));
             }
             return Ok((ty, predicates));
         }

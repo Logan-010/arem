@@ -1,9 +1,10 @@
+open Alloc.String (from)
 open Std.IO (print_line_or_panic)
 open Core.Result (Result, Result (Ok, Err), map)
 
-let describe number = if number = 42 then "the answer" else "another number"
+let describe number = if number = 42 then (String.from "the answer") else (String.from "another number")
 let success : Result<I32, String> = Ok 42
-let failure : Result<I32, String> = Err "no answer"
+let failure : Result<I32, String> = Err (String.from "no answer")
 
 let render result =
   match map describe result with

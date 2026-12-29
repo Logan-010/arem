@@ -29,7 +29,9 @@ This is akin to Rust's `core` crate. It's portable, and can run anywhere.
 
 Alloc uses Rust `core` and `alloc`. Open `Alloc.List` for boxed lists,
 `Alloc.Bytes` for owned Rust byte buffers and UTF-8 conversion, or
-`Alloc.String` for owned String comparison and clone evidence.
+`Alloc.String` for owned `String` conversion, comparison, clone evidence, and
+concatenation. Use `String.from "text"` to copy a borrowed literal into an owned
+string.
 
 This is akin to Rust's `alloc` crate. It's portable, and can run almost anywhere.
 

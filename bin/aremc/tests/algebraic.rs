@@ -101,12 +101,13 @@ fn variants_and_exhaustive_matches_infer_polymorphic_types() {
 fn nullary_payload_and_catch_all_arms_execute_as_typed_rust() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type Choice<'a> = Empty | Full of 'a | Other
-let describe choice = match choice with | Full text -> text | _ -> "empty"
+let describe choice = match choice with | Full text -> text | _ -> (String.from "empty")
 let keep choice = match choice with | original -> original
 let main =
-  let* _ = print_line (describe (Full "full")) in
+  let* _ = print_line (describe (Full (String.from "full"))) in
   let* _ = print_line (describe (keep (Empty : Choice<String>))) in
   print_line (describe (Other : Choice<String>))
 "#,
@@ -117,25 +118,26 @@ let main =
 #[test]
 fn option_and_result_helpers_compile_and_execute() {
     Fixture::new(r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option (Option, Option (Some, None))
 open Core.Result (Result, Result (Ok, Err))
-let append_bang value = if value = 1 then "one" else "other"
+let append_bang value = if value = 1 then (String.from "one") else (String.from "other")
 let success (_ : Unit) : Result<I32, String> = Ok 1
-let failure (_ : Unit) : Result<I32, String> = Err "failure"
+let failure (_ : Unit) : Result<I32, String> = Err (String.from "failure")
 let main =
-  let* _ = print_line (Core.Option.unwrap_or (Core.Option.map append_bang (Some 1)) "absent") in
-  let* _ = print_line (Core.Option.unwrap_or (Core.Option.and_then (Some "bound") (fun x -> Some x)) "absent") in
-  let* _ = print_line (Core.Option.unwrap_or (None : Option<String>) "none") in
-  let* _ = print_line (Core.Result.unwrap_or (Core.Result.map append_bang (success ())) "bad") in
-  let* _ = print_line (Core.Result.unwrap_or (Core.Result.and_then (success ()) (fun _ -> Ok "bound result")) "bad") in
-  let* _ = print_line (match Core.Result.map_err (fun _ -> "mapped error") (failure ()) with | Ok _ -> "bad" | Err e -> e) in
+  let* _ = print_line (Core.Option.unwrap_or (Core.Option.map append_bang (Some 1)) (String.from "absent")) in
+  let* _ = print_line (Core.Option.unwrap_or (Core.Option.and_then (Some (String.from "bound")) (fun x -> Some x)) (String.from "absent")) in
+  let* _ = print_line (Core.Option.unwrap_or (None : Option<String>) (String.from "none")) in
+  let* _ = print_line (Core.Result.unwrap_or (Core.Result.map append_bang (success ())) (String.from "bad")) in
+  let* _ = print_line (Core.Result.unwrap_or (Core.Result.and_then (success ()) (fun _ -> Ok (String.from "bound result"))) (String.from "bad")) in
+  let* _ = print_line (match Core.Result.map_err (fun _ -> (String.from "mapped error")) (failure ()) with | Ok _ -> (String.from "bad") | Err e -> e) in
   let present = Some 1 in
   let absent : Option<I32> = None in
   let ok = success () in
   let err = failure () in
   if Core.Option.is_some &present && Core.Option.is_none &absent && Core.Result.is_ok &ok && Core.Result.is_err &err
-  then print_line "predicates" else pure ()
+  then print_line (String.from "predicates") else pure ()
 "#).stdout("one\nbound\nnone\none\nbound result\nmapped error\npredicates\n");
 }
 
@@ -143,11 +145,12 @@ let main =
 fn matching_evaluates_the_scrutinee_once_and_only_the_selected_arm() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
-let observe value = unsafe_perform_io (let* _ = print_line "scrutinee" in pure value)
-let main = match observe (Some "chosen") with
-| None -> print_line "wrong"
+let observe value = unsafe_perform_io (let* _ = print_line (String.from "scrutinee") in pure value)
+let main = match observe (Some (String.from "chosen")) with
+| None -> print_line (String.from "wrong")
 | Some value -> print_line value
 "#,
     )
@@ -158,11 +161,12 @@ let main = match observe (Some "chosen") with
 fn patterns_bind_locally_and_closures_retain_payload_values() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
-let text = "outer"
-let make option = match option with | None -> fun once _ -> "none" | Some text -> fun once _ -> text
-let saved : FnOnce<Unit, String> = make (Some "captured")
+let text = (String.from "outer")
+let make option = match option with | None -> fun once _ -> (String.from "none") | Some text -> fun once _ -> text
+let saved : FnOnce<Unit, String> = make (Some (String.from "captured"))
 let main = let* _ = print_line (saved ()) in print_line text
 "#,
     )
@@ -275,10 +279,11 @@ fn selective_result_constructors_do_not_import_the_type() {
 fn unopen_hides_individual_variants_but_keeps_qualified_matching() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Result (Result, Result (Ok, Err))
 unopen Core.Result (Result (Err))
-let value : Result<String, String> = Core.Result.Err "qualified"
+let value : Result<String, String> = Core.Result.Err (String.from "qualified")
 let render result = match result with | Ok text -> text | Core.Result.Err text -> text
 unopen Core.Result (Result)
 let main = print_line (render value)
@@ -312,9 +317,9 @@ fn private_and_opaque_algebraic_constructors_stay_hidden() {
         }
     }
     let mut fixture = Fixture::new(
-        "open Core.IO\nopen Library (Hidden, make, reveal)\nlet main = print_line (reveal (make \"opaque\"))",
+        "open Alloc.String (from)\nopen Core.IO\nopen Library (Hidden, make, reveal)\nlet main = print_line (reveal (make (String.from \"opaque\")))",
     );
-    fixture.write("Library.arem", "pub opaque type Hidden<'a> = Left of 'a | Right\npub let make x = Left x\npub let reveal x = match x with | Left value -> value | Right -> \"empty\"");
+    fixture.write("Library.arem", "open Alloc.String (from)\npub opaque type Hidden<'a> = Left of 'a | Right\npub let make x = Left x\npub let reveal x = match x with | Left value -> value | Right -> (String.from \"empty\")");
     fixture.stdout("opaque\n");
 }
 
@@ -322,10 +327,11 @@ fn private_and_opaque_algebraic_constructors_stay_hidden() {
 fn nullary_markers_and_lowercase_constructors_remain_matchable() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type Marker = Marker
 type Switch = off | on
-let describe switch = match switch with | off -> "off" | on -> "on"
+let describe switch = match switch with | off -> (String.from "off") | on -> (String.from "on")
 let main = match Marker with | Marker -> print_line (describe on)
 "#,
     )
@@ -352,7 +358,7 @@ fn constructor_aliases_cannot_be_used_as_patterns() {
 
 #[test]
 fn catch_all_bindings_support_inference_and_underscore_prefixed_names() {
-    let project = Fixture::new("let identity value = match value with | _original -> _original\nlet number = identity 42\nlet text = identity \"text\"").check().unwrap();
+    let project = Fixture::new("open Alloc.String (from)\nlet identity value = match value with | _original -> _original\nlet number = identity 42\nlet text = identity (String.from \"text\")").check().unwrap();
     let types: Vec<_> = project
         .entry()
         .bindings
@@ -366,13 +372,14 @@ fn catch_all_bindings_support_inference_and_underscore_prefixed_names() {
 fn nested_matches_use_explicit_grouping_and_borrowed_values_remain_reusable() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 open Core.Clone
-let nested : Option<Option<String>> = Some (Some "nested")
+let nested : Option<Option<String>> = Some (Some (String.from "nested"))
 let render (outer : &Option<Option<String>>) = match outer with
-| Some inner -> (match inner with | Some text -> clone text | None -> "inner none")
-| None -> "outer none"
+| Some inner -> (match inner with | Some text -> clone text | None -> (String.from "inner none"))
+| None -> (String.from "outer none")
 let main = let* _ = print_line (render &nested) in print_line (render &nested)
 "#,
     )
@@ -383,10 +390,11 @@ let main = let* _ = print_line (render &nested) in print_line (render &nested)
 fn constructor_functions_and_function_payloads_keep_native_types() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 let build constructor value = constructor value
-let apply option = match option with | Some f -> f "payload" | None -> "none"
+let apply option = match option with | Some f -> f (String.from "payload") | None -> (String.from "none")
 let main = print_line (apply (build Some (fun value -> value)))
 "#,
     )
@@ -402,20 +410,21 @@ fn result_example_compiles_and_runs() {
 fn nested_patterns_and_guards_compile_to_native_matches() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 open Core.Result (Result, Result (Ok, Err))
 let describe value = match value with
-| Some (Ok number) when number > 0 -> "positive"
-| Some (Ok 0) -> "zero"
-| Some (Ok _) -> "negative"
+| Some (Ok number) when number > 0 -> (String.from "positive")
+| Some (Ok 0) -> (String.from "zero")
+| Some (Ok _) -> (String.from "negative")
 | Some (Err message) -> message
-| None -> "absent"
+| None -> (String.from "absent")
 let main =
   let* _ = print_line (describe (Some (Ok 42))) in
   let* _ = print_line (describe (Some (Ok 0))) in
   let* _ = print_line (describe (Some (Ok (-2)))) in
-  let* _ = print_line (describe (Some (Err "error"))) in
+  let* _ = print_line (describe (Some (Err (String.from "error")))) in
   print_line (describe None)
 "#,
     )
@@ -426,12 +435,13 @@ let main =
 fn primitive_literal_patterns_and_finite_enumeration_execute() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
-let bool_text flag = match flag with | true -> "true" | false -> "false"
-let unit_text value = match value with | () -> "unit"
-let int_text value = match value with | -42 -> "negative" | 42 -> "positive" | _ -> "other"
-let char_text value = match value with | '\n' -> "newline" | 'λ' -> "lambda" | _ -> "other"
-let string_text value = match value with | "λ\"\n" -> "escaped" | "" -> "empty" | _ -> "other"
+let bool_text flag = match flag with | true -> (String.from "true") | false -> (String.from "false")
+let unit_text value = match value with | () -> (String.from "unit")
+let int_text value = match value with | -42 -> (String.from "negative") | 42 -> (String.from "positive") | _ -> (String.from "other")
+let char_text value = match value with | '\n' -> (String.from "newline") | 'λ' -> (String.from "lambda") | _ -> (String.from "other")
+let string_text value = match value with | "λ\"\n" -> (String.from "escaped") | "" -> (String.from "empty") | _ -> (String.from "other")
 let main = let* _ = print_line (bool_text true) in
   let* _ = print_line (bool_text false) in
   let* _ = print_line (unit_text ()) in
@@ -500,11 +510,12 @@ fn structural_coverage_rejects_subsumed_nested_and_literal_arms() {
 fn alternatives_bind_the_same_names_and_execute() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
-let flags value = match value with | None | Some false -> "off" | Some true -> "on"
-let small n = match n with | 0 | 1 -> "small" | _ -> "big"
-let grade name = match name with | "a" | "b" -> "top" | _ -> "other"
+let flags value = match value with | None | Some false -> (String.from "off") | Some true -> (String.from "on")
+let small n = match n with | 0 | 1 -> (String.from "small") | _ -> (String.from "big")
+let grade name = match name with | "a" | "b" -> (String.from "top") | _ -> (String.from "other")
 let main =
   let* _ = print_line (flags None) in
   let* _ = print_line (flags (Some false)) in
@@ -521,9 +532,10 @@ let main =
 fn alternatives_respect_guards_and_share_types_across_alternatives() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
-let f value = match value with | None | Some false when true -> "guard" | Some true -> "true" | Some false -> "false" | None -> "none"
+let f value = match value with | None | Some false when true -> (String.from "guard") | Some true -> (String.from "true") | Some false -> (String.from "false") | None -> (String.from "none")
 let main =
   let* _ = print_line (f None) in
   let* _ = print_line (f (Some false)) in
@@ -576,11 +588,12 @@ fn alternatives_diagnose_same_names_unreachable_and_missing_arms() {
 fn aliases_bind_the_whole_value_and_the_inner_names() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Alloc.List
 open Core.IO
 open Core.Option
-let describe choice = match choice with | whole as Some number -> if number = 3 then "three" else "not-three" | None -> "none"
-let head (list : List<I32>) = match list with | list as Cons (first, _) -> if first = 5 then "five" else "not-five" | Nil -> "empty"
+let describe choice = match choice with | whole as Some number -> if number = 3 then (String.from "three") else (String.from "not-three") | None -> (String.from "none")
+let head (list : List<I32>) = match list with | list as Cons (first, _) -> if first = 5 then (String.from "five") else (String.from "not-five") | Nil -> (String.from "empty")
 let main =
   let* _ = print_line (describe (Some 3)) in
   let* _ = print_line (describe (None : Option<I32>)) in
@@ -659,16 +672,17 @@ fn int_string_and_char_patterns_require_catch_all_coverage() {
 fn guards_evaluate_only_after_structure_and_string_literals_match() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 let observe text = fun once result -> unsafe_perform_io (let* _ = print_line text in pure result)
-let subject = observe "subject once" (Some "chosen")
+let subject = observe (String.from "subject once") (Some (String.from "chosen"))
 let text = match subject with
-| None when observe "wrong structure" true -> "wrong"
-| Some "other" when observe "wrong string" true -> "wrong"
-| Some value when observe "first guard" false -> "wrong"
-| Some value when observe "second guard" true -> value
-| _ -> "fallback"
+| None when observe (String.from "wrong structure") true -> (String.from "wrong")
+| Some "other" when observe (String.from "wrong string") true -> (String.from "wrong")
+| Some value when observe (String.from "first guard") false -> (String.from "wrong")
+| Some value when observe (String.from "second guard") true -> value
+| _ -> (String.from "fallback")
 let main = print_line text
 "#,
     )
@@ -679,15 +693,16 @@ let main = print_line text
 fn nested_bindings_preserve_scopes_annotations_and_recursive_captures() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 open Core.Result
-let text = "outer"
+let text = (String.from "outer")
 let make value = match value with
 | Some ((Ok text) : Result<String, I32>) when true ->
   fun once (count : I32) -> (let rec repeat n = if n = 0 then 0 else repeat (n - 1) in let ignored = repeat count in text)
-| _ -> fun once (_ : I32) -> "fallback"
-let saved : FnOnce<I32, String> = make (Some (Ok "captured"))
+| _ -> fun once (_ : I32) -> (String.from "fallback")
+let saved : FnOnce<I32, String> = make (Some (Ok (String.from "captured")))
 let main = let* _ = print_line (saved 4) in print_line text
 "#,
     )
@@ -733,13 +748,14 @@ fn nested_constructor_resolution_respects_selectors_and_opacity() {
 fn guards_can_inspect_returned_io_errors() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 open Core.Result
 foreign type MissingEnv = rust "std::env::VarError"
 foreign read_var : String -> IO<Result<String, MissingEnv>> = rust "std::env::var"
-let main = match Some "value" with
-  | Some _ when is_err &(unsafe_perform_io (read_var "=")) -> print_line "guard saw error"
+let main = match Some (String.from "value") with
+  | Some _ when is_err &(unsafe_perform_io (read_var (String.from "="))) -> print_line (String.from "guard saw error")
   | _ -> pure ()
 "#,
     )
@@ -755,16 +771,17 @@ fn richer_patterns_example_compiles_and_runs() {
 fn guards_in_deferred_actions_run_only_on_execution_and_repeat_when_rebuilt() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Option
 let observe text = fun once result -> unsafe_perform_io (let* _ = print_line text in pure result)
 let choose flag = defer (fun once _ -> match Some flag with
-  | Some true when observe "first" false -> ()
-  | Some true when observe "second" true -> unsafe_perform_io (print_line "body")
+  | Some true when observe (String.from "first") false -> ()
+  | Some true when observe (String.from "second") true -> unsafe_perform_io (print_line (String.from "body"))
   | _ -> ())
 let action (_ : Unit) = choose true
 let unused = choose false
-let initialized = unsafe_perform_io (print_line "initialized")
+let initialized = unsafe_perform_io (print_line (String.from "initialized"))
 let main = let* _ = action () in action ()
 "#,
     )

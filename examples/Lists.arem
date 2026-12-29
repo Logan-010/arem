@@ -1,14 +1,15 @@
+open Alloc.String (from)
 open Alloc.List
 open Core.IO
 open Std.IO
 
 let first (list : List<String>) : String =
   match list with
-  | Nil -> "empty"
+  | Nil -> (String.from "empty")
   | Cons (head, _) -> head
 
 let values : List<String> =
-  cons ("first", singleton "second")
+  cons ((String.from "first"), singleton (String.from "second"))
 
 let main : IO<Unit> =
   if length &values = 2u64 then

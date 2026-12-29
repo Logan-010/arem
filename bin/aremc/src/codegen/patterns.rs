@@ -256,7 +256,9 @@ impl Generator<'_> {
             CheckedPattern::Literal(literal) => match literal {
                 PatternLiteral::String(value) => {
                     let runtime = self.local();
-                    conditions.push(format!("{runtime}.as_str() == {value:?}"));
+                    conditions.push(format!(
+                        "::core::convert::AsRef::<str>::as_ref(&{runtime}) == {value:?}"
+                    ));
                     runtime
                 }
                 PatternLiteral::Character(value) => format!("{value:?}"),

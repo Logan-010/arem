@@ -1,3 +1,4 @@
+open Alloc.String (from)
 open Core.IO
 open Std.IO
 open Core.Function
@@ -7,7 +8,7 @@ open Core.Function
 let transformed = compose identity identity
 
 (** Capturing an owned String requires a consuming result function, not an arrow. *)
-let saved = constant "Core.Function"
+let saved = constant (String.from "Core.Function")
 
 let main : IO<Unit> =
   if transformed true && apply identity 42i32 = 42 then

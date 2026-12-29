@@ -36,7 +36,7 @@ edition = "2024"
 EOF
 cat > "$work/host/src/lib.rs" <<'EOF'
 pub fn increment(n: i32) -> i32 { n + 1 }
-pub fn print_line(line: String) { println!("{line}"); }
+pub fn print_line(line: &str) { println!("{line}"); }
 EOF
 
 cd "$work"
@@ -54,7 +54,7 @@ cat > app/src/Main.arem <<'EOF'
 open Core.IO
 open Library.Number
 pure foreign increment : I32 -> I32 = rust "smoke_host::increment"
-foreign print_line : String -> IO<Unit> = rust "smoke_host::print_line"
+foreign print_line : Str -> IO<Unit> = rust "smoke_host::print_line"
 foreign pure macro equal = rust "core::assert_eq"
 test result_is_pinned = (equal (increment (value ())) 42 : Unit)
 let main =

@@ -505,6 +505,9 @@ does not enable no_std executable emission.
   futures, and distinguish unit patterns from wildcards in `let*`.
 - [x] Define the async Std operations in Arem and await native I/O through
   module-local `foreign async` declarations.
+- [x] Lower text literals as Rust `&'static str`, provide explicit owned
+  conversion and concatenation in `Alloc.String`, and collect `Std.Env.argv`
+  in one pass.
 - [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
 - [ ] Settle automatic prelude contents and long-term module/API compatibility.
 

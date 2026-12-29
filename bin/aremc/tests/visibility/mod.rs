@@ -117,7 +117,10 @@ fn foreign_and_trait_declarations_also_require_pub() {
     ] {
         let dependency = format!("open Core.IO\n{declaration}");
         let fixture = Fixture::new(&[
-            ("Main.arem", "open Library\nlet action = copy \"text\""),
+            (
+                "Main.arem",
+                "open Alloc.String (from)\nopen Library\nlet action = copy (String.from \"text\")",
+            ),
             ("Library.arem", &dependency),
         ]);
         assert_eq!(fixture.check().is_ok(), declaration.starts_with("pub"));

@@ -152,20 +152,12 @@ fn executable_emission_gates_test_rust_and_never_runs_tests_from_main() {
 #[test]
 fn macro_invocations_compile_into_strict_expansions() {
     let fixture = Fixture::new(
-        "foreign pure macro assert_eq = rust \"core::assert_eq\"\n\
-         pub let checked_hello = (assert_eq \"hello\" \"hello\" : Unit)\n\
-         pub let checked_world = (assert_eq \"world\" \"world\" : Unit)",
+        "foreign pure macro assert_eq = rust \"core::assert_eq\"\npub let checked_hello = (assert_eq \"hello\" \"hello\" : Unit)\npub let checked_world = (assert_eq \"world\" \"world\" : Unit)",
     );
     // Arguments bind strictly in source order in the library backend too.
     let rust = fixture.emit(false);
-    assert!(
-        rust.contains("let __macro_0 = ::std::string::String::from(\"hello\");"),
-        "{rust}"
-    );
-    assert!(
-        rust.contains("let __macro_1 = ::std::string::String::from(\"hello\");"),
-        "{rust}"
-    );
+    assert!(rust.contains("let __macro_0 = \"hello\";"), "{rust}");
+    assert!(rust.contains("let __macro_1 = \"hello\";"), "{rust}");
     for no_std in [false, true] {
         // Effectful bindings export as Instance methods in Rust libraries;
         // invoking them runs the strict macro expansion (panic on mismatch).

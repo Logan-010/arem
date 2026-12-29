@@ -114,7 +114,7 @@ fn core_cmp_and_prelude_have_the_same_constrained_consuming_contracts() {
 
 #[test]
 fn numeric_widths_and_nonnumeric_total_orders_check_through_prelude() {
-    let checked = aremc::check("open Alloc.String\nlet byte = min 2u8 1u8\nlet wide = max 1u64 2u64\nlet signed = min (-1i64) 2i64\nlet flag = max false true\nlet letter = min 'b' 'a'\nlet text = min \"b\" \"a\"\nlet unit = min () ()\nlet contextual : U16 = min 1 2").unwrap();
+    let checked = aremc::check("open Alloc.String\nlet byte = min 2u8 1u8\nlet wide = max 1u64 2u64\nlet signed = min (-1i64) 2i64\nlet flag = max false true\nlet letter = min 'b' 'a'\nlet text = min (String.from \"b\") (String.from \"a\")\nlet unit = min () ()\nlet contextual : U16 = min 1 2").unwrap();
     assert_eq!(
         checked
             .bindings
@@ -150,19 +150,19 @@ fn floats_cannot_use_total_order_helpers_but_partial_comparisons_still_work() {
 
 #[test]
 fn default_prelude_partials_consume_owned_strings_once() {
-    Fixture::new("open Core.IO\nopen Std.IO\nlet smaller : FnOnce<String, String> = min \"b\"\nlet larger : FnOnce<String, String> = max \"b\"\nlet main = let* _ = print_line (smaller \"a\") in print_line (larger \"z\")").executable("a\nz\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet smaller : FnOnce<String, String> = min (String.from \"b\")\nlet larger : FnOnce<String, String> = max (String.from \"b\")\nlet main = let* _ = print_line (smaller (String.from \"a\")) in print_line (larger (String.from \"z\"))").executable("a\nz\n");
 }
 
 #[test]
 fn explicit_core_cmp_imports_execute_at_multiple_native_types() {
-    Fixture::new("unopen Core.Prelude\nopen Core.IO\nopen Std.IO\nopen Core.Cmp (min, max)\nlet main = if min 2u8 1u8 = 1u8 && max 1u64 2u64 = 2u64 && max false true then print_line (min \"b\" \"a\") else pure ()").executable("a\n");
+    Fixture::new("unopen Core.Prelude\nopen Alloc.String (from)\nopen Core.IO\nopen Std.IO\nopen Core.Cmp (min, max)\nlet main = if min 2u8 1u8 = 1u8 && max 1u64 2u64 = 2u64 && max false true then print_line (min (String.from \"b\") (String.from \"a\")) else pure ()").executable("a\n");
 }
 
 #[test]
 fn partials_remain_consuming_even_when_the_capture_is_copy() {
     for source in [
         "open Core.IO\nlet saved : FnOnce<I32, I32> = min 20i32\nlet main = let first = saved 1i32 in let second = saved 2i32 in pure ()",
-        "open Core.IO\nopen Alloc.String\nlet saved : FnOnce<String, String> = max \"b\"\nlet main = let first = saved \"a\" in let second = saved \"z\" in pure ()",
+        "open Core.IO\nopen Alloc.String\nlet saved : FnOnce<String, String> = max (String.from \"b\")\nlet main = let first = saved (String.from \"a\") in let second = saved (String.from \"z\") in pure ()",
     ] {
         let output = Fixture::new(source).compile_executable();
         assert!(!output.status.success());
@@ -172,14 +172,14 @@ fn partials_remain_consuming_even_when_the_capture_is_copy() {
 
 #[test]
 fn owned_arguments_are_not_implicitly_cloned_by_forwarding() {
-    let output = Fixture::new("open Core.IO\nopen Std.IO\nlet text = \"owned\"\nlet selected = min text \"z\"\nlet main = print_line text").compile_executable();
+    let output = Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet text = (String.from \"owned\")\nlet selected = min text (String.from \"z\")\nlet main = print_line text").compile_executable();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("moved value"));
 }
 
 #[test]
 fn a_partial_evaluates_its_left_argument_once_before_its_right_argument() {
-    Fixture::new("open Core.IO\nopen Std.IO\nlet observe label = fun once value -> let ignored = unsafe_perform_io (print_line label) in value\nlet saved = min (observe \"left\" \"b\")\nlet main = print_line (saved (observe \"right\" \"a\"))").executable("left\nright\na\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet observe label = fun once value -> let ignored = unsafe_perform_io (print_line label) in value\nlet saved = min (observe (String.from \"left\") (String.from \"b\"))\nlet main = print_line (saved (observe (String.from \"right\") (String.from \"a\")))").executable("left\nright\na\n");
 }
 
 const CONSUMER: &str = r#"

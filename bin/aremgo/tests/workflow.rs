@@ -139,9 +139,7 @@ pub let answer (_ : Unit) = (forty : I32) + 2
     write(
         &app,
         "src/Main.arem",
-        "open Data\nopen Std.IO (print_line_or_panic)\n\
-         let main = if validates { value = 0 } && answer () = 42 then \
-         print_line_or_panic \"external macros worked\" else print_line_or_panic \"wrong result\"",
+        "open Alloc.String (from)\nopen Data\nopen Std.IO (print_line_or_panic)\nlet main = if validates { value = 0 } && answer () = 42 then print_line_or_panic (String.from \"external macros worked\") else print_line_or_panic (String.from \"wrong result\")",
     );
     succeeds(aremgo(&app, &["check"]));
     assert_eq!(succeeds(aremgo(&app, &["run"])), "external macros worked\n");
@@ -313,7 +311,7 @@ fn bundled_std_links_only_used_crates_without_a_cargo_cache() {
         app,
         "src/Main.arem",
         &format!(
-            "{imports}let main = let* _ = compile \"^hello$\" in print_line_or_panic \"regex linked\"\n"
+            "{imports}open Alloc.String (from)\nlet main = let* _ = compile (String.from \"^hello$\") in print_line_or_panic \"regex linked\"\n"
         ),
     );
     assert_eq!(run(), "regex linked\n");
@@ -325,10 +323,7 @@ fn bundled_std_links_only_used_crates_without_a_cargo_cache() {
     write(
         app,
         "src/Main.arem",
-        "open Core.IO\nopen Std.IO (print_line_or_panic)\n\
-         open Std.Crypto.Aead.XChaCha (generate_key)\nopen Test (assert_ok)\n\
-         let main = let* result = generate_key () in let _ = assert_ok result in \
-         print_line_or_panic \"xchacha linked\"\n",
+        "open Alloc.String (from)\nopen Core.IO\nopen Std.IO (print_line_or_panic)\nopen Std.Crypto.Aead.XChaCha (generate_key)\nopen Test (assert_ok)\nlet main = let* result = generate_key () in let _ = assert_ok result in print_line_or_panic (String.from \"xchacha linked\")\n",
     );
     assert_eq!(run(), "xchacha linked\n");
     assert_eq!(
@@ -421,7 +416,7 @@ default-members = ["apps/first"]
     write(
         root,
         "shared/src/Message.arem",
-        "pub let greeting (_ : Unit) = \"workspace hello\"\n",
+        "open Alloc.String (from)\npub let greeting (_ : Unit) = (String.from \"workspace hello\")\n",
     );
     write(root, "shared/src/Checks.arem", "test library_unit = ()\n");
     write(
@@ -448,7 +443,7 @@ Shared = { path = "../../shared" }
     write(
         root,
         "apps/second/src/Main.arem",
-        "open Std.Print (line_or_panic)\nlet main = line_or_panic \"second\"\n",
+        "open Alloc.String (from)\nopen Std.Print (line_or_panic)\nlet main = line_or_panic (String.from \"second\")\n",
     );
 
     assert_eq!(succeeds(aremgo(root, &["run"])), "workspace hello\n");
@@ -503,7 +498,7 @@ fn root_packages_and_workspace_default_members_are_distinct() {
     write(
         root,
         "src/Main.arem",
-        "open Std.Print (line_or_panic)\nlet main = line_or_panic \"root\"\n",
+        "open Alloc.String (from)\nopen Std.Print (line_or_panic)\nlet main = line_or_panic (String.from \"root\")\n",
     );
     write(root, "other/Aremgo.toml", "[package]\nname = 'other'\n");
     write(
@@ -530,7 +525,7 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
     write(
         &leaf,
         "src/Text.arem",
-        "pub let text (_ : Unit) = \"pinned\"\n",
+        "open Alloc.String (from)\npub let text (_ : Unit) = (String.from \"pinned\")\n",
     );
     git(&leaf, &["init", "-q", "-b", "stable"]);
     git(&leaf, &["add", "."]);
@@ -617,7 +612,7 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
     write(
         &leaf,
         "src/Text.arem",
-        "pub let text (_ : Unit) = \"new\"\n",
+        "open Alloc.String (from)\npub let text (_ : Unit) = (String.from \"new\")\n",
     );
     git(&leaf, &["commit", "-qam", "move branch"]);
     fs::remove_dir_all(app.join("target/aremgo/git")).unwrap();
@@ -629,9 +624,7 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
     write(
         &app,
         "tests/dependencies.arem",
-        "open Middle.Text\nopen Core.IO\n\
-         foreign pure macro eq = rust \"core::assert_eq\"\n\
-         test imports_dependencies = let* text = message () in pure (eq text \"pinned + Rust\" : Unit)\n",
+        "open Alloc.String (from)\nopen Middle.Text\nopen Core.IO\nforeign pure macro eq = rust \"core::assert_eq\"\ntest imports_dependencies = let* text = message () in pure (eq text (String.from \"pinned + Rust\") : Unit)\n",
     );
     let stdout = succeeds(aremgo(&app, &["test"]));
     assert!(

@@ -75,13 +75,7 @@ impl Generator<'_> {
                     .map_err(|message| error(span, message))
             }
             ExprKind::Boolean(value) => Ok(value.to_string()),
-            ExprKind::String(value) => {
-                self.uses_alloc = true;
-                Ok(format!(
-                    "::{}::string::String::from({value:?})",
-                    if self.no_std { "alloc" } else { "std" }
-                ))
-            }
+            ExprKind::String(value) => Ok(format!("{value:?}")),
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Unit => Ok("()".into()),
             ExprKind::Name(path) => match environment.get(&path.join(".")) {
@@ -99,9 +93,13 @@ impl Generator<'_> {
                     rust,
                     argument,
                     result,
+                    module,
                     ..
                 }) => {
-                    let body = pure_scalar_application(rust, argument, result, "__value");
+                    self.uses_alloc |=
+                        argument.contains("::alloc::") || result.contains("::alloc::");
+                    let body =
+                        pure_application(module.as_deref(), rust, argument, result, "__value");
                     Ok(format!("|__value: {argument}| {body}"))
                 }
                 Some(Symbol::Function(function)) if function.arity == 1 => {
@@ -442,10 +440,18 @@ impl Generator<'_> {
                 rust,
                 argument,
                 result,
+                module,
                 ..
             }) => {
                 let input = self.expression(arguments[0], environment)?;
-                return Ok(pure_scalar_application(rust, argument, result, &input));
+                self.uses_alloc |= argument.contains("::alloc::") || result.contains("::alloc::");
+                return Ok(pure_application(
+                    module.as_deref(),
+                    rust,
+                    argument,
+                    result,
+                    &input,
+                ));
             }
             Some(Symbol::Constructor { nominal, variant }) => {
                 if arguments.len() != 1 {

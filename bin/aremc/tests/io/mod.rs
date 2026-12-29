@@ -54,13 +54,13 @@ fn no_std_libraries_compile_and_link_from_separate_rust_consumers() {
             false,
         ),
         (
-            "pub let text (_ : Unit) : String = \"portable\"\npub let identity (value : String) : String = value",
+            "open Alloc.String (from)\npub let text (_ : Unit) : String = (String.from \"portable\")\npub let identity (value : String) : String = value",
             "assert_eq!(arem_sample::identity(arem_sample::text(())), \"portable\");",
             true,
         ),
         (
-            "unopen Core.Prelude\nlet dead (_ : Unit) : String = \"unused\"\npub let identity (value : I32) : I32 = value",
-            "assert_eq!(arem_sample::identity(42), 42);",
+            "unopen Core.Prelude\nlet dead (_ : Unit) : Str = \"unused\"\npub let text (_ : Unit) : Str = \"portable\"",
+            "assert_eq!(arem_sample::text(()), \"portable\");",
             false,
         ),
         (
@@ -528,17 +528,18 @@ fn initialized_instance_methods_return_deferred_fallible_actions() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Result
 open Std.IO
 
 type Settings = { value: I32 }
 let settings =
-  let written = unsafe_perform_io (Std.IO.print_line "initialized") in
+  let written = unsafe_perform_io (Std.IO.print_line (String.from "initialized")) in
   { value = 42i32 }
 
 pub let report fail =
-  let* written = Std.IO.print_line "executed" in
+  let* written = Std.IO.print_line (String.from "executed") in
   pure (match written with
         | Err _ -> Err false
         | Ok _ -> if fail then Err true else Ok settings.value)
@@ -574,13 +575,14 @@ fn nested_io_signatures_defer_each_stage_for_rust_consumers() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Result
 open Std.IO
 
 pub let request (reject : Bool) : IO<IO<Result<I32, Bool>>> =
-  let* _ = Std.IO.print_line "outer" in
-  pure (let* _ = Std.IO.print_line "inner" in
+  let* _ = Std.IO.print_line (String.from "outer") in
+  pure (let* _ = Std.IO.print_line (String.from "inner") in
         pure (if reject then Err true else Ok 42i32))
 
 pub let wrap (action : IO<Result<I32, Bool>>) : IO<IO<IO<Result<I32, Bool>>>> =

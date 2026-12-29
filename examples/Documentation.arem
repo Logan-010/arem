@@ -56,5 +56,6 @@ pub pure foreign trait NativeDefault = rust "core::default::Default" {
 (** Explicit Rust implementation evidence. *)
 foreign impl NativeDefault for U8 {}
 
-let person : Person = { name = "Arem"; age = 1u8 }
+open Alloc.String (from)
+let person : Person = { name = String.from "Arem"; age = 1u8 }
 let main : IO<Unit> = print_line_or_panic (Describe.describe person)

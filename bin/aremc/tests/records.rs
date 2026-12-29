@@ -84,7 +84,7 @@ fn rejects(source: &str, message: &str) {
 
 #[test]
 fn declarations_expressions_and_field_spans_preserve_generic_syntax() {
-    let source = "type Record<'a> = { name: String; pub data: 'a };\nlet record : Record<U8> = { name = \"λ\"; data = 42u8 };";
+    let source = "type Record<'a> = { name: Str; pub data: 'a };\nlet record : Record<U8> = { name = \"λ\"; data = 42u8 };";
     // Module terminators are ;;, or optional ; following a record declaration.
     let source = source.trim_end_matches(';');
     let parsed = aremc::parser::parse(source).unwrap();
@@ -107,17 +107,17 @@ fn declarations_expressions_and_field_spans_preserve_generic_syntax() {
 
 #[test]
 fn generic_construction_access_and_consuming_updates_execute() {
-    Fixture::new(&format!("{RECORD}open Core.IO\nlet make value = {{ name = \"original\"; data = value }}\nlet record = make 41i32\nlet updated = {{ record with data = 42; name = \"updated\" }}\nlet main = if updated.data = 42 then print_line updated.name else pure ()")).stdout("updated\n");
+    Fixture::new(&format!("{RECORD}open Alloc.String (from)\nopen Core.IO\nlet make value = {{ name = String.from \"original\"; data = value }}\nlet record = make 41i32\nlet updated = {{ record with data = 42; name = String.from \"updated\" }}\nlet main = if updated.data = 42 then print_line updated.name else pure ()")).stdout("updated\n");
 }
 
 #[test]
 fn borrowed_field_access_does_not_move_owned_payloads() {
-    Fixture::new(&format!("{RECORD}open Core.IO\nopen Core.Clone\nlet record = {{ name = \"borrowed\"; data = 42 }}\nlet view = &record\nlet main = let* _ = print_line (clone view.name) in print_line record.name")).stdout("borrowed\nborrowed\n");
+    Fixture::new(&format!("{RECORD}open Alloc.String (from)\nopen Core.IO\nopen Core.Clone\nlet record = {{ name = String.from \"borrowed\"; data = 42 }}\nlet view = &record\nlet main = let* _ = print_line (clone view.name) in print_line record.name")).stdout("borrowed\nborrowed\n");
 }
 
 #[test]
 fn destructuring_supports_nested_partial_and_borrowed_records() {
-    Fixture::new("open Core.IO\nopen Core.Clone\ntype Inner = { value: String }\ntype Outer = { inner: Inner; flag: Bool }\nlet record = { flag = true; inner = { value = \"nested\" } }\nlet main = match &record with | { inner = { value = text } } -> print_line (clone text)").stdout("nested\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Core.Clone\ntype Inner = { value: String }\ntype Outer = { inner: Inner; flag: Bool }\nlet record = { flag = true; inner = { value = (String.from \"nested\") } }\nlet main = match &record with | { inner = { value = text } } -> print_line (clone text)").stdout("nested\n");
 }
 
 #[test]
@@ -139,12 +139,12 @@ fn record_pattern_guards_do_not_establish_coverage() {
         "type Flag = { value: Bool }\nlet guarded (flag : Flag) = match flag with | { value = value } when value -> true",
         "non-exhaustive",
     );
-    Fixture::new("open Core.IO\ntype Flag = { value: Bool }\nlet record = { value = true }\nlet main = match record with | { value = value } when value -> print_line \"guarded\" | {} -> pure ()").stdout("guarded\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Flag = { value: Bool }\nlet record = { value = true }\nlet main = match record with | { value = value } when value -> print_line (String.from \"guarded\") | {} -> pure ()").stdout("guarded\n");
 }
 
 #[test]
 fn empty_records_and_phantom_parameters_have_native_struct_representations() {
-    Fixture::new("open Core.IO\ntype Empty<'a> = {}\nlet record : Empty<String> = {}\nlet main = match record with | {} -> print_line \"empty\"").stdout("empty\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Empty<'a> = {}\nlet record : Empty<String> = {}\nlet main = match record with | {} -> print_line (String.from \"empty\")").stdout("empty\n");
 }
 
 #[test]
@@ -205,12 +205,12 @@ fn ambiguous_labels_require_context_and_nominal_types_remain_distinct() {
     );
 }
 
-const LIBRARY: &str = "pub type Record = { name: String; pub age: U8 }\npub opaque type Handle = { hidden: String; pub age: U8 }\npub let create _ : Handle = { hidden = \"hidden\"; age = 7u8 }\n";
+const LIBRARY: &str = "open Alloc.String (from)\npub type Record = { name: String; pub age: U8 }\npub opaque type Handle = { hidden: String; pub age: U8 }\npub let create _ : Handle = { hidden = (String.from \"hidden\"); age = 7u8 }\n";
 
 #[test]
 fn nonopaque_records_allow_private_field_construction_and_updates() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nopen Library (Record)\nlet record : Record = { name = \"private\"; age = 7u8 }\nlet updated = { record with name = \"replaced\"; age = 8u8 }\nlet main = if updated.age = 8u8 then print_line \"public access\" else pure ()",
+        "open Alloc.String (from)\nopen Core.IO\nopen Library (Record)\nlet record : Record = { name = (String.from \"private\"); age = 7u8 }\nlet updated = { record with name = (String.from \"replaced\"); age = 8u8 }\nlet main = if updated.age = 8u8 then print_line (String.from \"public access\") else pure ()",
     );
     fixture.write("Library.arem", LIBRARY);
     fixture.stdout("public access\n");
@@ -219,12 +219,12 @@ fn nonopaque_records_allow_private_field_construction_and_updates() {
 #[test]
 fn opaque_records_expose_public_fields_and_patterns_but_not_construction() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nopen Library\nlet handle = create ()\nlet main = match &handle with | { age = 7u8 } -> print_line \"opaque\" | {} -> pure ()",
+        "open Alloc.String (from)\nopen Core.IO\nopen Library\nlet handle = create ()\nlet main = match &handle with | { age = 7u8 } -> print_line (String.from \"opaque\") | {} -> pure ()",
     );
     fixture.write("Library.arem", LIBRARY);
     fixture.stdout("opaque\n");
     for source in [
-        "open Library\nlet record : Handle = { hidden = \"bad\"; age = 1u8 }",
+        "open Alloc.String (from)\nopen Library\nlet record : Handle = { hidden = (String.from \"bad\"); age = 1u8 }",
         "open Library\nlet handle = create ()\nlet bad = { handle with age = 1u8 }",
     ] {
         fixture.write("Main.arem", source);
@@ -243,7 +243,7 @@ fn private_fields_cannot_be_read_or_destructured_even_with_wildcards() {
     let mut fixture = Fixture::new("");
     fixture.write("Library.arem", LIBRARY);
     for source in [
-        "open Library\nlet record : Record = { name = \"private\"; age = 1u8 }\nlet bad = record.name",
+        "open Alloc.String (from)\nopen Library\nlet record : Record = { name = (String.from \"private\"); age = 1u8 }\nlet bad = record.name",
         "open Library\nlet bad (record : Record) = match record with | { name = _ } -> ()",
         "open Library\nlet handle = create ()\nlet bad = handle.hidden",
         "open Library\nlet bad (handle : Handle) = match handle with | { hidden = value } -> value",
@@ -262,7 +262,7 @@ fn private_fields_cannot_be_read_or_destructured_even_with_wildcards() {
 
 #[test]
 fn public_records_can_carry_private_named_types_without_exporting_the_names() {
-    let library = "type Secret = Secret of String\npub opaque type Seed = { pub token: Secret }\npub type Packet = { secret: Secret; pub age: U8 }\npub let seed _ : Seed = { token = Secret \"private type\" }\npub let read (packet : &Packet) : &String = match packet.secret with | Secret value -> value";
+    let library = "open Alloc.String (from)\ntype Secret = Secret of String\npub opaque type Seed = { pub token: Secret }\npub type Packet = { secret: Secret; pub age: U8 }\npub let seed _ : Seed = { token = Secret (String.from \"private type\") }\npub let read (packet : &Packet) : &String = match packet.secret with | Secret value -> value";
     let mut fixture = Fixture::new(
         "open Core.IO\nopen Core.Clone\nopen Library\nlet seed = seed ()\nlet packet : Packet = { secret = seed.token; age = 7u8 }\nlet updated = { packet with age = 8u8 }\nlet main = print_line (clone (read &updated))",
     );
@@ -283,13 +283,13 @@ fn public_records_can_carry_private_named_types_without_exporting_the_names() {
 
 #[test]
 fn field_and_update_evaluation_is_strict_source_order_and_once_only() {
-    Fixture::new("open Core.IO\ntype Record = { first: Unit; second: Unit }\nlet mark text = unsafe_perform_io (print_line text)\nlet create _ = let ignored = mark \"base\" in { second = mark \"second\"; first = mark \"first\" }\nlet updated = { create () with second = mark \"update second\"; first = mark \"update first\" }\nlet main = match updated with | {} -> print_line \"done\"").stdout("base\nsecond\nfirst\nupdate second\nupdate first\ndone\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Record = { first: Unit; second: Unit }\nlet mark text = unsafe_perform_io (print_line text)\nlet create _ = let ignored = mark (String.from \"base\") in { second = mark (String.from \"second\"); first = mark (String.from \"first\") }\nlet updated = { create () with second = mark (String.from \"update second\"); first = mark (String.from \"update first\") }\nlet main = match updated with | {} -> print_line (String.from \"done\")").stdout("base\nsecond\nfirst\nupdate second\nupdate first\ndone\n");
 }
 
 #[test]
 fn records_do_not_acquire_implicit_copy_or_clone_and_updates_consume_the_base() {
     for source in [
-        "open Core.IO\ntype R = { value: String }\nlet r = { value = \"owned\" }\nlet main = let* _ = print_line r.value in print_line r.value",
+        "open Alloc.String (from)\nopen Core.IO\ntype R = { value: String }\nlet r = { value = (String.from \"owned\") }\nlet main = let* _ = print_line r.value in print_line r.value",
         "open Core.IO\ntype R = { value: U8 }\nlet r = { value = 1u8 }\nlet s = { r with value = 2u8 }\nlet main = if r.value = 1u8 then pure () else pure ()",
     ] {
         let output = Fixture::new(source).compile();
@@ -300,7 +300,7 @@ fn records_do_not_acquire_implicit_copy_or_clone_and_updates_consume_the_base() 
 
 #[test]
 fn higher_order_record_fields_and_recursive_captures_execute() {
-    Fixture::new("open Core.IO\ntype Holder = { call: FnOnce<I32, I32> }\nlet record : Holder = { call = fun once value -> value + 1 }\nlet rec step count value = if count = 0 then value else step (count - 1) (value + 1)\nlet main = if record.call (step 2 39) = 42 then print_line \"callable\" else pure ()").stdout("callable\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Holder = { call: FnOnce<I32, I32> }\nlet record : Holder = { call = fun once value -> value + 1 }\nlet rec step count value = if count = 0 then value else step (count - 1) (value + 1)\nlet main = if record.call (step 2 39) = 42 then print_line (String.from \"callable\") else pure ()").stdout("callable\n");
 }
 
 #[test]
@@ -324,12 +324,12 @@ fn record_errors_fail_cli_without_creating_partial_output() {
 
 #[test]
 fn recursive_functions_capture_records_at_the_definition_site() {
-    Fixture::new("open Core.IO\ntype Step = { amount: I32 }\nlet step = { amount = 2 }\nlet rec sum count = if count = 0 then step.amount else sum (count - 1) + step.amount\nlet step = { amount = 99 }\nlet main = if sum 20 = 42 then print_line \"capture\" else pure ()").stdout("capture\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Step = { amount: I32 }\nlet step = { amount = 2 }\nlet rec sum count = if count = 0 then step.amount else sum (count - 1) + step.amount\nlet step = { amount = 99 }\nlet main = if sum 20 = 42 then print_line (String.from \"capture\") else pure ()").stdout("capture\n");
 }
 
 #[test]
 fn record_matches_compose_with_algebraic_patterns_and_evaluate_the_subject_once() {
-    Fixture::new("open Core.IO\nopen Core.Option\ntype Choice = { left: Option<Bool>; right: Bool }\nlet create _ = let effect = unsafe_perform_io (print_line \"subject\") in { right = true; left = Some false }\nlet main = match create () with | { left = None } -> pure () | { left = Some true } -> pure () | { left = Some false; right = flag } when flag -> print_line \"matched\" | {} -> pure ()").stdout("subject\nmatched\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Core.Option\ntype Choice = { left: Option<Bool>; right: Bool }\nlet create _ = let effect = unsafe_perform_io (print_line (String.from \"subject\")) in { right = true; left = Some false }\nlet main = match create () with | { left = None } -> pure () | { left = Some true } -> pure () | { left = Some false; right = flag } when flag -> print_line (String.from \"matched\") | {} -> pure ()").stdout("subject\nmatched\n");
     rejects(
         "open Core.Option\ntype Choice = { left: Option<Bool>; right: Bool }\nlet incomplete (choice : Choice) = match choice with | { left = None } -> () | { left = Some true } -> ()",
         "non-exhaustive",
@@ -338,18 +338,18 @@ fn record_matches_compose_with_algebraic_patterns_and_evaluate_the_subject_once(
 
 #[test]
 fn nested_shared_references_yield_one_shared_field_reference() {
-    Fixture::new("open Core.IO\nopen Core.Clone\ntype R = { value: String }\nlet record = { value = \"nested references\" }\nlet view = &record\nlet nested = &view\nlet main = match nested with | { value = text } -> let* _ = print_line (clone text) in print_line (clone nested.value)").stdout("nested references\nnested references\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Core.Clone\ntype R = { value: String }\nlet record = { value = (String.from \"nested references\") }\nlet view = &record\nlet nested = &view\nlet main = match nested with | { value = text } -> let* _ = print_line (clone text) in print_line (clone nested.value)").stdout("nested references\nnested references\n");
 }
 
 #[test]
 fn records_support_ordinary_trait_implementations() {
-    Fixture::new("open Core.IO\ntype R = { value: I32 }\ntrait Get { let get : Self -> I32 }\nimpl Get for R { let get record = record.value }\nlet get record = Get.get record\nlet main = if get { value = 42 } = 42 then print_line \"record trait\" else pure ()").stdout("record trait\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype R = { value: I32 }\ntrait Get { let get : Self -> I32 }\nimpl Get for R { let get record = record.value }\nlet get record = Get.get record\nlet main = if get { value = 42 } = 42 then print_line (String.from \"record trait\") else pure ()").stdout("record trait\n");
 }
 
 #[test]
 fn lowercase_module_paths_still_resolve_before_record_fields() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nopen library\nlet value = library.make 42i32\nlet main = if value.data = 42 && library.Get.get 42i32 = 42 then print_line \"module paths\" else pure ()",
+        "open Alloc.String (from)\nopen Core.IO\nopen library\nlet value = library.make 42i32\nlet main = if value.data = 42 && library.Get.get 42i32 = 42 then print_line (String.from \"module paths\") else pure ()",
     );
     fixture.write("library.arem", "pub type Record<'a> = { pub data: 'a }\npub let make value = { data = value }\npub trait Get { let get : Self -> I32 }\nimpl Get for I32 { let get value = value }");
     fixture.stdout("module paths\n");
@@ -359,6 +359,7 @@ fn lowercase_module_paths_still_resolve_before_record_fields() {
 fn explicit_borrowed_records_run_in_generated_executables() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type View<lifetime 'env, 'a> = { value: &'env 'a }
 let view<lifetime 'env, 'a> (value : &'env 'a) : View<'env, 'a> = { value = value }
@@ -373,7 +374,7 @@ let main =
   let owner = 42i32 in
   let borrowed = view (&owner) in
   let retained = let short = 7i32 in left { left = &owner; right = &short } in
-  if *(read borrowed) = *retained then print_line "borrowed record" else pure ()
+  if *(read borrowed) = *retained then print_line (String.from "borrowed record") else pure ()
 "#,
     )
     .stdout("borrowed record\n");
@@ -383,12 +384,13 @@ let main =
 fn explicit_borrowed_records_cannot_escape_in_generated_executables() {
     let output = Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type View<lifetime 'env> = { value: &'env I32 }
 let escape<lifetime 'env> (owner : I32) : View<'env> = { value = &owner }
 let main =
   let escaped = escape 42i32 in
-  if *escaped.value = 42 then print_line "escaped" else pure ()
+  if *escaped.value = 42 then print_line (String.from "escaped") else pure ()
 "#,
     )
     .compile();
@@ -402,14 +404,14 @@ let main =
 
 #[test]
 fn borrowed_fields_cannot_escape_a_local_record() {
-    let output = Fixture::new("open Core.IO\ntype R = { value: String }\nlet escape (_ : Unit) : &String = let record = { value = \"local\" } in (&record).value\nlet main = pure ()\nlet borrowed = escape ()").compile();
+    let output = Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype R = { value: String }\nlet escape (_ : Unit) : &String = let record = { value = (String.from \"local\") } in (&record).value\nlet main = pure ()\nlet borrowed = escape ()").compile();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("E0515"));
 }
 
 #[test]
 fn record_fields_preserve_deferred_io_and_consuming_action_ownership() {
-    Fixture::new("open Core.IO\ntype Actions = { first: IO<Unit>; second: IO<Unit> }\nlet actions = { second = print_line \"second\"; first = print_line \"first\" }\nlet main = let* _ = actions.first in actions.second").stdout("first\nsecond\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Actions = { first: IO<Unit>; second: IO<Unit> }\nlet actions = { second = print_line (String.from \"second\"); first = print_line (String.from \"first\") }\nlet main = let* _ = actions.first in actions.second").stdout("first\nsecond\n");
 }
 
 #[test]
@@ -419,13 +421,14 @@ fn record_example_compiles_and_runs() {
 
 #[test]
 fn reusable_callable_record_fields_are_borrowed_for_calls_not_moved() {
-    Fixture::new("open Core.IO\ntype Functions = { call: I32 -> I32 }\nlet functions : Functions = { call = fun value -> value + 1 }\nlet view = &functions\nlet main = if functions.call 41 = 42 && functions.call 1 = 2 && ( *view.call) 2 = 3 then print_line \"reusable field\" else pure ()").stdout("reusable field\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Functions = { call: I32 -> I32 }\nlet functions : Functions = { call = fun value -> value + 1 }\nlet view = &functions\nlet main = if functions.call 41 = 42 && functions.call 1 = 2 && ( *view.call) 2 = 3 then print_line (String.from \"reusable field\") else pure ()").stdout("reusable field\n");
 }
 
 #[test]
 fn callable_field_environment_lifetimes_work_in_generated_executables() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type Calls<lifetime 'left, lifetime 'right> = {
   repeat: Unit -> I32 + 'left;
@@ -439,7 +442,7 @@ let main =
   let right = 22i32 in
   let calls = build &left &right in
   if calls.repeat () = 20i32 && (calls.repeat ()) + (calls.take ()) = 42i32
-  then print_line "borrowed callable fields" else pure ()
+  then print_line (String.from "borrowed callable fields") else pure ()
 "#,
     )
     .stdout("borrowed callable fields\n");
@@ -449,6 +452,7 @@ let main =
 fn callable_field_environments_cannot_outlive_local_owners_in_executables() {
     let output = Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type Calls<lifetime 'env> = { read: Unit -> I32 + 'env }
 let escape<lifetime 'env> (owner : I32) : Calls<'env> =
@@ -456,7 +460,7 @@ let escape<lifetime 'env> (owner : I32) : Calls<'env> =
   { read = fun _ -> *borrowed }
 let main =
   let calls = escape 42i32 in
-  if calls.read () = 42i32 then print_line "escaped" else pure ()
+  if calls.read () = 42i32 then print_line (String.from "escaped") else pure ()
 "#,
     )
     .compile();
@@ -534,5 +538,5 @@ fn inferred_updates_constrain_the_base_and_use_result_context() {
         checked.bindings[0].to_string(),
         "update : Standalone.A -> Standalone.A"
     );
-    Fixture::new(&format!("{RECORD}open Core.IO\nlet update record = {{ record with data = 42 }}\nlet result = update {{ name = \"inferred update\"; data = 1 }}\nlet main = if result.data = 42 then print_line result.name else pure ()")).stdout("inferred update\n");
+    Fixture::new(&format!("{RECORD}open Alloc.String (from)\nopen Core.IO\nlet update record = {{ record with data = 42 }}\nlet result = update {{ name = String.from \"inferred update\"; data = 1 }}\nlet main = if result.data = 42 then print_line result.name else pure ()")).stdout("inferred update\n");
 }

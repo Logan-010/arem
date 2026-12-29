@@ -117,7 +117,7 @@ fn parser_preserves_multiple_associated_types_and_their_spans() {
 fn concrete_dispatch_checks_self_and_associated_results() {
     assert_eq!(
         types(
-            "trait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = I32; let combine x y = x + y }\nimpl Combine for String { type Output = String; let combine x y = y }\nlet number = Combine.combine 20i32 22\nlet text = Combine.combine \"left\" \"right\""
+            "open Alloc.String (from)\ntrait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = I32; let combine x y = x + y }\nimpl Combine for String { type Output = String; let combine x y = y }\nlet number = Combine.combine 20i32 22\nlet text = Combine.combine (String.from \"left\") (String.from \"right\")"
         ),
         ["I32", "String"]
     );
@@ -131,7 +131,7 @@ fn traits_without_associated_types_and_result_directed_self_are_supported() {
         ),
         ["U8", "U8"]
     );
-    Fixture::new("open Core.IO\ntrait Step { let step : Self -> Self }\nimpl Step for U8 { let step x = x + 1 }\nlet main = if Step.step 255u8 = 0u8 then print_line \"native u8\" else pure ()").stdout("native u8\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Step { let step : Self -> Self }\nimpl Step for U8 { let step x = x + 1 }\nlet main = if Step.step 255u8 = 0u8 then print_line (String.from \"native u8\") else pure ()").stdout("native u8\n");
 }
 
 #[test]
@@ -154,22 +154,22 @@ fn self_annotations_and_associated_alias_dependencies_do_not_escape_scope() {
 
 #[test]
 fn generic_associated_types_and_universal_method_variables_execute() {
-    Fixture::new("open Core.IO\nopen Core.Option\ntrait Wrap { type Wrapped<'a>; let wrap : Self -> 'a -> Wrapped<'a> }\nimpl Wrap for Bool { type Wrapped<'a> = Option<'a>; let wrap _ value = Some value }\nlet first = Wrap.wrap true 42u8\nlet second = Wrap.wrap false \"generic\"\nlet main = match first with | Some value -> if value = 42u8 then (match second with | Some text -> print_line text | None -> pure ()) else pure () | None -> pure ()").stdout("generic\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Core.Option\ntrait Wrap { type Wrapped<'a>; let wrap : Self -> 'a -> Wrapped<'a> }\nimpl Wrap for Bool { type Wrapped<'a> = Option<'a>; let wrap _ value = Some value }\nlet first = Wrap.wrap true 42u8\nlet second = Wrap.wrap false (String.from \"generic\")\nlet main = match first with | Some value -> if value = 42u8 then (match second with | Some text -> print_line text | None -> pure ()) else pure () | None -> pure ()").stdout("generic\n");
 }
 
 #[test]
 fn nongeneric_source_types_can_implement_static_traits() {
-    Fixture::new("open Core.IO\ntype Tag = Tag of I32\ntrait Describe { type Output; let describe : Self -> Output }\nimpl Describe for Tag { type Output = String; let describe value = match value with | Tag _ -> \"tag\" }\nlet main = print_line (Describe.describe (Tag 1i32))").stdout("tag\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntype Tag = Tag of I32\ntrait Describe { type Output; let describe : Self -> Output }\nimpl Describe for Tag { type Output = String; let describe value = match value with | Tag _ -> (String.from \"tag\") }\nlet main = print_line (Describe.describe (Tag 1i32))").stdout("tag\n");
 }
 
 #[test]
 fn multi_parameter_associated_types_can_expand_to_native_functions() {
-    Fixture::new("open Core.IO\ntrait Map { type Mapped<'a, 'b>; let map : Self -> 'a -> 'b -> Mapped<'a, 'b> }\nimpl Map for Bool { type Mapped<'a, 'b> = FnOnce<'a, 'b>; let map _ first second = fun once ignored -> second }\nlet main = print_line (Map.map true 1u8 \"mapped\" 2u8)").stdout("mapped\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Map { type Mapped<'a, 'b>; let map : Self -> 'a -> 'b -> Mapped<'a, 'b> }\nimpl Map for Bool { type Mapped<'a, 'b> = FnOnce<'a, 'b>; let map _ first second = fun once ignored -> second }\nlet main = print_line (Map.map true 1u8 (String.from \"mapped\") 2u8)").stdout("mapped\n");
 }
 
 #[test]
 fn partial_applications_and_higher_order_trait_methods_execute() {
-    Fixture::new("open Core.IO\ntrait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = I32; let combine x y = x + y }\nlet apply f x = f x\nlet main = let add : I32 -> I32 = Combine.combine 20i32 in if apply add 22 = 42 then print_line \"partial\" else pure ()").stdout("partial\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = I32; let combine x y = x + y }\nlet apply f x = f x\nlet main = let add : I32 -> I32 = Combine.combine 20i32 in if apply add 22 = 42 then print_line (String.from \"partial\") else pure ()").stdout("partial\n");
 }
 
 #[test]
@@ -273,7 +273,7 @@ fn implementation_shapes_and_universality_are_checked() {
 #[test]
 fn trait_example_and_recursive_implementation_methods_execute() {
     Fixture::new(include_str!("../../../examples/Traits.arem")).stdout("Static traits work\n");
-    Fixture::new("open Core.IO\ntrait Count { let count : Self -> Self }\nimpl Count for I32 { let rec count n = if n = 0 then 0 else count (n - 1) + 1 }\nlet main = if Count.count 4i32 = 4 then print_line \"recursive\" else pure ()").stdout("recursive\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Count { let count : Self -> Self }\nimpl Count for I32 { let rec count n = if n = 0 then 0 else count (n - 1) + 1 }\nlet main = if Count.count 4i32 = 4 then print_line (String.from \"recursive\") else pure ()").stdout("recursive\n");
 }
 
 #[test]
@@ -335,15 +335,16 @@ fn imported_traits_can_be_implemented_without_locality_restrictions() {
     );
     fixture.write(
         "Implementation.arem",
-        "open Traits (Display)\nimpl Display for I32 { let display _ = \"imported trait\" }",
+        "open Alloc.String (from)\nopen Traits (Display)\nimpl Display for I32 { let display _ = (String.from \"imported trait\") }",
     );
     fixture.stdout("imported trait\n");
 }
 
 #[test]
 fn selective_trait_scope_and_qualified_access_are_enforced() {
-    let mut fixture =
-        Fixture::new("open Traits (other)\nimpl Display for I32 { let display _ = \"bad\" }");
+    let mut fixture = Fixture::new(
+        "open Alloc.String (from)\nopen Traits (other)\nimpl Display for I32 { let display _ = (String.from \"bad\") }",
+    );
     fixture.write(
         "Traits.arem",
         "pub trait Display { let display : Self -> String }\npub let other x = x",
@@ -356,7 +357,7 @@ fn selective_trait_scope_and_qualified_access_are_enforced() {
             .message
             .contains("unknown trait `Display`")
     );
-    fixture.write("Main.arem", "open Traits (Display)\nunopen Traits (Display)\nimpl Display for I32 { let display _ = \"bad\" }");
+    fixture.write("Main.arem", "open Alloc.String (from)\nopen Traits (Display)\nunopen Traits (Display)\nimpl Display for I32 { let display _ = (String.from \"bad\") }");
     assert!(
         fixture
             .check()
@@ -365,7 +366,7 @@ fn selective_trait_scope_and_qualified_access_are_enforced() {
             .message
             .contains("unknown trait `Display`")
     );
-    fixture.write("Main.arem", "open Core.IO\nopen Traits (Display)\nunopen Traits (Display)\nimpl Traits.Display for I32 { let display _ = \"qualified\" }\nlet main = print_line (Traits.Display.display 1i32)");
+    fixture.write("Main.arem", "open Alloc.String (from)\nopen Core.IO\nopen Traits (Display)\nunopen Traits (Display)\nimpl Traits.Display for I32 { let display _ = (String.from \"qualified\") }\nlet main = print_line (Traits.Display.display 1i32)");
     fixture.stdout("qualified\n");
 }
 
@@ -398,13 +399,13 @@ fn imported_trait_methods_retain_private_captures_in_reusable_closures() {
         "Traits.arem",
         "pub trait Display { let display : Self -> String }",
     );
-    fixture.write("Implementation.arem", "open Traits (Display)\nopen Core.Clone\nlet text = \"captured\"\nimpl Display for I32 { let display _ = clone &text }");
+    fixture.write("Implementation.arem", "open Alloc.String (from)\nopen Traits (Display)\nopen Core.Clone\nlet text = (String.from \"captured\")\nimpl Display for I32 { let display _ = clone &text }");
     fixture.stdout("captured\ncaptured\n");
 }
 
 #[test]
 fn trait_methods_construct_fresh_io_actions_without_running_them() {
-    Fixture::new("open Core.IO\ntrait Announce { type Action; let announce : Self -> Action }\nimpl Announce for String { type Action = IO<Unit>; let announce text = print_line text }\nlet unused = Announce.announce \"unused\"\nlet action (_ : Unit) = Announce.announce \"used\"\nlet main = let* _ = action () in action ()").stdout("used\nused\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Announce { type Action; let announce : Self -> Action }\nimpl Announce for String { type Action = IO<Unit>; let announce text = print_line text }\nlet unused = Announce.announce (String.from \"unused\")\nlet action (_ : Unit) = Announce.announce (String.from \"used\")\nlet main = let* _ = action () in action ()").stdout("used\nused\n");
 }
 
 #[test]
@@ -413,7 +414,7 @@ fn trait_shadowing_does_not_retarget_earlier_function_bodies() {
         "open Core.IO\nopen A\nlet earlier (x : I32) = Render.render x\nopen B\nlet later (x : I32) = Render.render x\nlet main = let* _ = print_line (earlier 1) in print_line (later 1)",
     );
     for name in ["A", "B"] {
-        fixture.write(&format!("{name}.arem"), &format!("pub trait Render {{ let render : Self -> String }}\nimpl Render for I32 {{ let render _ = \"{name}\" }}"));
+        fixture.write(&format!("{name}.arem"), &format!("pub trait Render {{ let render : Self -> Str }}\nimpl Render for I32 {{ let render _ = \"{name}\" }}"));
     }
     fixture.stdout("A\nB\n");
 }

@@ -1,3 +1,4 @@
+open Alloc.String (from)
 open Core.IO
 open Std.IO
 
@@ -10,7 +11,7 @@ let composed = compose alias identity
 (** The outer call accepts a fresh owned message. The returned consuming function
     owns it, so no implicit clone is needed, even though its argument is generic. *)
 let keep message = fun once ignored -> message
-let saved = keep "higher order"
+let saved = keep (String.from "higher order")
 
 let main : IO<Unit> =
   if composed true && composed 42i32 = 42 then print_line_or_panic (saved ()) else pure ()

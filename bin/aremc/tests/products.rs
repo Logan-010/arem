@@ -71,7 +71,7 @@ fn tuple_values_patterns_and_annotations_have_precise_spans() {
 #[test]
 fn tuple_inference_propagates_context_to_ambiguous_record_elements() {
     let types = binding_types(
-        "type A = { value: I32 }\ntype B = { value: I32 }\nlet pair : A * B = ({ value = 1 }, { value = 2 })\nlet generic value = (value, true)\nlet result = generic \"owned\"",
+        "open Alloc.String (from)\ntype A = { value: I32 }\ntype B = { value: I32 }\nlet pair : A * B = ({ value = 1 }, { value = 2 })\nlet generic value = (value, true)\nlet result = generic (String.from \"owned\")",
     );
     assert!(types[0].ends_with("A * Standalone.B"), "{}", types[0]);
     assert_eq!(types[1], "'a -> 'a * Bool");

@@ -249,6 +249,7 @@ fn main() {
     fixture.write(
         "Main.arem",
         r#"
+open Alloc.String (from)
 open Core.IO
 open Std.IO
 open Math
@@ -267,7 +268,7 @@ let main =
   let* zero = zero () in
   let elapsed : Duration = subtract instant instant in
   if sum = 42u16 && negate 42i64 = -42i64 && elapsed = zero
-  then print_line "explicit associated outputs" else pure ()
+  then print_line (String.from "explicit associated outputs") else pure ()
 "#,
     );
     fixture.executable("explicit associated outputs\n");
@@ -306,12 +307,12 @@ fn native_library_generics_work_with_distinct_operands_and_noncopy_outputs() {
 
 #[test]
 fn inferred_operators_specialize_at_multiple_types_in_executables() {
-    Fixture::new("open Core.IO\nopen Std.IO\nlet add left right = left + right\nlet less left right = left < right\nlet equal left right = left = right\nlet neg value = -value\nlet main = if add 20i32 22 = 42 && add 1.0f64 0.5 = 1.5 && less 1u64 2u64 && equal true true && neg (-42i32) = 42 then print_line \"operators\" else pure ()").executable("operators\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet add left right = left + right\nlet less left right = left < right\nlet equal left right = left = right\nlet neg value = -value\nlet main = if add 20i32 22 = 42 && add 1.0f64 0.5 = 1.5 && less 1u64 2u64 && equal true true && neg (-42i32) = 42 then print_line (String.from \"operators\") else pure ()").executable("operators\n");
 }
 
 #[test]
 fn executable_foreign_operands_have_different_native_associated_results() {
-    Fixture::new("open Core.IO\nopen Std.IO\nopen Core.Ops (Sub)\nopen Core.Cmp.PartialEq (PartialEq)\nforeign type Instant = rust \"std::time::Instant\"\nforeign type Duration = rust \"core::time::Duration\"\nforeign impl Sub<Instant> for Instant { type Output = Duration }\nforeign impl PartialEq<Duration> for Duration {}\nforeign now : Unit -> IO<Instant> = rust \"std::time::Instant::now\"\nforeign zero : Unit -> IO<Duration> = rust \"core::time::Duration::default\"\nlet subtract left right = left - right\nlet main = let* zero = zero () in let* instant = now () in if subtract instant instant = zero then print_line \"associated output\" else pure ()").executable("associated output\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nopen Core.Ops (Sub)\nopen Core.Cmp.PartialEq (PartialEq)\nforeign type Instant = rust \"std::time::Instant\"\nforeign type Duration = rust \"core::time::Duration\"\nforeign impl Sub<Instant> for Instant { type Output = Duration }\nforeign impl PartialEq<Duration> for Duration {}\nforeign now : Unit -> IO<Instant> = rust \"std::time::Instant::now\"\nforeign zero : Unit -> IO<Duration> = rust \"core::time::Duration::default\"\nlet subtract left right = left - right\nlet main = let* zero = zero () in let* instant = now () in if subtract instant instant = zero then print_line (String.from \"associated output\") else pure ()").executable("associated output\n");
 }
 
 #[test]
@@ -322,7 +323,7 @@ fn imports_preserve_operator_predicates_in_both_backends() {
         "fn main() { assert_eq!(operators::add(20u64, 22u64), 42); }",
         true,
     );
-    fixture.write("Main.arem", "open Core.IO\nopen Std.IO\nopen Math\nlet main = if add 20i32 22 = 42 then print_line \"imported\" else pure ()");
+    fixture.write("Main.arem", "open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nopen Math\nlet main = if add 20i32 22 = 42 then print_line (String.from \"imported\") else pure ()");
     fixture.executable("imported\n");
 }
 
@@ -352,7 +353,7 @@ fn shared_comparisons_preserve_borrowed_generic_bounds() {
 
 #[test]
 fn ieee_comparisons_and_borrowed_owned_values_execute_without_cloning() {
-    Fixture::new("open Core.IO\nopen Std.IO\nlet less left right = left < right\nlet equal left right = left = right\nlet not_equal left right = left <> right\nlet main = let nan = 0.0f64 / 0.0f64 in let left = \"a\" in let right = \"b\" in if not (less nan nan) && not (equal nan nan) && not_equal nan nan && left < right && left <> right then print_line left else pure ()").executable("a\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet less left right = left < right\nlet equal left right = left = right\nlet not_equal left right = left <> right\nlet main = let nan = 0.0f64 / 0.0f64 in let left = (String.from \"a\") in let right = (String.from \"b\") in if not (less nan nan) && not (equal nan nan) && not_equal nan nan && left < right && left <> right then print_line left else pure ()").executable("a\n");
 }
 
 #[test]
@@ -384,10 +385,10 @@ fn literal_arguments_can_use_explicit_generic_operand_bounds() {
 
 #[test]
 fn local_generic_partials_do_not_leak_their_template_operand_variables() {
-    Fixture::new("open Core.IO\nopen Std.IO\nlet add left right = left + right\nlet partial x = let f = add x in f 1\nlet main = if partial 41i32 = 42 then print_line \"partial\" else pure ()").executable("partial\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet add left right = left + right\nlet partial x = let f = add x in f 1\nlet main = if partial 41i32 = 42 then print_line (String.from \"partial\") else pure ()").executable("partial\n");
 }
 
 #[test]
 fn operator_construction_does_not_execute_evidence_or_reorder_effects() {
-    Fixture::new("open Core.IO\nopen Std.IO\nlet observe label = fun once value -> let ignored = unsafe_perform_io (print_line label) in value\nlet value = observe \"left\" 20i32 + observe \"right\" 22i32\nlet main = if value = 42 then print_line \"done\" else pure ()").executable("left\nright\ndone\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet observe label = fun once value -> let ignored = unsafe_perform_io (print_line label) in value\nlet value = observe (String.from \"left\") 20i32 + observe (String.from \"right\") 22i32\nlet main = if value = 42 then print_line (String.from \"done\") else pure ()").executable("left\nright\ndone\n");
 }

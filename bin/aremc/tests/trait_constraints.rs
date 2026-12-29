@@ -8,7 +8,7 @@ mod support;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 const STEP: &str = "trait Step { let step : Self -> Self }\nimpl Step for I32 { let step x = x + 1 }\nimpl Step for Bool { let step x = not x }\n";
-const COMBINE: &str = "trait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = Bool; let combine x y = x < y }\nimpl Combine for Bool { type Output = String; let combine x y = \"combined\" }\n";
+const COMBINE: &str = "open Alloc.String (from)\ntrait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = Bool; let combine x y = x < y }\nimpl Combine for Bool { type Output = String; let combine x y = (String.from \"combined\") }\n";
 
 fn check(source: &str) -> aremc::infer::CheckedModule {
     aremc::check(source).unwrap()
@@ -252,7 +252,7 @@ fn qualified_projection_annotations_resolve_and_require_their_bound() {
 #[test]
 fn generic_associated_projection_arguments_follow_self() {
     let checked = check(
-        "open Core.Option\ntrait Wrap { type Wrapped<'a>; let wrap : Self -> 'a -> Wrapped<'a> }\nimpl Wrap for Bool { type Wrapped<'a> = Option<'a>; let wrap _ value = Some value }\nlet lift<'s: Wrap, 'a> (self : 's) (value : 'a) : Wrap.Wrapped<'s, 'a> = Wrap.wrap self value\nlet number = lift true 1u8\nlet text = lift false \"text\"",
+        "open Alloc.String (from)\nopen Core.Option\ntrait Wrap { type Wrapped<'a>; let wrap : Self -> 'a -> Wrapped<'a> }\nimpl Wrap for Bool { type Wrapped<'a> = Option<'a>; let wrap _ value = Some value }\nlet lift<'s: Wrap, 'a> (self : 's) (value : 'a) : Wrap.Wrapped<'s, 'a> = Wrap.wrap self value\nlet number = lift true 1u8\nlet text = lift false (String.from \"text\")",
     );
     assert_eq!(
         checked.bindings[0].to_string(),
@@ -461,7 +461,7 @@ fn generic_dispatch_lowering_executes_checked_implementations() {
 fn concrete_projection_annotations_and_erased_marker_evidence_still_execute() {
     Fixture::new(&format!("open Core.IO\n{STEP}let outer x = let local _ = Step.step x in let typed : I32 = x in local ()\nlet main = if outer 41 = 42 then print_line \"late context\" else pure ()")).stdout("late context\n");
     Fixture::new(&format!("open Core.IO\n{COMBINE}let answer : Combine.Output<I32> = Combine.combine 1i32 2\nlet main = if answer then print_line \"concrete\" else pure ()")).stdout("concrete\n");
-    Fixture::new("open Core.IO\ntrait Marker {}\nimpl Marker for I32 {}\nlet identity<'a: Marker> (x : 'a) : 'a = x\nlet main = if identity 42i32 = 42 then print_line \"marker\" else pure ()").stdout("marker\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Marker {}\nimpl Marker for I32 {}\nlet identity<'a: Marker> (x : 'a) : 'a = x\nlet main = if identity 42i32 = 42 then print_line (String.from \"marker\") else pure ()").stdout("marker\n");
     Fixture::new(&format!("open Core.IO\n{STEP}let outer (x : I32) = let unused y = Step.step y in x\nlet main = if outer 42 = 42 then print_line \"unused\" else pure ()")).stdout("unused\n");
 }
 

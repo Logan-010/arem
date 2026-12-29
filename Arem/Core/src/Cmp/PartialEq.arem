@@ -19,3 +19,4 @@ foreign impl PartialEq<F32> for F32 {}
 foreign impl PartialEq<Bool> for Bool {}
 foreign impl PartialEq<Char> for Char {}
 foreign impl PartialEq<Unit> for Unit {}
+foreign impl PartialEq<Str> for Str {}

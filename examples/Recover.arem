@@ -1,3 +1,4 @@
+open Alloc.String (from)
 open Core.IO
 open Std.IO
 open Core.Result
@@ -7,7 +8,7 @@ foreign write_file : String -> FnOnce<String, IO<Result<Unit, IoError>>> =
 
 -- A directory cannot be overwritten as a file. Handle the returned Err.
 let main : IO<Unit> =
-  let* result = write_file "." "not directory contents" in
+  let* result = write_file (String.from ".") (String.from "not directory contents") in
   match result with
   | Ok _ -> pure ()
-  | Err _ -> print_line_or_panic "Recovered from a file-write error"
+  | Err _ -> print_line_or_panic (String.from "Recovered from a file-write error")

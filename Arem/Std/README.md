@@ -7,7 +7,7 @@ each module explicitly; `open Std` does not import its children.
 | --- | --- | --- |
 | `Std.IO` | `print_line`, `print_line_or_panic`, and `IoError` | `std` |
 | `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
-| `Std.Env` | `var`, reading an environment variable as Unicode text | `std::env` |
+| `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
 | `Std.Fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
 | `Std.Time` | Monotonic `now`, `elapsed`, `duration_parts`; wall-clock `wall_now`, `from_unix_seconds`, `unix_seconds` | `std::time`, `jiff` |
 | `Std.Regexp` | `compile`, `is_match`; clone a compiled regex explicitly to reuse it | `regex` |
@@ -48,16 +48,17 @@ Rebuild the tools after changing any bundled source or dependency.
 
 ```ocaml
 open Core.IO (IO, pure)
+open Alloc.String (from)
 open Core.Result (Result (Ok, Err))
 open Std.Regexp (compile, is_match)
 open Std.Print (line_or_panic)
 
 let main : IO<Unit> =
-  let* pattern = compile "^[a-z]+$" in
+  let* pattern = compile (String.from "^[a-z]+$") in
   match pattern with
   | Err _ -> line_or_panic "Invalid pattern"
   | Ok regex ->
-      let* matched = is_match regex "arem" in
+      let* matched = is_match regex (String.from "arem") in
       if matched then line_or_panic "Matched" else pure ()
 ```
 

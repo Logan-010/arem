@@ -7,11 +7,11 @@ open Alloc.String
 (** Hosted Rust IO errors. Portable Core.IO does not depend on std::io. *)
 pub foreign type IoError = rust "std::io::Error"
 
-foreign write_line : String -> IO<Result<Unit, IoError>> = rust "__arem::write_line"
+pub pure foreign trait Display = rust "core::fmt::Display" {}
 
 (** Construct a deferred stdout write. The string and newline are written and
     flushed only when the action runs. An error is returned as Err. *)
-pub let print_line message = write_line message
+pub foreign print_line<'a : Display> : 'a -> IO<Result<Unit, IoError>> = rust "__arem::write_line"
 
 (** Write a line, panicking in Rust if stdout fails. Prefer print_line to handle errors. *)
-pub foreign print_line_or_panic : String -> IO<Unit> = rust "__arem::write_line_or_panic"
+pub foreign print_line_or_panic<'a : Display> : 'a -> IO<Unit> = rust "__arem::write_line_or_panic"

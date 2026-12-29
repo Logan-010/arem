@@ -51,17 +51,7 @@ impl Fixture {
 #[test]
 fn check_emit_requires_no_main() {
     let fixture = Fixture::new(
-        "type Color =
-           | Red
-           | Green
-           | Painted of String
-
-         let paint color = match color with
-           | Red -> \"red\"
-           | Green -> \"green\"
-           | Painted text -> text
-
-         let answer = paint Red",
+        "open Alloc.String (from)\ntype Color =\n           | Red\n           | Green\n           | Painted of String\n\n         let paint color = match color with\n           | Red -> (String.from \"red\")\n           | Green -> (String.from \"green\")\n           | Painted text -> text\n\n         let answer = paint Red",
     );
     let checked = fixture.check().unwrap();
     let rust = aremc::executable::emit_rust_check(&checked).unwrap();

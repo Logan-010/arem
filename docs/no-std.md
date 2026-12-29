@@ -6,7 +6,7 @@ itself remains a hosted program.
 
 `Core.IO` provides `defer`, `pure`, `bind` and `unsafe_perform_io`. Its portable
 Rust library stores concrete thunks inline. Hosted `Std.IO` provides
-`print_line : String -> IO<Result<Unit, IoError>>`:
+`print_line` accepts both `Str` and `String`:
 
 ```ocaml
 open Core.IO
@@ -32,8 +32,9 @@ cargo run -p aremc -- --emit-rust --no-std Library.arem -o library.rs
 rustc --edition=2024 --crate-type=rlib library.rs
 ```
 
-The generated crate has `#![no_std]`. Live String signatures or literals add
-`extern crate alloc` and use `alloc::string::String`. Live record fields count,
+The generated crate has `#![no_std]`. Live owned `String` signatures or
+conversions add `extern crate alloc` and use `alloc::string::String`. Bare
+string literals are Rust `&'static str` and do not require `alloc`. Live record fields count,
 including nested/private String fields. Recursive layout edges also use alloc.
 Unreachable String helpers or record layouts do not themselves introduce alloc.
 Loaded foreign evidence mentioning String does require alloc, even when unused.

@@ -11,5 +11,5 @@ let describe value =
   | Some (Err message) -> message
   | None -> "absent"
 
-let value : Option<Result<I32, String>> = Some (Ok 42)
+let value : Option<Result<I32, Str>> = Some (Ok 42)
 let main = print_line_or_panic (describe value)

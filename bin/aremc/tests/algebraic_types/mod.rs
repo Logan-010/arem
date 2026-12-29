@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn public_algebraic_types_are_native_rust_enums_with_named_variants() {
     let fixture = Fixture::new(
-        "pub type Choice = Empty | Text of String\npub let create (text : String) : Choice = Text text\npub let take (choice : Choice) : String = match choice with | Empty -> \"empty\" | Text text -> text\npub let empty (_ : Unit) : Choice = Empty",
+        "open Alloc.String (from)\npub type Choice = Empty | Text of String\npub let create (text : String) : Choice = Text text\npub let take (choice : Choice) : String = match choice with | Empty -> (String.from \"empty\") | Text text -> text\npub let empty (_ : Unit) : Choice = Empty",
     );
     fixture.run("fn main() { assert_eq!(records::take(records::Choice::Text(String::from(\"Rust\"))), \"Rust\"); assert_eq!(records::take(records::create(String::from(\"Arem\"))), \"Arem\"); assert!(matches!(records::empty(()), records::Choice::Empty)); }", true);
 }
@@ -88,7 +88,7 @@ fn nonexhaustive_library_matches_are_frontend_errors() {
 
 #[test]
 fn recursive_generic_lists_compile_in_both_backends_without_cloning() {
-    let source = "open Alloc.List\npub let build (_ : Unit) : List<String> = cons (\"first\", singleton \"second\")\npub let size (list : &List<'a>) : U64 = length list\npub let reversed (list : List<'a>) : List<'a> = reverse list\npub let first (list : List<String>) : String = match list with | Nil -> \"empty\" | Cons (head, _) -> head";
+    let source = "open Alloc.String (from)\nopen Alloc.List\npub let build (_ : Unit) : List<String> = cons ((String.from \"first\"), singleton (String.from \"second\"))\npub let size (list : &List<'a>) : U64 = length list\npub let reversed (list : List<'a>) : List<'a> = reverse list\npub let first (list : List<String>) : String = match list with | Nil -> (String.from \"empty\") | Cons (head, _) -> head";
     let fixture = Fixture::new(source);
     fixture.run("fn main() { let list = records::build(()); assert_eq!(records::size(&list), 2); assert_eq!(records::first(records::reversed(list)), \"second\"); }", true);
     let executable = format!(
@@ -150,7 +150,7 @@ fn nested_patterns_across_boxed_recursive_edges_are_supported() {
 #[test]
 fn recursive_record_layouts_and_projections_also_run_in_executables() {
     let fixture = Fixture::new(
-        "open Core.Option\nopen Core.IO\nopen Std.IO\ntype Link = { value: I32; next: Option<Link> }\nlet leaf (_ : Unit) : Link = { value = 42; next = None }\nlet extend (link : Link) : Link = { value = 1; next = Some link }\nlet rec size (link : &Link) : U64 = match link.next with | None -> 1u64 | Some next -> 1u64 + size next\nlet main = if size &(extend (leaf ())) = 2u64 then print_line \"recursive record\" else pure ()",
+        "open Alloc.String (from)\nopen Core.Option\nopen Core.IO\nopen Std.IO\ntype Link = { value: I32; next: Option<Link> }\nlet leaf (_ : Unit) : Link = { value = 42; next = None }\nlet extend (link : Link) : Link = { value = 1; next = Some link }\nlet rec size (link : &Link) : U64 = match link.next with | None -> 1u64 | Some next -> 1u64 + size next\nlet main = if size &(extend (leaf ())) = 2u64 then print_line (String.from \"recursive record\") else pure ()",
     );
     let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
     fixture.write(

@@ -280,7 +280,7 @@ impl Generator<'_> {
                     .rust_literal(crate::numeric::NumericType::from_name(&name).unwrap())
                     .map_err(|message| self.error(module, span, message))
             }
-            ExprKind::String(value) => Ok(format!("::std::string::String::from({value:?})")),
+            ExprKind::String(value) => Ok(format!("{value:?}")),
             ExprKind::Character(value) => Ok(format!("{value:?}")),
             ExprKind::Boolean(value) => Ok(value.to_string()),
             ExprKind::Unit => Ok("()".into()),

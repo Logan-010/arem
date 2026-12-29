@@ -2,12 +2,12 @@ unopen Core.Prelude
 
 open Core.IO (IO)
 open Core.Result (Result)
-open Std.IO (IoError)
+open Std.IO (Display, IoError)
 
 (** Write a line to stdout when the action runs, returning any write or flush error. *)
-pub let line (message : String) : IO<Result<Unit, IoError>> =
+pub let line<'a : Display> (message : 'a) : IO<Result<Unit, IoError>> =
   Std.IO.print_line message
 
 (** Write a line to stdout when the action runs, panicking on a write or flush error. *)
-pub let line_or_panic (message : String) : IO<Unit> =
+pub let line_or_panic<'a : Display> (message : 'a) : IO<Unit> =
   Std.IO.print_line_or_panic message

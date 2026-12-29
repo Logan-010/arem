@@ -6,6 +6,11 @@ release. The `v0.1` line is the first public compiler release.
 
 ## [Unreleased]
 
+- Added `Alloc.String.concat`, concatenating two strings in order, and
+  `Std.Env.argv`, returning the program's command-line arguments in order
+  as `Vec<String>` when the action runs.
+- String literals are borrowed Rust text (`Str`). Use `String.from` from
+  `Alloc.String` to copy a literal into an owned `String`.
 - Foreign macro declarations now put `pure`, `safe`, or `unsafe` after
   `foreign`, replacing the trailing `trust` clause.
 - Module-level `test name = expression` declarations compile to Rust unit

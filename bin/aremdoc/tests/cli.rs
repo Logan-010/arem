@@ -412,7 +412,7 @@ fn invalid_inference_options_do_not_create_output() {
 #[test]
 fn inferred_docs_accept_generic_records_and_preserve_declaration_doc_boundaries() {
     let fixture = Fixture::new();
-    fixture.source("(** Record declaration docs. *)\npub type Record<'a> = { name: String; pub data: 'a };\n(** Construct a record. *)\npub let make value = { name = \"sample\"; data = value }");
+    fixture.source("(** Record declaration docs. *)\npub type Record<'a> = { name: Str; pub data: 'a };\n(** Construct a record. *)\npub let make value = { name = \"sample\"; data = value }");
     let output = fixture.command(&["--infer", "Example.arem", "-o", "docs"]);
     assert!(
         output.status.success(),

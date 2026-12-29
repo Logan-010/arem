@@ -14,25 +14,33 @@ test list_map_and_fold_preserve_order =
   (assert (digits = 234) : Unit)
 
 test uncons_moves_the_element_and_tail =
-  match uncons (Cons ("first", Nil)) with
-  | Some (head, Nil) -> (assert (head = "first") : Unit)
+  match uncons (Cons ((String.from "first"), Nil)) with
+  | Some (head, Nil) -> (assert (head = (String.from "first")) : Unit)
   | _ -> (assert false : Unit)
 
 test utf8_conversion_round_trips =
-  let* bytes = from_utf8_text "café" in
+  let* bytes = from_utf8_text (String.from "café") in
   let* converted = into_utf8_text bytes in
   match converted with
-  | Ok text -> pure (assert (text = "café") : Unit)
+  | Ok text -> pure (assert (text = (String.from "café")) : Unit)
   | Err _ -> pure (assert false : Unit)
 
 test empty_buffer_decodes_to_empty_text =
   let* bytes = Alloc.Bytes.empty () in
   let* converted = into_utf8_text bytes in
   match converted with
-  | Ok text -> pure (assert (text = "") : Unit)
+  | Ok text -> pure (assert (text = (String.from "")) : Unit)
   | Err _ -> pure (assert false : Unit)
 
 test singleton_buffer_preserves_a_non_utf8_byte =
   let* bytes = Alloc.Bytes.singleton 255u8 in
   let* converted = into_utf8_text bytes in
   pure (assert (Core.Result.is_err (&converted)) : Unit)
+
+test concat_joins_two_strings_in_order =
+  let joined = Alloc.String.concat (String.from "pre") (String.from "fix") in
+  (assert (joined = (String.from "prefix")) : Unit)
+
+test concat_with_an_empty_string_is_the_other_string =
+  let joined = Alloc.String.concat (String.from "") (String.from "Arem") in
+  (assert (joined = (String.from "Arem")) : Unit)

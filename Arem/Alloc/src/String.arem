@@ -8,4 +8,15 @@ open Core.Cmp.PartialOrd (PartialOrd)
 foreign impl Clone for String {}
 foreign impl Ord for String {}
 foreign impl PartialEq<String> for String {}
+foreign impl PartialEq<Str> for String {}
+foreign impl PartialEq<String> for Str {}
 foreign impl PartialOrd<String> for String {}
+
+(** Copy borrowed literal text into an owned string. *)
+pub pure foreign from : Str -> String = rust "core::convert::From::from"
+
+pure foreign concat_pair : (String * String) -> String = rust "__arem::concat"
+
+(** Concatenate two owned strings in order. *)
+pub let concat (left : String) =
+  fun once (right : String) -> concat_pair (left, right)

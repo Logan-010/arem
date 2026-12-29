@@ -1,3 +1,4 @@
+open Alloc.String (from)
 open Core.IO
 open Std.IO
 
@@ -5,9 +6,9 @@ open Std.IO
     construction: callers can supply both name and data for this nonopaque type. *)
 pub type Record<'a> = { name: String; pub data: 'a };
 
-let make value = { name = "initial"; data = value }
+let make value = { name = (String.from "initial"); data = value }
 let original : Record<I32> = make 41
-let updated = { original with name = "answer"; data = 42 }
+let updated = { original with name = (String.from "answer"); data = 42 }
 
 let main : IO<Unit> =
   match updated with

@@ -284,6 +284,7 @@ fn executable_outlives_specializations_keep_independent_lifetimes() {
     let fixture = Fixture::new("");
     let output = fixture.executable(
         r#"
+open Alloc.String (from)
 open Core.IO
 let offset = 40i32
 
@@ -309,7 +310,7 @@ let main =
     match attach (&short) (&owner) with
     | (witness, value) -> read value witness 2i32
   in
-  if answer = 42i32 then print_line "bounded executable" else pure ()
+  if answer = 42i32 then print_line (String.from "bounded executable") else pure ()
 "#,
     );
     assert_eq!(output.stdout, b"bounded executable\n");
@@ -326,6 +327,7 @@ fn executable_outlives_specializations_bound_the_callable_environment() {
     let fixture = Fixture::new("");
     let output = fixture.executable(
         r#"
+open Alloc.String (from)
 open Core.IO
 let capture<lifetime 'long: 'short, lifetime 'short>
     (value : &'long I32) (witness : &'short I32) : FnOnce<Unit, &'short I32> =
@@ -340,7 +342,7 @@ let main =
   let saved = capture (&owner) (&owner) in
   let nested = wrap (&owner) (&owner) in
   if *(saved ()) = owner && *(nested ()) = owner
-  then print_line "bounded callables"
+  then print_line (String.from "bounded callables")
   else pure ()
 "#,
     );

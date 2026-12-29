@@ -152,7 +152,7 @@ fn tree_shaking_never_hides_frontend_errors_in_unused_imports() {
 #[test]
 fn unsupported_top_level_initializers_are_not_silently_discarded() {
     for source in [
-        "open Core.IO\npub let unused = (1 / 0, (\"owned\", pure ()))",
+        "open Alloc.String (from)\nopen Core.IO\npub let unused = (1 / 0, ((String.from \"owned\"), pure ()))",
         "open Core.Option\npub type Holder<'a> = { value: 'a }\npub let unused = { value = None }",
         "pub type Holder<'a> = { value: 'a }\nlet base = 42i32\npub let unused : Holder<(&I32)> = { value = &base }",
         "pub type Payload<'a> = Wrapped of 'a\nlet base = 42i32\npub let unused : Payload<(&I32)> = Wrapped (&base)",

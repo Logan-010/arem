@@ -83,10 +83,11 @@ impl Drop for Fixture {
 fn fn_parameters_destructure_alternatives_and_aliases() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 type Choice = A of I32 | B of I32
 open Core.IO
-let label (A x | B x) = if x = 1 then "one" else "other"
-let second (whole as (a, b)) = if a > b then "left" else "right"
+let label (A x | B x) = if x = 1 then (String.from "one") else (String.from "other")
+let second (whole as (a, b)) = if a > b then (String.from "left") else (String.from "right")
 let main =
   let* _ = print_line (label (A 1)) in
   let* _ = print_line (label (B 9)) in
@@ -101,10 +102,11 @@ let main =
 fn fn_expressions_destructure_parameter_patterns() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 type Choice = A of I32 | B of I32
 open Core.IO
-let pick = fun (A x | B x) -> if x = 4 then "four" else "other"
-let total = fun (whole as (a, b)) -> if a < b then "right" else "left"
+let pick = fun (A x | B x) -> if x = 4 then (String.from "four") else (String.from "other")
+let total = fun (whole as (a, b)) -> if a < b then (String.from "right") else (String.from "left")
 let main =
   let* _ = print_line (pick (A 4)) in
   let* _ = print_line (pick (B 9)) in
@@ -119,16 +121,17 @@ let main =
 fn let_bindings_destructure_parameter_patterns() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 type Choice = A of I32 | B of I32
 open Core.IO
-let describe (A x | B x) = if x = 1 then "one" else "other"
+let describe (A x | B x) = if x = 1 then (String.from "one") else (String.from "other")
 let main =
   let* first = pure (A 1) in
   let* (A x | B x) = pure (B 2) in
   let* (whole as (a, b)) = pure (4, 5) in
   let* _ = print_line (describe first) in
   let* _ = print_line (describe (A x)) in
-  let* _ = print_line (if a + b = 9 then "nine" else "no") in
+  let* _ = print_line (if a + b = 9 then (String.from "nine") else (String.from "no")) in
   pure ()
 "#,
     )
@@ -185,12 +188,13 @@ fn alternative_parameter_patterns_must_bind_the_same_names() {
 fn wildcard_and_annotated_parameters_still_use_the_bare_path() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 let echo (text : String) = text
-let ignore (_ : String) = "ignored"
+let ignore (_ : String) = (String.from "ignored")
 let main =
-  let* _ = print_line (echo "42") in
-  print_line (ignore "7")
+  let* _ = print_line (echo (String.from "42")) in
+  print_line (ignore (String.from "7"))
 "#,
     )
     .stdout("42\nignored\n");

@@ -137,6 +137,9 @@ impl Inferencer {
                     for (name, scheme) in imported {
                         if !hide {
                             environment.insert(format!("{prefix}.{name}"), scheme.clone());
+                            if let Some(short) = crate::stdlib::short_value_qualifier(path) {
+                                environment.insert(format!("{short}.{name}"), scheme.clone());
+                            }
                         }
                         if selected.values.contains(name)
                             && imports::update_scope(

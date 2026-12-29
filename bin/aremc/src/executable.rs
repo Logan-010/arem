@@ -248,6 +248,9 @@ fn emit(
                         }
                         environment
                             .insert(format!("{}.{name}", import_path.join(".")), symbol.clone());
+                        if let Some(short) = crate::stdlib::short_value_qualifier(import_path) {
+                            environment.insert(format!("{short}.{name}"), symbol.clone());
+                        }
                     }
                 }
                 Item::Open { span, .. } => {

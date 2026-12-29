@@ -23,7 +23,7 @@ fn bundled_std_is_reserved_and_does_not_leak_hosted_names_into_core() {
     let fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Std.IO\nlet output = print_line \"hosted\"",
+            "open Alloc.String (from)\nopen Std.IO\nlet output = print_line (String.from \"hosted\")",
         ),
         ("Std/IO.arem", "this is not valid Arem"),
     ]);
@@ -35,7 +35,7 @@ fn bundled_std_is_reserved_and_does_not_leak_hosted_names_into_core() {
             .contains_key(&PathBuf::from("Std/IO.arem"))
     );
     for source in [
-        "open Core.IO\nlet output = print_line \"not portable\"",
+        "open Alloc.String (from)\nopen Core.IO\nlet output = print_line (String.from \"not portable\")",
         "open Core.IO\nlet error (value : IoError) = value",
     ] {
         assert!(aremc::check(source).is_err());
@@ -125,7 +125,7 @@ fn imported_polymorphism_and_module_type_variables_stay_independent() {
     let fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open Identity\nopen Keep\nlet n = id 1\nlet b = Identity.id true\nlet value = keep \"text\" false",
+            "open Alloc.String (from)\nopen Identity\nopen Keep\nlet n = id 1\nlet b = Identity.id true\nlet value = keep (String.from \"text\") false",
         ),
         ("Identity.arem", "pub let id x = x"),
         ("Keep.arem", "pub let keep x y = x"),
@@ -181,7 +181,7 @@ fn imports_and_local_bindings_shadow_in_source_order() {
     let fixture = Fixture::new(&[
         (
             "Main.arem",
-            "open First\nlet before = value\nopen Second\nlet flag = value\nlet original = First.value\nlet value = \"local\"\nlet text = value\nopen First\nlet restored = value",
+            "open Alloc.String (from)\nopen First\nlet before = value\nopen Second\nlet flag = value\nlet original = First.value\nlet value = (String.from \"local\")\nlet text = value\nopen First\nlet restored = value",
         ),
         ("First.arem", "pub let value = 1"),
         ("Second.arem", "pub let value = true"),

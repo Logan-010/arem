@@ -184,6 +184,7 @@ fn zero_and_one_infer_independent_result_bounds() {
 fn zero_and_one_specialize_in_generated_executables() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Num
 
@@ -204,7 +205,7 @@ let main =
      && signed_zero = 0i8 && signed_one = 1i8
      && unsigned_zero = 0u64 && unsigned_one = 1u64
      && float_zero = 0.0f32 && float_one = 1.0f32
-  then print_line "identities"
+  then print_line (String.from "identities")
   else pure ()
 "#,
     )
@@ -260,6 +261,7 @@ fn main() {
 fn numeric_conversions_execute_with_native_integer_errors() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 open Core.Result (Result, Ok, Err)
 open Core.Num.Convert
@@ -282,7 +284,7 @@ let main =
       | Ok _ -> pure ()
       | Err _ ->
         if value = 255u8 && signed = 4_294_967_295i64 && float = 4_294_967_295.0f64
-        then print_line "converted"
+        then print_line (String.from "converted")
         else pure ()
 "#,
     )
@@ -401,11 +403,11 @@ fn pure_foreign_scalar_contracts_keep_ordinary_foreign_calls_in_io() {
     );
     rejects(
         "open Core.IO\npure foreign bits : F32 -> IO<U32> = rust \"core::primitive::f32::to_bits\"",
-        "concrete scalar",
+        "one concrete argument",
     );
     rejects(
         "pure foreign identity : 'a -> 'a = rust \"core::convert::identity\"",
-        "concrete scalar",
+        "one concrete argument",
     );
     rejects("pure foreign impl Signed for I32 {}", "declare purity on");
     let output = Fixture::new(
@@ -425,6 +427,7 @@ fn pure_foreign_scalar_contracts_keep_ordinary_foreign_calls_in_io() {
 fn signed_helpers_execute_with_native_float_bits_and_each_integer_width() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 pure foreign bits_f32 : F32 -> U32 = rust "core::primitive::f32::to_bits"
 pure foreign bits_f64 : F64 -> U64 = rust "core::primitive::f64::to_bits"
@@ -447,7 +450,7 @@ let main =
      && sign (-0.0f32) = -1.0f32 && sign 0.0f32 = 1.0f32
      && sign (-0.0f64) = -1.0f64 && sign 0.0f64 = 1.0f64
      && negative_nan32 <> negative_nan32 && negative_nan64 <> negative_nan64
-  then print_line "signed"
+  then print_line (String.from "signed")
   else pure ()
 "#,
     )
@@ -528,7 +531,7 @@ fn executable_signed_minima_follow_the_rust_overflow_profile() {
         ("i64", "-9223372036854775808"),
     ] {
         let source = format!(
-            "open Core.IO\nlet value = abs ({minimum}{ty})\nlet main = if value = {minimum}{ty} then print_line \"wrapped\" else pure ()"
+            "open Alloc.String (from)\nopen Core.IO\nlet value = abs ({minimum}{ty})\nlet main = if value = {minimum}{ty} then print_line (String.from \"wrapped\") else pure ()"
         );
         for checks in [false, true] {
             let output = Fixture::new(&source).run_profile(None, checks, false);
@@ -670,7 +673,7 @@ fn both_backends_preserve_widths_and_native_float_arithmetic() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    Fixture::new("open Core.IO\nlet x : U64 = 18446744073709551615u64\nlet y : I64 = -9223372036854775808i64\nlet main = if x > 1 && y < -1 && 1.5f32 + 0.5 = 2.0 && -2.0f64 / 2.0 = -1.0 then print_line \"native numbers\" else pure ()")
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet x : U64 = 18446744073709551615u64\nlet y : I64 = -9223372036854775808i64\nlet main = if x > 1 && y < -1 && 1.5f32 + 0.5 = 2.0 && -2.0f64 / 2.0 = -1.0 then print_line (String.from \"native numbers\") else pure ()")
         .stdout("native numbers\n");
 }
 
@@ -685,7 +688,7 @@ fn literal_arithmetic_runs_at_runtime_and_respects_the_rust_profile() {
                 ("-(-128i8)", "-128i8"),
             ] {
                 let output = Fixture::new(&format!(
-                    "open Core.IO\nlet value = {expression}\nlet main = if value = {wrapped} then print_line \"wrapped\" else print_line \"wrong\""
+                    "open Alloc.String (from)\nopen Core.IO\nlet value = {expression}\nlet main = if value = {wrapped} then print_line (String.from \"wrapped\") else print_line (String.from \"wrong\")"
                 )).run_profile(None, overflow_checks, optimized);
                 assert_eq!(
                     output.status.success(),
@@ -704,7 +707,7 @@ fn literal_arithmetic_runs_at_runtime_and_respects_the_rust_profile() {
             }
             for expression in ["-128i8 / -1", "1u64 / 0"] {
                 let output = Fixture::new(&format!(
-                    "open Core.IO\nlet failure = {expression}\nlet main = print_line \"never\""
+                    "open Alloc.String (from)\nopen Core.IO\nlet failure = {expression}\nlet main = print_line (String.from \"never\")"
                 ))
                 .run_profile(None, overflow_checks, optimized);
                 assert!(!output.status.success(), "{expression}");
@@ -725,7 +728,7 @@ fn ieee_floats_keep_nan_infinity_and_signed_zero_in_both_profiles() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
-    Fixture::new("open Core.IO\nlet nan = 0.0f64 / 0.0\nlet infinity = 1.0f32 / 0.0\nlet main = if nan <> nan && not (nan < 0.0) && not (nan >= 0.0) && infinity > 1.0 then print_line \"IEEE floats\" else pure ()")
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet nan = 0.0f64 / 0.0\nlet infinity = 1.0f32 / 0.0\nlet main = if nan <> nan && not (nan < 0.0) && not (nan >= 0.0) && infinity > 1.0 then print_line (String.from \"IEEE floats\") else pure ()")
         .stdout("IEEE floats\n");
 }
 
@@ -793,7 +796,7 @@ fn rust_consumers_observe_profile_arithmetic_at_every_integer_width() {
 
 #[test]
 fn profile_arithmetic_preserves_operand_order_and_strict_initialization() {
-    let source = "open Core.IO\nlet left _ = let ignored = unsafe_perform_io (print_line \"left\") in 255u8\nlet right _ = let ignored = unsafe_perform_io (print_line \"right\") in 1u8\nlet value = left () + right ()\nlet main = if value = 0u8 then print_line \"main\" else pure ()";
+    let source = "open Alloc.String (from)\nopen Core.IO\nlet left _ = let ignored = unsafe_perform_io (print_line (String.from \"left\")) in 255u8\nlet right _ = let ignored = unsafe_perform_io (print_line (String.from \"right\")) in 1u8\nlet value = left () + right ()\nlet main = if value = 0u8 then print_line (String.from \"main\") else pure ()";
     for optimized in [false, true] {
         for overflow_checks in [false, true] {
             let output = Fixture::new(source).run_profile(None, overflow_checks, optimized);
@@ -832,7 +835,7 @@ fn overflow_example_runs_under_both_rust_configurations() {
 
 #[test]
 fn arithmetic_stays_deferred_and_overflow_panics_are_not_io_exceptions() {
-    let source = "open Core.IO\nlet unused = defer (fun once _ -> 1u8 / 0)\nlet action = defer (fun once _ -> let ignored = 255u8 + 1 in ())\nlet announced = unsafe_perform_io (print_line \"constructed\")\nlet main = let* _ = action in print_line \"done\"";
+    let source = "open Alloc.String (from)\nopen Core.IO\nlet unused = defer (fun once _ -> 1u8 / 0)\nlet action = defer (fun once _ -> let ignored = 255u8 + 1 in ())\nlet announced = unsafe_perform_io (print_line (String.from \"constructed\"))\nlet main = let* _ = action in print_line (String.from \"done\")";
     for overflow_checks in [false, true] {
         let output = Fixture::new(source).run_profile(None, overflow_checks, true);
         assert_eq!(
@@ -872,7 +875,7 @@ fn numeric_patterns_infer_subject_types_and_use_float_equality() {
     ] {
         rejects(source, "unreachable match arm");
     }
-    Fixture::new("open Core.IO\nlet f value = match value with | 1.5f32 -> \"float\" | _ -> \"other\"\nlet g value = match value with | -9223372036854775808i64 -> \"minimum\" | _ -> \"other\"\nlet main = let* _ = print_line (f 1.5) in print_line (g (-9223372036854775808i64))")
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet f value = match value with | 1.5f32 -> (String.from \"float\") | _ -> (String.from \"other\")\nlet g value = match value with | -9223372036854775808i64 -> (String.from \"minimum\") | _ -> (String.from \"other\")\nlet main = let* _ = print_line (f 1.5) in print_line (g (-9223372036854775808i64))")
         .stdout("float\nminimum\n");
 }
 
@@ -881,7 +884,7 @@ fn numeric_types_survive_imports_recursion_closures_and_foreign_calls() {
     let mut fixture = Fixture::new(
         "open Core.IO\nopen Library\nforeign identity : U64 -> IO<U64> = rust \"std::convert::identity\"\nlet main = let* value = identity 18446744073709551615u64 in if value = 18446744073709551615u64 && count 4u8 = 0u8 then print_line (make 1.0f32 2u8) else pure ()",
     );
-    fixture.write("Library.arem", "pub let rec count (x : U8) = if x = 0 then x else count (x - 1)\npub let make (value : F32) = let rec loop (n : U8) = if n = 0 then (if value = 1.0 then \"captures\" else \"wrong\") else loop (n - 1) in loop");
+    fixture.write("Library.arem", "open Alloc.String (from)\npub let rec count (x : U8) = if x = 0 then x else count (x - 1)\npub let make (value : F32) = let rec loop (n : U8) = if n = 0 then (if value = 1.0 then (String.from \"captures\") else (String.from \"wrong\")) else loop (n - 1) in loop");
     fixture.stdout("captures\n");
 }
 

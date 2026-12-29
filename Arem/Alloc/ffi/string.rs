@@ -1,0 +1,8 @@
+extern crate alloc;
+
+pub(super) fn concat(
+    (mut left, right): (alloc::string::String, alloc::string::String),
+) -> alloc::string::String {
+    left.push_str(&right);
+    left
+}

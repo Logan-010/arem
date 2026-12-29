@@ -12,32 +12,32 @@ let from_base64 (value : String) =
   pure (assert_ok bytes)
 
 let vector_key (_ : Unit) =
-  let* bytes = from_base64 "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8=" in
+  let* bytes = from_base64 (String.from "gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8=") in
   let* key = key_from_bytes bytes in
   pure (assert_ok key)
 
-let vector_nonce (_ : Unit) = from_base64 "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX"
-let vector_aad (_ : Unit) = from_base64 "UFFSU8DBwsPExcbH"
+let vector_nonce (_ : Unit) = from_base64 (String.from "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX")
+let vector_aad (_ : Unit) = from_base64 (String.from "UFFSU8DBwsPExcbH")
 let vector_ciphertext (_ : Unit) =
-  "vW0XnT6D1DuVdleUk8DpOVcqFwAlK/rMvtKQLCE5bLtzHH8bC0qmRAvzqC9O2n45rmTGcIxUwhbLlrcuEhO0Ui+Mm6QNtdlFsRtpuYLBu54/P6wrw2lIj3ayODVl0//5IflmTJdjfal2iBL2FcaLE7Uu"
+  (String.from "vW0XnT6D1DuVdleUk8DpOVcqFwAlK/rMvtKQLCE5bLtzHH8bC0qmRAvzqC9O2n45rmTGcIxUwhbLlrcuEhO0Ui+Mm6QNtdlFsRtpuYLBu54/P6wrw2lIj3ayODVl0//5IflmTJdjfal2iBL2FcaLE7Uu")
 
 test xchacha_combined_round_trips =
   let* generated = generate_key () in
   let key = assert_ok generated in
   let key_ref = &key in
-  let* message = from_utf8_text "Arem" in
-  let* aad = from_utf8_text "header" in
+  let* message = from_utf8_text (String.from "Arem") in
+  let* aad = from_utf8_text (String.from "header") in
   let* encrypted = encrypt key_ref message aad in
-  let* aad = from_utf8_text "header" in
+  let* aad = from_utf8_text (String.from "header") in
   let* decrypted = decrypt key_ref (assert_ok encrypted) aad in
   let* text = into_utf8_text (assert_ok decrypted) in
-  pure (assert_true (assert_ok text = "Arem"))
+  pure (assert_true (assert_ok text = (String.from "Arem")))
 
 -- draft-irtf-cfrg-xchacha, Appendix A.1.
 test xchacha_detached_matches_the_draft_vector =
   let* key = vector_key () in
   let key_ref = &key in
-  let plaintext = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it." in
+  let plaintext = (String.from "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.") in
   let* bytes = from_utf8_text (clone (&plaintext)) in
   let* nonce = vector_nonce () in
   let* aad = vector_aad () in
@@ -46,7 +46,7 @@ test xchacha_detached_matches_the_draft_vector =
   let* encoded = encode ciphertext in
   let _ = assert_true (encoded = vector_ciphertext ()) in
   let* encoded_tag = encode tag in
-  let _ = assert_true (encoded_tag = "wIdZJMHHmHlH3q/YeArPSQ==") in
+  let _ = assert_true (encoded_tag = (String.from "wIdZJMHHmHlH3q/YeArPSQ==")) in
   let* ciphertext = from_base64 encoded in
   let* tag = from_base64 encoded_tag in
   let* nonce = vector_nonce () in
@@ -58,14 +58,14 @@ test xchacha_detached_matches_the_draft_vector =
 test xchacha_detached_rejects_bad_nonce_lengths_and_tags =
   let* key = vector_key () in
   let key_ref = &key in
-  let* short = from_utf8_text "short" in
-  let* message = from_utf8_text "message" in
+  let* short = from_utf8_text (String.from "short") in
+  let* message = from_utf8_text (String.from "message") in
   let* aad = vector_aad () in
   let* malformed = encrypt_detached key_ref short message aad in
   let _ = assert_true (is_err (&malformed)) in
   let* nonce = vector_nonce () in
   let* ciphertext = from_base64 (vector_ciphertext ()) in
-  let* wrong_tag = from_base64 "AIdZJMHHmHlH3q/YeArPSQ==" in
+  let* wrong_tag = from_base64 (String.from "AIdZJMHHmHlH3q/YeArPSQ==") in
   let* aad = vector_aad () in
   let* rejected = decrypt_detached key_ref nonce ciphertext wrong_tag aad in
   pure (assert_true (is_err (&rejected)))
@@ -73,9 +73,9 @@ test xchacha_detached_rejects_bad_nonce_lengths_and_tags =
 test xchacha_can_generate_a_detached_nonce =
   let* key = vector_key () in
   let* generated = generate_nonce () in
-  let* message = from_utf8_text "" in
-  let* aad = from_utf8_text "" in
+  let* message = from_utf8_text (String.from "") in
+  let* aad = from_utf8_text (String.from "") in
   let* encrypted = encrypt_detached (&key) (assert_ok generated) message aad in
   let (ciphertext, _) = assert_ok encrypted in
   let* encoded = encode ciphertext in
-  pure (assert_true (encoded = ""))
+  pure (assert_true (encoded = (String.from "")))

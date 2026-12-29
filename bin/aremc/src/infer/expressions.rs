@@ -71,10 +71,7 @@ impl Inferencer {
                 Ok(self.resolve(&tuple))
             }
             ExprKind::Number(literal) => self.numeric_literal(literal, span),
-            ExprKind::String(_) if self.is_core_module() => {
-                Err(self.error(span, "owned String literals are unavailable in Core"))
-            }
-            ExprKind::String(_) => Ok(Type::named("String")),
+            ExprKind::String(_) => Ok(Type::named("Str")),
             ExprKind::Character(_) => Ok(Type::named("Char")),
             ExprKind::Boolean(_) => Ok(Type::named("Bool")),
             ExprKind::Unit => Ok(Type::named("Unit")),
@@ -118,6 +115,7 @@ impl Inferencer {
                 if let Type::Named { name, arguments } = &ty
                     && name == crate::stdlib::FOREIGN_ASYNC_TYPE
                 {
+                    self.expression_types.insert(span, arguments[0].clone());
                     return Ok(arguments[0].clone());
                 }
                 let future = match &ty {

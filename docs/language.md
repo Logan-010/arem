@@ -657,12 +657,17 @@ The current checker uses Hindley–Milner-style inference for the pure subset:
 - Reject infinite types with an occurs check, mismatched types, unknown values,
   unknown type constructors, and incorrect constructor arities.
 
-Builtin types include the ten concrete numeric types, `Bool`, `String`, `Char`, and `Unit`,
+Builtin types include the ten concrete numeric types, `Bool`, `Str`, `String`, `Char`, and `Unit`,
 and the callable constructor `FnOnce`. Import `MVar` from `Std.Concurrent`
 and `IOVar` from `Std.Concurrent.IOVar`. `IO` is no longer builtin: open
 `Core.IO` for its ordinary opaque
 type and functions. Its unsafe runner is ordinary Arem source, not a primitive;
 there is no safe source-level runner.
+
+A quoted string literal has type `Str` and lowers to a Rust `&'static str`
+literal without allocating. `String` is owned UTF-8 text. After
+`open Alloc.String`, write `String.from "text"` for the explicit Rust `From`
+conversion. `String.concat` takes two owned strings and consumes both.
 
 [Arithmetic and comparisons](operators.md) infer ordinary Core predicates with
 independent operand types; arithmetic retains its associated output. Equality

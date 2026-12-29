@@ -13,7 +13,7 @@ fn public_records_have_constructors_public_fields_and_first_order_functions() {
 #[test]
 fn opaque_records_keep_construction_private_but_expose_public_fields() {
     let fixture = Fixture::new(
-        "pub opaque type Handle = { secret: String; pub age: U8 }\npub let create (_ : Unit) : Handle = { secret = \"hidden\"; age = 7u8 }\npub let reveal (handle : Handle) : String = handle.secret",
+        "open Alloc.String (from)\npub opaque type Handle = { secret: String; pub age: U8 }\npub let create (_ : Unit) : Handle = { secret = (String.from \"hidden\"); age = 7u8 }\npub let reveal (handle : Handle) : String = handle.secret",
     );
     fixture.run("fn main() { let handle = records::create(()); assert_eq!(handle.age, 7); assert_eq!(records::reveal(handle), \"hidden\"); }", false);
     for source in [

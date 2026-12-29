@@ -81,6 +81,11 @@ pub static BUILTIN_TYPES: &[BuiltinType] = &[
         native_rust: Some("::std::string::String"),
     },
     BuiltinType {
+        name: "Str",
+        arity: 0,
+        native_rust: Some("&'static str"),
+    },
+    BuiltinType {
         name: "Char",
         arity: 0,
         native_rust: Some("char"),
@@ -107,6 +112,10 @@ pub(crate) const RESULT_TYPE: &str = "Core.Result.Result";
 pub(crate) const IO_TYPE: &str = "Core.IO.IO";
 pub(crate) const FUTURE_TYPE: &str = "Std.Async.Future";
 pub(crate) const FOREIGN_ASYNC_TYPE: &str = "@foreign-async";
+
+pub(crate) fn short_value_qualifier(path: &[String]) -> Option<&'static str> {
+    (path == ["Alloc", "String"]).then_some("String")
+}
 
 include!(concat!(env!("OUT_DIR"), "/stdlib.rs"));
 

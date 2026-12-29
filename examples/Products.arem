@@ -1,3 +1,4 @@
+open Alloc.String (from)
 open Alloc.List
 open Core.IO
 open Std.IO
@@ -7,10 +8,10 @@ let rotate (value : 'a * 'b * 'c) : 'b * 'c * 'a =
   match value with
   | (a, b, c) -> (b, c, a)
 
-let values : List<String> = Cons ("first", Cons ("second", Nil))
+let values : List<String> = Cons ((String.from "first"), Cons ((String.from "second"), Nil))
 
 let main : IO<Unit> =
-  match rotate (42i32, true, "products") with
+  match rotate (42i32, true, (String.from "products")) with
   | (true, text, 42) ->
       let* _ = print_line_or_panic text in
       (match reverse values with

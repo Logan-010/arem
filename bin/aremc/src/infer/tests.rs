@@ -36,7 +36,7 @@ fn async_await_and_unit_bind_are_type_checked() {
 fn literal_and_arithmetic_types() {
     assert_eq!(
         types("let a = 1 + 2 * 3\nlet b = true\nlet c = \"λ\"\nlet d = 'x'\nlet e = ()"),
-        ["I32", "Bool", "String", "Char", "Unit"]
+        ["I32", "Bool", "Str", "Char", "Unit"]
     );
     assert_eq!(
         types("let compare x y = x <= y\nlet negative x = -x\nlet both a b = a && b"),
@@ -49,10 +49,22 @@ fn literal_and_arithmetic_types() {
 }
 
 #[test]
+fn literal_text_requires_an_explicit_owned_conversion() {
+    rejects(
+        "let text : String = \"literal\"",
+        "cannot unify Str with String",
+    );
+    assert_eq!(
+        types("open Alloc.String (from)\nlet text = String.from \"literal\""),
+        ["String"]
+    );
+}
+
+#[test]
 fn polymorphic_identity_has_independent_instantiations() {
     assert_eq!(
         types("let id x = x\nlet a = id 1\nlet b = id true\nlet c = id \"text\""),
-        ["'a -> 'a", "I32", "Bool", "String"]
+        ["'a -> 'a", "I32", "Bool", "Str"]
     );
 }
 
@@ -166,9 +178,9 @@ fn field_punning_is_inferred_and_constrained() {
     );
     assert_eq!(
         types(
-            "type R = { name: String; x: I32 }\nlet name = \"λ\"\nlet x = 42\nlet record : R = { name, x }"
+            "type R = { name: Str; x: I32 }\nlet name = \"λ\"\nlet x = 42\nlet record : R = { name, x }"
         ),
-        ["String", "I32", "Standalone.R"]
+        ["Str", "I32", "Standalone.R"]
     );
     rejects(
         "type R = { x: I32 }\nlet record : R = { missing }",
@@ -192,17 +204,17 @@ fn field_punning_is_inferred_and_constrained() {
 fn field_punning_is_allowed_in_updates() {
     assert_eq!(
         types(
-            "type Record<'a> = { name: String; data: 'a }\nlet name = \"λ\"\nlet record : Record<I32> = { name = \"original\"; data = 42 }\nlet data = 43\nlet updated : Record<I32> = { record with data }"
+            "type Record<'a> = { name: Str; data: 'a }\nlet name = \"λ\"\nlet record : Record<I32> = { name = \"original\"; data = 42 }\nlet data = 43\nlet updated : Record<I32> = { record with data }"
         ),
         [
-            "String",
+            "Str",
             "Standalone.Record<I32>",
             "I32",
             "Standalone.Record<I32>"
         ]
     );
     rejects(
-        "type Record<'a> = { name: String; data: 'a }\nlet record : Record<I32> = { name = \"a\"; data = 1 }\nlet updated : Record<I32> = { record with unknown }",
+        "type Record<'a> = { name: Str; data: 'a }\nlet record : Record<I32> = { name = \"a\"; data = 1 }\nlet updated : Record<I32> = { record with unknown }",
         "unknown record field `unknown`",
     );
 }

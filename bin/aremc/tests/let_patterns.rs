@@ -139,13 +139,14 @@ impl Drop for Fixture {
 fn value_lets_destructure_tuples_and_records() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type Settings = { value: I32 }
 let main =
   let (a, b) = (3, 5) in
   let { value = v } = { value = 8 } in
-  let* _ = print_line (if a + b = 8 then "eight" else "no") in
-  let* _ = print_line (if v = a + b then "matches" else "no") in
+  let* _ = print_line (if a + b = 8 then (String.from "eight") else (String.from "no")) in
+  let* _ = print_line (if v = a + b then (String.from "matches") else (String.from "no")) in
   pure ()
 "#,
     )
@@ -156,19 +157,20 @@ let main =
 fn value_lets_destructure_alternatives_and_aliases() {
     Fixture::new(
         r#"
+open Alloc.String (from)
 open Core.IO
 type Choice = A of I32 | B of I32
 let describe (c : Choice) : String =
   match c with
-  | A n -> if n = 4 then "four" else "other"
-  | B n -> if n = 2 then "two" else "other"
+  | A n -> if n = 4 then (String.from "four") else (String.from "other")
+  | B n -> if n = 2 then (String.from "two") else (String.from "other")
 let main =
   let A m | B m = (A 4) in
   let* _ = print_line (describe (A m)) in
   let whole as A n | whole as B n = (B 2) in
   let* _ = print_line (describe whole) in
   let whole as (a, b) = (21, 2) in
-  print_line (if a * b = 42 then "forty-two" else "no")
+  print_line (if a * b = 42 then (String.from "forty-two") else (String.from "no"))
 "#,
     )
     .stdout("four\ntwo\nforty-two\n");
@@ -176,14 +178,14 @@ let main =
 
 #[test]
 fn value_lets_accept_wildcard_patterns() {
-    Fixture::new("open Core.IO\nlet main = let _ = (1, true) in print_line \"ignored\"")
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet main = let _ = (1, true) in print_line (String.from \"ignored\")")
         .stdout("ignored\n");
 }
 
 #[test]
 fn value_let_bindings_are_monomorphic() {
     let error = Fixture::new(
-        "let main =\n  let (x, _) = (1i32, 2i32) in\n  let _ = if x = 1i32 then \"i32\" else \"no\" in\n  if x = 1i64 then \"i64\" else \"no\"",
+        "open Alloc.String (from)\nlet main =\n  let (x, _) = (1i32, 2i32) in\n  let _ = if x = 1i32 then (String.from \"i32\") else (String.from \"no\") in\n  if x = 1i64 then (String.from \"i64\") else (String.from \"no\")",
     )
     .check()
     .unwrap_err();
@@ -197,18 +199,21 @@ fn value_let_bindings_are_monomorphic() {
 
 #[test]
 fn numeric_literal_let_patterns_are_rejected() {
-    let error = Fixture::new("let main = let 5 = 5i32 in \"done\"")
-        .check()
-        .unwrap_err();
+    let error =
+        Fixture::new("open Alloc.String (from)\nlet main = let 5 = 5i32 in (String.from \"done\")")
+            .check()
+            .unwrap_err();
     assert!(
         error
             .to_string()
             .contains("non-exhaustive parameter or let pattern"),
         "{error}"
     );
-    let error = Fixture::new("let main = let 5i32 = 5i32 in \"done\"")
-        .check()
-        .unwrap_err();
+    let error = Fixture::new(
+        "open Alloc.String (from)\nlet main = let 5i32 = 5i32 in (String.from \"done\")",
+    )
+    .check()
+    .unwrap_err();
     assert!(
         error
             .to_string()
@@ -221,9 +226,11 @@ fn numeric_literal_let_patterns_are_rejected() {
 fn numeric_literal_parameter_patterns_are_rejected() {
     // Regression: unresolved numeric literal patterns used to panic inside
     // coverage instead of producing a diagnostic.
-    let error = Fixture::new("let f (5) = \"five\"\nlet main = f 5")
-        .check()
-        .unwrap_err();
+    let error = Fixture::new(
+        "open Alloc.String (from)\nlet f (5) = (String.from \"five\")\nlet main = f 5",
+    )
+    .check()
+    .unwrap_err();
     assert!(
         error
             .to_string()

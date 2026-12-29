@@ -271,9 +271,11 @@ impl Generator<'_> {
                 PatternLiteral::Boolean(value) => value.to_string(),
                 PatternLiteral::Unit => "()".into(),
                 PatternLiteral::String(value) => {
-                    let borrowed = self.fresh();
-                    conditions.push(format!("{borrowed}.as_str() == {value:?}"));
-                    borrowed
+                    let runtime = self.fresh();
+                    conditions.push(format!(
+                        "::core::convert::AsRef::<str>::as_ref(&{runtime}) == {value:?}"
+                    ));
+                    runtime
                 }
             },
             CheckedPattern::Number { literal, ty } => {

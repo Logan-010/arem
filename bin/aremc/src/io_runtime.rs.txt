@@ -1,14 +1,12 @@
 // Hosted support used by Std.IO.
 use std::io::{self, Write};
-use std::string::String;
 
-pub fn write_line(message: String) -> io::Result<()> {
+pub fn write_line(message: impl std::fmt::Display) -> io::Result<()> {
     let mut output = io::stdout().lock();
-    output.write_all(message.as_bytes())?;
-    output.write_all(b"\n")?;
+    writeln!(output, "{message}")?;
     output.flush()
 }
 
-pub fn write_line_or_panic(message: String) {
+pub fn write_line_or_panic(message: impl std::fmt::Display) {
     write_line(message).expect("stdout write failed");
 }

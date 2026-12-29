@@ -222,20 +222,33 @@ pub(crate) fn recursive_edge(ty: &Type, nominal: &str) -> bool {
     declarations::contains_named(ty, nominal)
 }
 
-pub(crate) fn pure_scalar_signature(ty: &Type) -> Option<(&'static str, &'static str)> {
-    fn scalar(ty: &Type) -> Option<&'static str> {
+pub(crate) fn pure_signature(ty: &Type, no_std: bool) -> Option<(String, String)> {
+    fn native(ty: &Type, no_std: bool) -> Option<String> {
         let Type::Named { name, arguments } = ty else {
             return None;
         };
-        if !arguments.is_empty() || name == "String" {
+        if name == "@tuple" {
+            let fields = arguments
+                .iter()
+                .map(|ty| native(ty, no_std))
+                .collect::<Option<Vec<_>>>()?;
+            return Some(format!("({})", fields.join(", ")));
+        }
+        if !arguments.is_empty() {
             return None;
         }
-        crate::stdlib::builtin_type(name)?.native_rust
+        if name == "String" {
+            return Some(format!(
+                "::{}::string::String",
+                if no_std { "alloc" } else { "std" }
+            ));
+        }
+        Some(crate::stdlib::builtin_type(name)?.native_rust?.into())
     }
     let Type::Function(argument, result) = ty else {
         return None;
     };
-    Some((scalar(argument)?, scalar(result)?))
+    Some((native(argument, no_std)?, native(result, no_std)?))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

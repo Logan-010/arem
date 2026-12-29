@@ -568,7 +568,10 @@ impl Loader<'_> {
                     Item::ForeignMacro(declaration) => Some(declaration.rust.as_str()),
                     _ => None,
                 };
-                if rust.is_some_and(|path| !portable(path)) {
+                let alloc_string_adapter = module.bundled_id.as_deref()
+                    == Some(Path::new("Alloc/String.arem"))
+                    && rust == Some("__arem::concat");
+                if rust.is_some_and(|path| !portable(path)) && !alloc_string_adapter {
                     return Err(module.error(Diagnostic { span: item.span(), message: format!("portable {} declarations cannot use hosted Rust paths or unavailable crates", tier.unwrap()) }));
                 }
             }

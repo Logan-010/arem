@@ -9,13 +9,13 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
 fn contextual_consuming_callable_inference_compiles_and_runs() {
-    Fixture::new("open Core.IO\nlet invoke : FnOnce<FnOnce<I32, I32>, I32> = fun once action -> action 41\nlet accept (run : FnOnce<FnOnce<I32, I32>, I32>) = run (fun once value -> value + 1)\nlet main = if accept invoke = 42 then print_line \"contextual\" else pure ()").stdout("contextual\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet invoke : FnOnce<FnOnce<I32, I32>, I32> = fun once action -> action 41\nlet accept (run : FnOnce<FnOnce<I32, I32>, I32>) = run (fun once value -> value + 1)\nlet main = if accept invoke = 42 then print_line (String.from \"contextual\") else pure ()").stdout("contextual\n");
 }
 
 #[test]
 fn imported_trait_signatures_supply_consuming_method_parameter_types() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nopen Runner\nimpl Run for I32 { let run action = action 41 }\nlet main = if Run.run (fun once (value : I32) -> value + 1) = 42 then print_line \"method context\" else pure ()",
+        "open Alloc.String (from)\nopen Core.IO\nopen Runner\nimpl Run for I32 { let run action = action 41 }\nlet main = if Run.run (fun once (value : I32) -> value + 1) = 42 then print_line (String.from \"method context\") else pure ()",
     );
     fixture.write(
         "Runner.arem",
@@ -26,7 +26,7 @@ fn imported_trait_signatures_supply_consuming_method_parameter_types() {
 
 #[test]
 fn contextually_typed_consuming_callables_still_obey_native_moves() {
-    let output = Fixture::new("open Core.IO\nlet invoke : FnOnce<FnOnce<Unit, String>, String> = fun once action -> let first = action () in action ()\nlet main = print_line (invoke (fun once _ -> \"owned\"))").compile();
+    let output = Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet invoke : FnOnce<FnOnce<Unit, String>, String> = fun once action -> let first = action () in action ()\nlet main = print_line (invoke (fun once _ -> (String.from \"owned\")))").compile();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("moved"));
 }
@@ -55,24 +55,17 @@ fn callable_context_errors_do_not_create_cli_output() {
 
 #[test]
 fn pure_foreign_macros_expand_with_strict_arguments() {
-    Fixture::new("open Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"pure macro\"").stdout("pure macro\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq (String.from \"bridge\") (String.from \"bridge\") : Unit) in print_line (String.from \"pure macro\")").stdout("pure macro\n");
 }
 
 #[test]
 fn macro_arguments_bind_in_source_order() {
     let fixture = Fixture::new(
-        "open Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\n\
-         let main = let unused = (assert_eq \"first\" \"second\" : Unit) in pure ()",
+        "open Core.IO\nforeign pure macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq \"first\" \"second\" : Unit) in pure ()",
     );
     let rust = fixture.emit();
-    assert!(
-        rust.contains("let __macro_0 = ::std::string::String::from(\"first\");"),
-        "{rust}"
-    );
-    assert!(
-        rust.contains("let __macro_1 = ::std::string::String::from(\"second\");"),
-        "{rust}"
-    );
+    assert!(rust.contains("let __macro_0 = \"first\";"), "{rust}");
+    assert!(rust.contains("let __macro_1 = \"second\";"), "{rust}");
     assert!(
         rust.contains("core::assert_eq!(__macro_0, __macro_1)"),
         "{rust}"
@@ -82,7 +75,7 @@ fn macro_arguments_bind_in_source_order() {
 #[test]
 fn unsafe_foreign_macros_expand_inside_unsafe_blocks() {
     let mut fixture = Fixture::new(
-        "open Core.IO\nforeign unsafe macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq \"bridge\" \"bridge\" : Unit) in print_line \"unsafe macro\"",
+        "open Alloc.String (from)\nopen Core.IO\nforeign unsafe macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq (String.from \"bridge\") (String.from \"bridge\") : Unit) in print_line (String.from \"unsafe macro\")",
     );
     let rust = fixture.emit();
     assert!(
@@ -167,29 +160,29 @@ impl Drop for Fixture {
 
 #[test]
 fn generic_method_dispatch_and_associated_outputs_execute() {
-    Fixture::new("open Core.IO\ntrait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = Bool; let combine x y = x < y }\nimpl Combine for Bool { type Output = String; let combine _ _ = \"generic\" }\nlet combine x y = Combine.combine x y\nlet main = if combine 1i32 2 then print_line (combine true false) else pure ()").stdout("generic\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Combine { type Output; let combine : Self -> Self -> Output }\nimpl Combine for I32 { type Output = Bool; let combine x y = x < y }\nimpl Combine for Bool { type Output = String; let combine _ _ = (String.from \"generic\") }\nlet combine x y = Combine.combine x y\nlet main = if combine 1i32 2 then print_line (combine true false) else pure ()").stdout("generic\n");
 }
 
 #[test]
 fn parameterized_rust_arithmetic_trait_calls_execute() {
-    Fixture::new("open Core.IO\npub pure foreign trait Add<'rhs> = rust \"core::ops::Add\" { type Output; let add : Self -> 'rhs -> Output }\nforeign impl Add<I32> for I32 { type Output = I32 }\nforeign impl Add<F64> for F64 { type Output = F64 }\nlet add<'a: Add<'b>, 'b> (left : 'a) (right : 'b) : Add.Output<'a, 'b> = Add.add left right\nlet main = if add 20i32 22 = 42 && add 1.0f64 0.5 = 1.5 then print_line \"Rust Add\" else pure ()").stdout("Rust Add\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\npub pure foreign trait Add<'rhs> = rust \"core::ops::Add\" { type Output; let add : Self -> 'rhs -> Output }\nforeign impl Add<I32> for I32 { type Output = I32 }\nforeign impl Add<F64> for F64 { type Output = F64 }\nlet add<'a: Add<'b>, 'b> (left : 'a) (right : 'b) : Add.Output<'a, 'b> = Add.add left right\nlet main = if add 20i32 22 = 42 && add 1.0f64 0.5 = 1.5 then print_line (String.from \"Rust Add\") else pure ()").stdout("Rust Add\n");
 }
 
 #[test]
 fn shared_string_borrows_and_method_renames_execute() {
-    Fixture::new("open Core.IO\npure foreign trait PartialOrd<'rhs> = rust \"core::cmp::PartialOrd\" { let less : &Self -> &'rhs -> Bool = rust \"lt\" }\nforeign impl PartialOrd<String> for String {}\nlet less left right = PartialOrd.less &left &right\nlet main = if less \"a\" \"b\" then print_line \"borrowed\" else pure ()").stdout("borrowed\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\npure foreign trait PartialOrd<'rhs> = rust \"core::cmp::PartialOrd\" { let less : &Self -> &'rhs -> Bool = rust \"lt\" }\nforeign impl PartialOrd<String> for String {}\nlet less left right = PartialOrd.less &left &right\nlet main = if less (String.from \"a\") (String.from \"b\") then print_line (String.from \"borrowed\") else pure ()").stdout("borrowed\n");
 }
 
 #[test]
 fn static_methods_and_explicit_trait_parameters_execute() {
-    Fixture::new("open Core.IO\npure foreign trait From<'source> = rust \"core::convert::From\" { let from : 'source -> Self }\nforeign impl From<I32> for I64 {}\npure foreign trait Default = rust \"core::default::Default\" { let default : Unit -> Self }\nforeign impl Default for I32 {}\nlet convert<'a: From<'b>, 'b> (value : 'b) : 'a = From.from value\nlet converted : I64 = convert 42i32\nlet zero : I32 = Default.default ()\nlet main = if converted = 42i64 && zero = 0i32 then print_line \"static\" else pure ()").stdout("static\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\npure foreign trait From<'source> = rust \"core::convert::From\" { let from : 'source -> Self }\nforeign impl From<I32> for I64 {}\npure foreign trait Default = rust \"core::default::Default\" { let default : Unit -> Self }\nforeign impl Default for I32 {}\nlet convert<'a: From<'b>, 'b> (value : 'b) : 'a = From.from value\nlet converted : I64 = convert 42i32\nlet zero : I32 = Default.default ()\nlet main = if converted = 42i64 && zero = 0i32 then print_line (String.from \"static\") else pure ()").stdout("static\n");
 }
 
 #[test]
 fn owned_values_and_io_actions_are_consumed_without_hidden_clones() {
     for source in [
-        "open Core.IO\nlet text = \"owned\"\nlet main = let* _ = print_line text in print_line text",
-        "open Core.IO\nlet action = print_line \"once\"\nlet main = let* _ = action in action",
+        "open Alloc.String (from)\nopen Core.IO\nlet text = (String.from \"owned\")\nlet main = let* _ = print_line text in print_line text",
+        "open Alloc.String (from)\nopen Core.IO\nlet action = print_line (String.from \"once\")\nlet main = let* _ = action in action",
     ] {
         let mut fixture = Fixture::new(source);
         let output = fixture.compile();
@@ -204,28 +197,28 @@ fn owned_values_and_io_actions_are_consumed_without_hidden_clones() {
 
 #[test]
 fn consuming_closures_move_captures_and_shared_references_reuse_values() {
-    Fixture::new("open Core.IO\nlet text = \"owned\"\nlet take = fun once (_ : Unit) -> text\nlet main = print_line (take ())").stdout("owned\n");
-    Fixture::new("open Core.IO\nlet read (value : &I32) = *value\nlet number = 42i32\nlet main = if read &number = 42 && read &number = 42 then print_line \"references\" else pure ()").stdout("references\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet text = (String.from \"owned\")\nlet take = fun once (_ : Unit) -> text\nlet main = print_line (take ())").stdout("owned\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet read (value : &I32) = *value\nlet number = 42i32\nlet main = if read &number = 42 && read &number = 42 then print_line (String.from \"references\") else pure ()").stdout("references\n");
 }
 
 #[test]
 fn explicit_clone_bridge_allows_owned_string_reuse() {
-    Fixture::new("open Core.IO\npure foreign trait Clone = rust \"core::clone::Clone\" { let clone : &Self -> Self }\nforeign impl Clone for String {}\nlet text = \"explicit clone\"\nlet main = let* _ = print_line (Clone.clone &text) in print_line text").stdout("explicit clone\nexplicit clone\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\npure foreign trait Clone = rust \"core::clone::Clone\" { let clone : &Self -> Self }\nforeign impl Clone for String {}\nlet text = (String.from \"explicit clone\")\nlet main = let* _ = print_line (Clone.clone &text) in print_line text").stdout("explicit clone\nexplicit clone\n");
 }
 
 #[test]
 fn bundled_bridges_handle_consuming_partial_applications_and_borrows() {
-    Fixture::new("open Core.IO\nopen Core.Clone\nopen Core.Ops\nopen Core.Cmp.Ord\nopen Core.Cmp.PartialOrd\nlet text = \"owned\"\nlet add_two : FnOnce<I32, I32> = add 2i32\nlet main = if add_two 40 = 42 && lt &1.0f64 &2.0f64 then let* _ = print_line (clone &text) in print_line (min text \"z\") else pure ()").stdout("owned\nowned\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Core.Clone\nopen Core.Ops\nopen Core.Cmp.Ord\nopen Core.Cmp.PartialOrd\nlet text = (String.from \"owned\")\nlet add_two : FnOnce<I32, I32> = add 2i32\nlet main = if add_two 40 = 42 && lt &1.0f64 &2.0f64 then let* _ = print_line (clone &text) in print_line (min text (String.from \"z\")) else pure ()").stdout("owned\nowned\n");
 }
 
 #[test]
 fn function_templates_do_not_borrow_unrelated_moved_values() {
-    Fixture::new("open Core.IO\nlet first = \"first\"\nlet second = \"second\"\nlet identity value = value\nlet main = let* _ = print_line (identity first) in print_line (identity second)").stdout("first\nsecond\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet first = (String.from \"first\")\nlet second = (String.from \"second\")\nlet identity value = value\nlet main = let* _ = print_line (identity first) in print_line (identity second)").stdout("first\nsecond\n");
 }
 
 #[test]
 fn borrowed_option_and_result_inspection_preserves_owned_payloads() {
-    Fixture::new("open Core.IO\nopen Core.Option\nopen Core.Result\nlet option = Some \"option\"\nlet result : Result<String, String> = Ok \"result\"\nlet main = if is_some &option && is_ok &result then let* _ = print_line (Core.Option.unwrap_or option \"none\") in print_line (Core.Result.unwrap_or result \"error\") else pure ()").stdout("option\nresult\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\nopen Core.Option\nopen Core.Result\nlet option = Some (String.from \"option\")\nlet result : Result<String, String> = Ok (String.from \"result\")\nlet main = if is_some &option && is_ok &result then let* _ = print_line (Core.Option.unwrap_or option (String.from \"none\")) in print_line (Core.Result.unwrap_or result (String.from \"error\")) else pure ()").stdout("option\nresult\n");
 }
 
 #[test]
@@ -242,7 +235,7 @@ fn unused_invalid_rust_evidence_and_associated_types_are_rejected_by_rustc() {
 
 #[test]
 fn borrowed_values_cannot_escape_their_owner() {
-    let output = Fixture::new("open Core.IO\nlet escape (_ : Unit) : &String = let text = \"local\" in &text\nlet escaped = escape ()\nlet main = pure ()").compile();
+    let output = Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet escape (_ : Unit) : &String = let text = (String.from \"local\") in &text\nlet escaped = escape ()\nlet main = pure ()").compile();
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("E0515"),
@@ -253,7 +246,7 @@ fn borrowed_values_cannot_escape_their_owner() {
 
 #[test]
 fn generic_associated_function_outputs_normalize_during_dispatch() {
-    Fixture::new("open Core.IO\ntrait Map { type Mapped<'a, 'b>; let map : Self -> 'a -> 'b -> Mapped<'a, 'b> }\nimpl Map for Bool { type Mapped<'a, 'b> = FnOnce<'a, 'b>; let map _ first second = fun once ignored -> second }\nlet mapped value first second = Map.map value first second\nlet main = print_line (mapped true 1u8 \"generic GAT\" 2u8)").stdout("generic GAT\n");
+    Fixture::new("open Alloc.String (from)\nopen Core.IO\ntrait Map { type Mapped<'a, 'b>; let map : Self -> 'a -> 'b -> Mapped<'a, 'b> }\nimpl Map for Bool { type Mapped<'a, 'b> = FnOnce<'a, 'b>; let map _ first second = fun once ignored -> second }\nlet mapped value first second = Map.map value first second\nlet main = print_line (mapped true 1u8 (String.from \"generic GAT\") 2u8)").stdout("generic GAT\n");
 }
 
 #[test]

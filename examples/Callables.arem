@@ -1,9 +1,10 @@
+open Alloc.String (from)
 open Core.IO
 open Std.IO
 
 (** The runner is reusable, so its outer type uses an arrow. Its callback remains
     consuming; the signature supplies that type without annotating action again. *)
 let run : FnOnce<String, IO<Unit>> -> IO<Unit> =
-  fun action -> action "callable context"
+  fun action -> action (String.from "callable context")
 
 let main : IO<Unit> = run (fun once text -> print_line_or_panic text)

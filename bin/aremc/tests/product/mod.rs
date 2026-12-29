@@ -30,7 +30,7 @@ fn product_fields_and_constructor_payloads_preserve_nested_shapes() {
 #[test]
 fn string_product_layouts_use_alloc_but_borrowed_layouts_are_diagnosed() {
     let fixture = Fixture::new(
-        "pub type Packet = { pub value: String * Bool }\npub let create (_ : Unit) : Packet = { value = (\"allocated\", true) }",
+        "open Alloc.String (from)\npub type Packet = { pub value: String * Bool }\npub let create (_ : Unit) : Packet = { value = ((String.from \"allocated\"), true) }",
     );
     assert!(fixture.library(true).contains("extern crate alloc;"));
     for source in [
@@ -61,7 +61,7 @@ fn recursive_product_patterns_support_nested_variants_and_guards() {
 
 #[test]
 fn failed_recursive_product_guards_do_not_move_strings_or_repeat_effects() {
-    let source = "open Alloc.List\nopen Core.IO\nopen Std.IO\nlet reject (_ : Unit) : Bool = let ignored = unsafe_perform_io (print_line \"guard once\") in false\nlet take (list : List<String>) : String = match list with | Cons (head, _) when reject () -> head | Cons (head, _) -> head | Nil -> \"empty\"\nlet main = print_line (take (Cons (\"retained\", Nil)))";
+    let source = "open Alloc.String (from)\nopen Alloc.List\nopen Core.IO\nopen Std.IO\nlet reject (_ : Unit) : Bool = let ignored = unsafe_perform_io (print_line (String.from \"guard once\")) in false\nlet take (list : List<String>) : String = match list with | Cons (head, _) when reject () -> head | Cons (head, _) -> head | Nil -> (String.from \"empty\")\nlet main = print_line (take (Cons ((String.from \"retained\"), Nil)))";
     let fixture = Fixture::new(source);
     let output = fixture.executable(source);
     assert_eq!(
@@ -73,7 +73,7 @@ fn failed_recursive_product_guards_do_not_move_strings_or_repeat_effects() {
 
 #[test]
 fn tuple_elements_evaluate_once_in_written_order_and_capture_free_names() {
-    let source = "open Core.IO\nopen Std.IO\nlet mark text = unsafe_perform_io (print_line text)\nlet values = (mark \"first\", mark \"second\", mark \"third\")\nlet make (text : String) = fun once (_ : Unit) -> (text, true)\nlet main = match make \"captured\" () with | (text, true) -> print_line text | (_, false) -> pure ()";
+    let source = "open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet mark text = unsafe_perform_io (print_line text)\nlet values = (mark (String.from \"first\"), mark (String.from \"second\"), mark (String.from \"third\"))\nlet make (text : String) = fun once (_ : Unit) -> (text, true)\nlet main = match make (String.from \"captured\") () with | (text, true) -> print_line text | (_, false) -> pure ()";
     let fixture = Fixture::new(source);
     let output = fixture.executable(source);
     assert_eq!(
@@ -96,7 +96,7 @@ fn owned_tuple_bindings_do_not_implicitly_clone_payloads() {
 
 #[test]
 fn borrowed_temporary_products_and_multiple_shared_reference_layers_work() {
-    let source = "open Core.IO\nopen Std.IO\nlet read (value : &(String * I32)) : I32 = match value with | (_, number) -> *number\nlet nested (value : &(&(String * I32))) : I32 = match value with | (_, number) -> *number\nlet pair = (\"owned\", 42)\nlet reference = &pair\nlet main = if read &(\"temporary\", 42) = 42 && nested &reference = 42 then print_line \"borrowed products\" else pure ()";
+    let source = "open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet read (value : &(String * I32)) : I32 = match value with | (_, number) -> *number\nlet nested (value : &(&(String * I32))) : I32 = match value with | (_, number) -> *number\nlet pair = ((String.from \"owned\"), 42)\nlet reference = &pair\nlet main = if read &((String.from \"temporary\"), 42) = 42 && nested &reference = 42 then print_line (String.from \"borrowed products\") else pure ()";
     let fixture = Fixture::new(source);
     let output = fixture.executable(source);
     assert_eq!(
@@ -120,7 +120,7 @@ fn documented_product_example_runs_in_the_native_backend() {
 
 #[test]
 fn tuples_of_io_actions_remain_deferred_and_sequence_without_cloning() {
-    let source = "open Core.IO\nopen Std.IO\nlet actions = (print_line \"first action\", print_line \"second action\")\nlet initialized = unsafe_perform_io (print_line \"initialized\")\nlet main = match actions with | (first, second) -> let* _ = first in second";
+    let source = "open Alloc.String (from)\nopen Core.IO\nopen Std.IO\nlet actions = (print_line (String.from \"first action\"), print_line (String.from \"second action\"))\nlet initialized = unsafe_perform_io (print_line (String.from \"initialized\"))\nlet main = match actions with | (first, second) -> let* _ = first in second";
     let fixture = Fixture::new(source);
     let output = fixture.executable(source);
     assert_eq!(

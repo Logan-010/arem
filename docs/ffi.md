@@ -19,7 +19,7 @@ open Core.IO
 open Core.Result
 open Std.IO
 
-foreign write_file : String -> FnOnce<String, IO<Result<Unit, IoError>>> =
+foreign write_file : Str -> Str -> IO<Result<Unit, IoError>> =
   rust "std::fs::write"
 
 let main : IO<Unit> =
@@ -82,7 +82,8 @@ explicit purity promise and calls Rust immediately:
 pure foreign float_abs : F64 -> F64 = rust "core::primitive::f64::abs"
 ```
 
-This bridge accepts one concrete scalar argument and a concrete scalar result;
+This bridge accepts one concrete argument and result: scalars, `Str`,
+`String`, or tuples built from those types.
 `Unit` denotes a nullary Rust function, but its Arem argument is still evaluated.
 Rust checks the declared function signature; the author is responsible for
 purity. Ordinary `foreign` remains deferred and requires `IO<T>`.

@@ -15,23 +15,24 @@ open Std.Concurrent.QSem (QSem)
 open Std.Concurrent.QNSem (QNSem)
 open Std.Log.Tracing
 open Std.Log.TracingSubscriber
+open Std.Env
 open Std.IO (IoError)
 open Test
 
 let check_archive
     (create : String -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>>) =
   fun once (read : Vec<U8> -> FnOnce<String, FnOnce<U32, IO<Result<Vec<U8>, IoError>>>>) ->
-    let* bytes = from_utf8_text "Arem" in
-    let* created = create "docs/file" bytes in
-    let* decoded = read (assert_ok created) "docs/file" 4u32 in
+    let* bytes = from_utf8_text (String.from "Arem") in
+    let* created = create (String.from "docs/file") bytes in
+    let* decoded = read (assert_ok created) (String.from "docs/file") 4u32 in
     let* text = into_utf8_text (assert_ok decoded) in
-    let _ = assert_true (assert_ok text = "Arem") in
-    let* bytes = from_utf8_text "Arem" in
-    let* created = create "docs/file" bytes in
-    let* limited = read (assert_ok created) "docs/file" 3u32 in
+    let _ = assert_true (assert_ok text = (String.from "Arem")) in
+    let* bytes = from_utf8_text (String.from "Arem") in
+    let* created = create (String.from "docs/file") bytes in
+    let* limited = read (assert_ok created) (String.from "docs/file") 3u32 in
     let _ = assert_true (Core.Result.is_err (&limited)) in
-    let* bytes = from_utf8_text "" in
-    let* invalid = create "../outside" bytes in
+    let* bytes = from_utf8_text (String.from "") in
+    let* invalid = create (String.from "../outside") bytes in
     pure (assert_true (Core.Result.is_err (&invalid)))
 
 test tar_reads_only_the_named_bounded_entry =
@@ -62,10 +63,10 @@ test tokio_sends_an_owned_value_once =
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let* (sender, receiver) = channel () in
-  let* sent = send sender "Arem" in
+  let* sent = send sender (String.from "Arem") in
   let _ = assert_ok sent in
   let* received = receive (&rt) receiver in
-  pure (assert_true (assert_ok received = "Arem"))
+  pure (assert_true (assert_ok received = (String.from "Arem")))
 
 test available_parallelism_reports_a_positive_worker_count =
   let* count = Std.Async.available_parallelism () in
@@ -82,10 +83,10 @@ test fork_async_waits_without_blocking_the_only_async_worker =
   let* timer = forkAsync rt_ref delay in
   let* elapsed = join rt_ref timer in
   let () = assert_ok elapsed in
-  let* sent = send sender "Arem" in
+  let* sent = send sender (String.from "Arem") in
   let () = assert_ok sent in
   let* received = join rt_ref receiver_task in
-  pure (assert_true (assert_ok (assert_ok received) = "Arem"))
+  pure (assert_true (assert_ok (assert_ok received) = (String.from "Arem")))
 
 let async delayed_message (message : String) : String =
   let () = await (sleep 1u64) in
@@ -98,13 +99,13 @@ test arem_async_functions_and_blocks_can_be_awaited_and_spawned =
   let rt = assert_ok created in
   let rt_ref = &rt in
   let pending = async (
-    if not (await (delayed_flag false)) then await (delayed_message "Arem")
-    else "wrong") in
+    if not (await (delayed_flag false)) then await (delayed_message (String.from "Arem"))
+    else (String.from "wrong")) in
   let* task = forkAsync rt_ref pending in
   let* completed = join rt_ref task in
   let* () = pure () in
   let* _ = pure 42i32 in
-  pure (assert_true (assert_ok completed = "Arem"))
+  pure (assert_true (assert_ok completed = (String.from "Arem")))
 
 test both_fork_modes_exchange_mvar_values =
   let* created = runtime 1u32 in
@@ -128,26 +129,26 @@ test both_fork_modes_exchange_mvar_values =
   let timer = sleep 1u64 in
   let* timer_result = block_on rt_ref timer in
   let () = assert_ok timer_result in
-  let* producer = forkOS (fun once _ -> put (&producer_input) "Arem") in
+  let* producer = forkOS (fun once _ -> put (&producer_input) (String.from "Arem")) in
   let* value = take output_ref in
   let* thread_result = join_thread (assert_ok producer) in
   let* task_result = join rt_ref task in
   let () = assert_ok thread_result in
   let () = assert_ok task_result in
-  pure (assert_true (value = "Arem"))
+  pure (assert_true (value = (String.from "Arem")))
 
 test mvar_full_and_empty_transitions_preserve_owned_values =
-  let* cell = new "first" in
+  let* cell = new (String.from "first") in
   let cell_ref = &cell in
-  let* rejected = try_put cell_ref "second" in
+  let* rejected = try_put cell_ref (String.from "second") in
   let* first = take cell_ref in
   let* empty = try_take cell_ref in
-  let* put_result = try_put cell_ref "third" in
+  let* put_result = try_put cell_ref (String.from "third") in
   let* third = take cell_ref in
   match rejected with
   | Ok _ -> pure (assert_true false)
   | Core.Result.Err second ->
-    pure (assert_true (first = "first" && second = "second" && third = "third" &&
+    pure (assert_true (first = (String.from "first") && second = (String.from "second") && third = (String.from "third") &&
       Core.Result.is_err (&empty) && Core.Result.is_ok (&put_result)))
 
 test mvar_put_waits_for_room_and_fork_os_is_deferred =
@@ -167,23 +168,23 @@ test mvar_put_waits_for_room_and_fork_os_is_deferred =
   pure (assert_true (first = 1i32 && second = 2i32))
 
 test iovar_shares_updates_and_reads_owned_snapshots =
-  let* cell = Std.Concurrent.IOVar.new "before" in
+  let* cell = Std.Concurrent.IOVar.new (String.from "before") in
   let cell_ref = &cell in
   let* worker_cell = Std.Concurrent.IOVar.share cell_ref in
-  let* thread = forkOS (fun once _ -> Std.Concurrent.IOVar.swap (&worker_cell) "after") in
+  let* thread = forkOS (fun once _ -> Std.Concurrent.IOVar.swap (&worker_cell) (String.from "after")) in
   let* swapped = join_thread (assert_ok thread) in
   let* read = Std.Concurrent.IOVar.read cell_ref in
-  pure (assert_true (assert_ok (assert_ok swapped) = "before" && assert_ok read = "after"))
+  pure (assert_true (assert_ok (assert_ok swapped) = (String.from "before") && assert_ok read = (String.from "after")))
 
 test zero_capacity_channel_rendezvous_and_reports_closed_endpoints =
   let* (sender, receiver) = Std.Concurrent.SyncChannel.channel 0u32 in
-  let* thread = forkOS (fun once _ -> Std.Concurrent.SyncChannel.send (&sender) "rendezvous") in
+  let* thread = forkOS (fun once _ -> Std.Concurrent.SyncChannel.send (&sender) (String.from "rendezvous")) in
   let receiver_ref = &receiver in
   let* received = Std.Concurrent.SyncChannel.receive receiver_ref in
   let* sent = join_thread (assert_ok thread) in
   let () = assert_ok (assert_ok sent) in
   let* closed = Std.Concurrent.SyncChannel.receive receiver_ref in
-  pure (assert_true (assert_ok received = "rendezvous" && Core.Result.is_err (&closed)))
+  pure (assert_true (assert_ok received = (String.from "rendezvous") && Core.Result.is_err (&closed)))
 
 test counting_semaphore_rejects_overflow_without_losing_permits =
   let* sem = Std.Concurrent.Sem.new 4294967295u32 in
@@ -210,9 +211,9 @@ test queued_semaphores_support_single_and_weighted_acquisition =
   pure (assert_ok done)
 
 test tokio_file_futures_return_io_errors =
-  let read = Std.Async.Fs.read_bytes "" in
-  let* bytes = from_utf8_text "Arem" in
-  let written = Std.Async.Fs.write_bytes "" bytes in
+  let read = Std.Async.Fs.read_bytes (String.from "") in
+  let* bytes = from_utf8_text (String.from "Arem") in
+  let written = Std.Async.Fs.write_bytes (String.from "") bytes in
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let rt_ref = &rt in
@@ -227,7 +228,7 @@ test http_rejects_bad_urls_and_zero_timeouts =
   let _ = assert_true (Core.Result.is_err (&invalid)) in
   let* configured = client 500u64 in
   let http = assert_ok configured in
-  let pending = get (&http) "not a URL" 100u32 in
+  let pending = get (&http) (String.from "not a URL") 100u32 in
   let* created = runtime 1u32 in
   let rt = assert_ok created in
   let rt_ref = &rt in
@@ -239,6 +240,13 @@ test http_rejects_bad_urls_and_zero_timeouts =
 test tracing_installs_and_rejects_duplicate_global_initialization =
   let* initialized = init () in
   let _ = assert_ok initialized in
-  let* _ = info "Arem tracing test" in
+  let* _ = info (String.from "Arem tracing test") in
   let* duplicate = init () in
   pure (assert_true (Core.Result.is_err (&duplicate)))
+
+foreign args_empty : &Vec<String> -> IO<Bool> = rust "alloc::vec::Vec::is_empty"
+
+test argv_reports_the_program_arguments =
+  let* args = argv () in
+  let* empty = args_empty (&args) in
+  pure (assert_true (not empty))

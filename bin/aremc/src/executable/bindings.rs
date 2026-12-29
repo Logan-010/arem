@@ -69,14 +69,16 @@ impl Generator<'_> {
                 .join(", ")
         };
         if definition.declaration.pure {
-            let (argument, result) = crate::infer::pure_scalar_signature(
+            let (argument, result) = crate::infer::pure_signature(
                 &self.checked.modules[module].binding_types[&span],
+                false,
             )
-            .expect("checked pure scalar signature");
-            return Ok(crate::codegen::pure_scalar_call(
+            .expect("checked pure signature");
+            return Ok(crate::codegen::pure_call(
+                self.checked.project.modules[module].bundled_id.as_deref(),
                 &definition.declaration.rust,
-                argument,
-                result,
+                &argument,
+                &result,
                 &args,
             ));
         }

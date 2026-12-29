@@ -1,3 +1,4 @@
+open Alloc.String (from)
 open Core.IO
 open Core.Result
 open Std.IO (print_line_or_panic)
@@ -12,14 +13,14 @@ type Packet = {
 
 foreign pure macro assert_eq = rust "core::assert_eq"
 
-let input = "{\"id\":42}"
+let input = (String.from "{\"id\":42}")
 let packet : Packet = { packet_id = 42 }
 
 let main =
   let* result = encode packet in
   match result with
   | Ok json -> print_line_or_panic json
-  | Err _ -> print_line_or_panic "encoding failed"
+  | Err _ -> print_line_or_panic (String.from "encoding failed")
 
 test decodes_a_renamed_field =
   let* result = (decode input : IO<Result<Packet, JsonError>>) in
