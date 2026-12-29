@@ -511,6 +511,8 @@ does not enable no_std executable emission.
 - [x] Rename `Alloc.Bytes` to `Alloc.Vec`, add owned `Vec`/`List` conversion
   (`to_list`, `from_list`) and `String.chars` character decoding, and extend
   the portable foreign allowlist for the new vector primitives.
+- [x] Return values directly from pure Alloc and Std operations, keeping
+  file access, clocks, randomness, and shared-state operations in `IO`.
 - [x] Add ordinary Core.IO wrappers, generic bind, typed catch, and Rust-backed output without exclusive primitives.
 - [ ] Settle automatic prelude contents and long-term module/API compatibility.
 

@@ -1,7 +1,6 @@
 open Alloc.Vec
 open Alloc.List (List, List (Nil, Cons), fold_left, map, uncons)
 open Alloc.String
-open Core.IO (pure)
 open Core.Option (Option (None, Some))
 open Core.Result (Result (Ok, Err))
 
@@ -19,23 +18,23 @@ test uncons_moves_the_element_and_tail =
   | _ -> (assert false : Unit)
 
 test utf8_conversion_round_trips =
-  let* bytes = from_utf8_text (String.from "café") in
-  let* converted = into_utf8_text bytes in
+  let bytes = from_utf8_text (String.from "café") in
+  let converted = into_utf8_text bytes in
   match converted with
-  | Ok text -> pure (assert (text = (String.from "café")) : Unit)
-  | Err _ -> pure (assert false : Unit)
+  | Ok text -> (assert (text = (String.from "café")) : Unit)
+  | Err _ -> (assert false : Unit)
 
 test empty_buffer_decodes_to_empty_text =
-  let* bytes = Alloc.Vec.empty () in
-  let* converted = into_utf8_text bytes in
+  let bytes = Alloc.Vec.empty () in
+  let converted = into_utf8_text bytes in
   match converted with
-  | Ok text -> pure (assert (text = (String.from "")) : Unit)
-  | Err _ -> pure (assert false : Unit)
+  | Ok text -> (assert (text = (String.from "")) : Unit)
+  | Err _ -> (assert false : Unit)
 
 test singleton_buffer_preserves_a_non_utf8_byte =
-  let* bytes = Alloc.Vec.singleton 255u8 in
-  let* converted = into_utf8_text bytes in
-  pure (assert (Core.Result.is_err (&converted)) : Unit)
+  let bytes = Alloc.Vec.singleton 255u8 in
+  let converted = into_utf8_text bytes in
+  (assert (Core.Result.is_err (&converted)) : Unit)
 
 test concat_joins_two_strings_in_order =
   let joined = Alloc.String.concat (String.from "pre") (String.from "fix") in
@@ -47,27 +46,27 @@ test concat_with_an_empty_string_is_the_other_string =
 
 test vec_list_round_trip_preserves_element_order =
   let source = Cons (1, Cons (2, Cons (3, Nil))) in
-  let* buffer = from_list source in
-  let* list = to_list buffer in
+  let buffer = from_list source in
+  let list = to_list buffer in
   match list with
-  | Cons (1, Cons (2, Cons (3, Nil))) -> pure (assert true : Unit)
-  | _ -> pure (assert false : Unit)
+  | Cons (1, Cons (2, Cons (3, Nil))) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
 
 test empty_vec_and_empty_list_round_trip =
-  let* buffer = from_list (Nil : List<I32>) in
-  let* list = to_list buffer in
+  let buffer = from_list (Nil : List<I32>) in
+  let list = to_list buffer in
   match list with
-  | Nil -> pure (assert true : Unit)
-  | _ -> pure (assert false : Unit)
+  | Nil -> (assert true : Unit)
+  | _ -> (assert false : Unit)
 
 test string_chars_decodes_each_character =
-  let* list = chars (String.from "Arem") in
+  let list = chars (String.from "Arem") in
   match list with
-  | Cons ('A', Cons ('r', Cons ('e', Cons ('m', Nil)))) -> pure (assert true : Unit)
-  | _ -> pure (assert false : Unit)
+  | Cons ('A', Cons ('r', Cons ('e', Cons ('m', Nil)))) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
 
 test string_chars_decodes_multibyte_unicode =
-  let* list = chars (String.from "café") in
+  let list = chars (String.from "café") in
   match list with
-  | Cons ('c', Cons ('a', Cons ('f', Cons ('é', Nil)))) -> pure (assert true : Unit)
-  | _ -> pure (assert false : Unit)
+  | Cons ('c', Cons ('a', Cons ('f', Cons ('é', Nil)))) -> (assert true : Unit)
+  | _ -> (assert false : Unit)

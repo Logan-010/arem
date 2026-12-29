@@ -1,7 +1,7 @@
 unopen Core.Prelude
 
 open Alloc.Vec (Vec)
-open Core.IO (IO)
+open Core.IO (IO, unsafe_perform_io)
 open Core.Result (Result)
 open Std.IO (IoError)
 
@@ -11,18 +11,33 @@ pub foreign type SharedSecret = rust "ml_kem::SharedKey"
 
 (** Generate an ML-KEM-768 private key using the host's secure RNG. *)
 pub foreign generate : Unit -> IO<Result<SecretKey, IoError>> = rust "__arem::generate"
-pub foreign public_key : &SecretKey -> IO<PublicKey> = rust "__arem::public_key"
-pub foreign public_key_from_bytes : Vec<U8> -> IO<Result<PublicKey, IoError>> =
+foreign public_key_inner : &SecretKey -> IO<PublicKey> = rust "__arem::public_key"
+
+pub let public_key (secret : &SecretKey) : PublicKey =
+  unsafe_perform_io (public_key_inner secret)
+foreign public_key_from_bytes_inner : Vec<U8> -> IO<Result<PublicKey, IoError>> =
   rust "__arem::public_key_from_bytes"
-pub foreign public_key_bytes : &PublicKey -> IO<Vec<U8>> = rust "__arem::public_key_bytes"
+
+pub let public_key_from_bytes (bytes : Vec<U8>) : Result<PublicKey, IoError> =
+  unsafe_perform_io (public_key_from_bytes_inner bytes)
+foreign public_key_bytes_inner : &PublicKey -> IO<Vec<U8>> = rust "__arem::public_key_bytes"
+
+pub let public_key_bytes (key : &PublicKey) : Vec<U8> =
+  unsafe_perform_io (public_key_bytes_inner key)
 
 (** Return the wire ciphertext and a fresh shared secret, in that order. *)
 pub foreign encapsulate : &PublicKey -> IO<Result<Vec<U8> * SharedSecret, IoError>> =
   rust "__arem::encapsulate"
 
-(** Recover the shared secret from a wire ciphertext. A wrong length returns Err;
-    correctly sized invalid ciphertexts yield a pseudorandom secret. *)
-pub foreign decapsulate : &SecretKey -> Vec<U8> -> IO<Result<SharedSecret, IoError>> =
+foreign decapsulate_inner : &SecretKey -> Vec<U8> -> IO<Result<SharedSecret, IoError>> =
   rust "__arem::decapsulate"
 
-pub foreign shared_secret_bytes : SharedSecret -> IO<Vec<U8>> = rust "__arem::shared_secret_bytes"
+(** Recover the shared secret from a wire ciphertext. A wrong length returns Err;
+    correctly sized invalid ciphertexts yield a pseudorandom secret. *)
+pub let decapsulate (secret : &SecretKey) (ciphertext : Vec<U8>) : Result<SharedSecret, IoError> =
+  unsafe_perform_io (decapsulate_inner secret ciphertext)
+
+foreign shared_secret_bytes_inner : SharedSecret -> IO<Vec<U8>> = rust "__arem::shared_secret_bytes"
+
+pub let shared_secret_bytes (secret : SharedSecret) : Vec<U8> =
+  unsafe_perform_io (shared_secret_bytes_inner secret)

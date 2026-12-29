@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Core.IO (IO, defer, unsafe_perform_io)
+open Core.IO (IO, unsafe_perform_io)
 open Core.Result (Result)
 open Std.Encoding.Serde (Serialize, DeserializeOwned)
 
@@ -12,25 +12,25 @@ foreign stringify_ref<'a : Serialize> : &'a -> IO<Result<String, JsonError>> = r
 foreign stringify_pretty_ref<'a : Serialize> : &'a -> IO<Result<String, JsonError>> = rust "serde_json::to_string_pretty"
 
 (** Decode a complete JSON text into the requested owned type. *)
-pub let decode<'a : DeserializeOwned> (text : String) : IO<Result<'a, JsonError>> =
-  defer (fun once _ -> unsafe_perform_io (parse_ref (&text)))
+pub let decode<'a : DeserializeOwned> (text : String) : Result<'a, JsonError> =
+  unsafe_perform_io (parse_ref (&text))
 
 (** Encode an owned value as compact JSON. *)
-pub let encode<'a : Serialize> (value : 'a) : IO<Result<String, JsonError>> =
-  defer (fun once _ -> unsafe_perform_io (stringify_ref (&value)))
+pub let encode<'a : Serialize> (value : 'a) : Result<String, JsonError> =
+  unsafe_perform_io (stringify_ref (&value))
 
 (** Encode an owned value as human-readable JSON. *)
-pub let encode_pretty<'a : Serialize> (value : 'a) : IO<Result<String, JsonError>> =
-  defer (fun once _ -> unsafe_perform_io (stringify_pretty_ref (&value)))
+pub let encode_pretty<'a : Serialize> (value : 'a) : Result<String, JsonError> =
+  unsafe_perform_io (stringify_pretty_ref (&value))
 
 (** Parse a complete JSON text into a native JSON value. *)
-pub let parse (text : String) : IO<Result<Value, JsonError>> =
+pub let parse (text : String) : Result<Value, JsonError> =
   decode text
 
 (** Encode a value as compact JSON. *)
-pub let stringify (value : Value) : IO<Result<String, JsonError>> =
+pub let stringify (value : Value) : Result<String, JsonError> =
   encode value
 
 (** Encode a value as human-readable JSON. *)
-pub let stringify_pretty (value : Value) : IO<Result<String, JsonError>> =
+pub let stringify_pretty (value : Value) : Result<String, JsonError> =
   encode_pretty value

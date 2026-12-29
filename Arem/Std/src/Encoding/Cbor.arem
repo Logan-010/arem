@@ -21,13 +21,13 @@ foreign encode_bytes<'a : Serialize> : &'a -> IO<Result<Vec<U8>, EncodeError<IoE
   rust "__arem::cbor_encode"
 
 (** Serialize an owned value to a CBOR byte buffer. *)
-pub let encode<'a : Serialize> (value : 'a) : IO<Result<Vec<U8>, EncodeError<IoError>>> =
-  defer (fun once _ -> unsafe_perform_io (encode_bytes (&value)))
+pub let encode<'a : Serialize> (value : 'a) : Result<Vec<U8>, EncodeError<IoError>> =
+  unsafe_perform_io (encode_bytes (&value))
 
 (** Decode the first CBOR item from bytes into the requested owned type. *)
-pub let decode_as<'a : DeserializeOwned> (bytes : Vec<U8>) : IO<Result<'a, DecodeError<IoError>>> =
-  let* reader = bytes_reader bytes in
-  decode_reader reader
+pub let decode_as<'a : DeserializeOwned> (bytes : Vec<U8>) : Result<'a, DecodeError<IoError>> =
+  let reader = unsafe_perform_io (bytes_reader bytes) in
+  unsafe_perform_io (decode_reader reader)
 
 (** Decode the first CBOR item from an open file into the requested owned type. *)
 pub foreign read_as<'a : DeserializeOwned> : File -> IO<Result<'a, DecodeError<IoError>>> =
@@ -38,7 +38,7 @@ pub let write_as<'a : Serialize> (value : 'a) = fun once (file : File) ->
   defer (fun once _ -> unsafe_perform_io (encode_writer (&value) file))
 
 (** Decode the first CBOR item from bytes. Trailing bytes are not validated. *)
-pub let decode (bytes : Vec<U8>) : IO<Result<Value, DecodeError<IoError>>> =
+pub let decode (bytes : Vec<U8>) : Result<Value, DecodeError<IoError>> =
   decode_as bytes
 
 (** Decode the first CBOR item from an open file, consuming the handle. *)

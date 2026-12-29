@@ -21,11 +21,10 @@ pub let elapsed (start : Instant) : IO<Duration> =
   defer (fun once _ -> unsafe_perform_io (elapsed_ref (&start)))
 
 (** Return whole seconds and the remaining fractional nanoseconds. *)
-pub let duration_parts (duration : Duration) : IO<U64 * U32> =
-  defer (fun once _ ->
-    let seconds = unsafe_perform_io (seconds_ref (&duration)) in
-    let nanos = unsafe_perform_io (nanos_ref (&duration)) in
-    (seconds, nanos))
+pub let duration_parts (duration : Duration) : U64 * U32 =
+  let seconds = unsafe_perform_io (seconds_ref (&duration)) in
+  let nanos = unsafe_perform_io (nanos_ref (&duration)) in
+  (seconds, nanos)
 
 (** An absolute instant on the Unix timeline, independent of local time zone. *)
 pub foreign type Timestamp = rust "jiff::Timestamp"
@@ -35,9 +34,15 @@ pub foreign type TimestampError = rust "jiff::Error"
 (** Read the wall clock when the action runs. Use now/elapsed to measure intervals. *)
 pub foreign wall_now : Unit -> IO<Timestamp> = rust "jiff::Timestamp::now"
 
-(** Construct a timestamp from whole Unix seconds, with Jiff's range validation. *)
-pub foreign from_unix_seconds : I64 -> IO<Result<Timestamp, TimestampError>> =
+foreign from_unix_seconds_inner : I64 -> IO<Result<Timestamp, TimestampError>> =
   rust "jiff::Timestamp::from_second"
 
+(** Construct a timestamp from whole Unix seconds, with Jiff's range validation. *)
+pub let from_unix_seconds (seconds : I64) : Result<Timestamp, TimestampError> =
+  unsafe_perform_io (from_unix_seconds_inner seconds)
+
+foreign unix_seconds_inner : Timestamp -> IO<I64> = rust "jiff::Timestamp::as_second"
+
 (** Return Jiff's whole-second Unix timestamp, truncating toward zero. *)
-pub foreign unix_seconds : Timestamp -> IO<I64> = rust "jiff::Timestamp::as_second"
+pub let unix_seconds (timestamp : Timestamp) : I64 =
+  unsafe_perform_io (unix_seconds_inner timestamp)

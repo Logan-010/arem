@@ -4,6 +4,7 @@ pub(super) fn create_entry(name: String, data: Vec<u8>) -> io::Result<Vec<u8>> {
     validate_name(&name)?;
     let mut archive = ::zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = ::zip::write::SimpleFileOptions::default()
+        .last_modified_time(::zip::DateTime::default())
         .compression_method(::zip::CompressionMethod::Deflated);
     archive.start_file(name, options)?;
     archive.write_all(&data)?;

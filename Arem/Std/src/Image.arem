@@ -13,15 +13,14 @@ foreign height_ref : &Image -> IO<U32> = rust "image::DynamicImage::height"
 foreign save_ref : &Image -> FnOnce<String, IO<Result<Unit, ImageError>>> = rust "image::DynamicImage::save"
 
 (** Decode an in-memory PNG or JPEG by its file signature. *)
-pub let decode (bytes : Vec<U8>) : IO<Result<Image, ImageError>> =
-  defer (fun once _ -> unsafe_perform_io (decode_ref (&bytes)))
+pub let decode (bytes : Vec<U8>) : Result<Image, ImageError> =
+  unsafe_perform_io (decode_ref (&bytes))
 
 (** Return the width and height in pixels together with the image. *)
-pub let dimensions (image : Image) : IO<(U32 * U32) * Image> =
-  defer (fun once _ ->
-    let width = unsafe_perform_io (width_ref (&image)) in
-    let height = unsafe_perform_io (height_ref (&image)) in
-    ((width, height), image))
+pub let dimensions (image : Image) : (U32 * U32) * Image =
+  let width = unsafe_perform_io (width_ref (&image)) in
+  let height = unsafe_perform_io (height_ref (&image)) in
+  ((width, height), image)
 
 (** Save as PNG or JPEG using the path's extension to select the encoder. *)
 pub let save (image : Image) = fun once (path : String) ->

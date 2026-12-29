@@ -8,14 +8,14 @@ test boolean_assertions =
   assert_false false
 
 test borrowed_assertions_leave_owned_operands_available =
-  let value = "Arem" in
-  let expected = "Arem" in
-  let different = "Rust" in
+  let value = String.from "Arem" in
+  let expected = String.from "Arem" in
+  let different = String.from "Rust" in
   let _ = assert_eq (&value) (&expected) in
   assert_ne (&value) (&different)
 
 test success_assertions_move_the_payload_out =
-  let option = Some "Arem" in
+  let option = Some (String.from "Arem") in
   let result : Result<String, Unit> = Ok (assert_some option) in
   let value = assert_ok result in
   assert_true (value = "Arem")

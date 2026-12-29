@@ -12,11 +12,11 @@ Arem's portable allocation-backed namespace. It may depend on Rust `core` and
   `from_utf8_text` moves the bytes out of a `String`; `into_utf8_text` validates
   bytes and returns the native `FromUtf8Error` on failure.
   `to_list` and `from_list` convert between `Vec<'a>` and `List<'a>`, preserving
-  element order and moving every element. These are deferred
-  `IO` actions through Rust FFI and can be used without hosted `std`.
+  element order and moving every element. These functions are pure and can
+  be used without hosted `std`.
 - `Alloc.String`: owned String evidence for Clone, Ord, PartialOrd, and PartialEq.
-  `chars` decodes an owned `String` into a `List<Char>`, preserving character
-  order, including multibyte characters.
+  `chars` returns a `List<Char>` directly from an owned `String`, preserving
+  Unicode scalar value order.
 
 Import allocation-backed facilities explicitly. Core and its default Prelude do
 not depend on Alloc.

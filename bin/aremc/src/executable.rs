@@ -327,8 +327,17 @@ fn emit(
                     });
                     let local = &statements[module_start..];
                     let substitutions = Substitutions::new();
-                    let body =
-                        generator.expression(path, &test.body, &environment, &substitutions)?;
+                    let runs_io = matches!(
+                        generator.ty(path, test.body.span, &substitutions),
+                        Type::Named { name, .. } if name == crate::stdlib::IO_TYPE
+                    );
+                    let body = generator.expression_with(
+                        path,
+                        &test.body,
+                        &environment,
+                        &substitutions,
+                        runs_io,
+                    )?;
                     if origins.is_some() {
                         use std::fmt::Write as _;
                         let name = test_origins.len();
@@ -342,13 +351,6 @@ fn emit(
                         test_origins.push((start..check_tests.len(), path.clone(), test.span));
                         continue;
                     }
-                    let body = if matches!(generator.ty(path, test.body.span, &substitutions), Type::Named { name, .. } if name == crate::stdlib::IO_TYPE)
-                    {
-                        let runner = generator.io_runner(path, test.body.span)?;
-                        format!("let __runner = {runner}; __runner({body})")
-                    } else {
-                        body
-                    };
                     tests.entry(module_index).or_default().push_str(&format!(
                         "#[allow(non_snake_case, unused_variables, unused_braces, unused_parens)]\n#[test]\nfn r#{}() {{\n{dependencies}{local}{body}\n}}\n",
                         test.name

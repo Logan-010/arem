@@ -1,5 +1,4 @@
 open Alloc.String (from)
-open Core.IO
 open Core.Result
 open Std.IO (print_line_or_panic)
 open Std.Encoding.Json (encode, decode, JsonError)
@@ -17,15 +16,15 @@ let input = (String.from "{\"id\":42}")
 let packet : Packet = { packet_id = 42 }
 
 let main =
-  let* result = encode packet in
+  let result = encode packet in
   match result with
   | Ok json -> print_line_or_panic json
   | Err _ -> print_line_or_panic (String.from "encoding failed")
 
 test decodes_a_renamed_field =
-  let* result = (decode input : IO<Result<Packet, JsonError>>) in
+  let result = (decode input : Result<Packet, JsonError>) in
   let id = (match result with
     | Ok decoded -> decoded.packet_id
     | Err _ -> - 1
   ) in
-  pure (assert_eq id 42 : Unit)
+  (assert_eq id 42 : Unit)

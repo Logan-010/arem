@@ -1,7 +1,7 @@
 unopen Core.Prelude
 
 open Core.Clone (Clone)
-open Core.IO (IO, defer, unsafe_perform_io)
+open Core.IO (IO, unsafe_perform_io)
 open Core.Result (Result)
 
 (** A compiled, Unicode-aware Rust regular expression. *)
@@ -14,10 +14,10 @@ foreign compile_ref : &String -> IO<Result<Regex, RegexError>> = rust "regex::Re
 foreign is_match_ref : &Regex -> &String -> IO<Bool> = rust "regex::Regex::is_match"
 
 (** Compile a pattern, returning the regex crate's syntax or size-limit error. *)
-pub let compile (pattern : String) : IO<Result<Regex, RegexError>> =
-  defer (fun once _ -> unsafe_perform_io (compile_ref (&pattern)))
+pub let compile (pattern : String) : Result<Regex, RegexError> =
+  unsafe_perform_io (compile_ref (&pattern))
 
 (** Search the input for any match; use anchors to require a full match.
     Clone the compiled regex explicitly if it will be reused. *)
 pub let is_match (regex : Regex) = fun once (input : String) ->
-  defer (fun once _ -> unsafe_perform_io (is_match_ref (&regex) (&input)))
+  unsafe_perform_io (is_match_ref (&regex) (&input))

@@ -20,20 +20,20 @@ open Std.IO (IoError)
 open Test
 
 let check_archive
-    (create : String -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>>) =
-  fun once (read : Vec<U8> -> FnOnce<String, FnOnce<U32, IO<Result<Vec<U8>, IoError>>>>) ->
-    let* bytes = from_utf8_text (String.from "Arem") in
-    let* created = create (String.from "docs/file") bytes in
-    let* decoded = read (assert_ok created) (String.from "docs/file") 4u32 in
-    let* text = into_utf8_text (assert_ok decoded) in
+    (create : String -> FnOnce<Vec<U8>, Result<Vec<U8>, IoError>>) =
+  fun once (read : Vec<U8> -> FnOnce<String, FnOnce<U32, Result<Vec<U8>, IoError>>>) ->
+    let bytes = from_utf8_text (String.from "Arem") in
+    let created = create (String.from "docs/file") bytes in
+    let decoded = read (assert_ok created) (String.from "docs/file") 4u32 in
+    let text = into_utf8_text (assert_ok decoded) in
     let _ = assert_true (assert_ok text = (String.from "Arem")) in
-    let* bytes = from_utf8_text (String.from "Arem") in
-    let* created = create (String.from "docs/file") bytes in
-    let* limited = read (assert_ok created) (String.from "docs/file") 3u32 in
+    let bytes = from_utf8_text (String.from "Arem") in
+    let created = create (String.from "docs/file") bytes in
+    let limited = read (assert_ok created) (String.from "docs/file") 3u32 in
     let _ = assert_true (Core.Result.is_err (&limited)) in
-    let* bytes = from_utf8_text (String.from "") in
-    let* invalid = create (String.from "../outside") bytes in
-    pure (assert_true (Core.Result.is_err (&invalid)))
+    let bytes = from_utf8_text (String.from "") in
+    let invalid = create (String.from "../outside") bytes in
+    (assert_true (Core.Result.is_err (&invalid)))
 
 test tar_reads_only_the_named_bounded_entry =
   check_archive Std.Archive.Tar.create_entry Std.Archive.Tar.read_entry
@@ -212,7 +212,7 @@ test queued_semaphores_support_single_and_weighted_acquisition =
 
 test tokio_file_futures_return_io_errors =
   let read = Std.Async.Fs.read_bytes (String.from "") in
-  let* bytes = from_utf8_text (String.from "Arem") in
+  let bytes = from_utf8_text (String.from "Arem") in
   let written = Std.Async.Fs.write_bytes (String.from "") bytes in
   let* created = runtime 1u32 in
   let rt = assert_ok created in

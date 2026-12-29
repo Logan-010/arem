@@ -1,5 +1,4 @@
 open Alloc.String
-open Core.IO (IO, pure)
 open Core.Result (Result, Result (Ok, Err))
 open Std.Encoding.Base64
 open Std.Encoding.Cbor
@@ -24,71 +23,71 @@ type Packet = {
 let packet (_ : Unit) : Packet = { id = 42u8; label = (String.from "abc"); state = Present true }
 
 test postcard_has_the_expected_wire_bytes =
-  let* encoded = Std.Encoding.Postcard.encode (packet ()) in
+  let encoded = Std.Encoding.Postcard.encode (packet ()) in
   match encoded with
   | Ok bytes ->
-    let* base64 = Std.Encoding.Base64.encode bytes in
-    pure (assert (base64 = (String.from "KgNhYmMBAQ==")) : Unit)
-  | Err _ -> pure (assert false : Unit)
+    let base64 = Std.Encoding.Base64.encode bytes in
+    (assert (base64 = (String.from "KgNhYmMBAQ==")) : Unit)
+  | Err _ -> (assert false : Unit)
 
 test postcard_round_trips_an_owned_record_and_variant =
-  let* encoded = Std.Encoding.Postcard.encode (packet ()) in
+  let encoded = Std.Encoding.Postcard.encode (packet ()) in
   match encoded with
   | Ok bytes ->
-    let* decoded = (Std.Encoding.Postcard.decode bytes : IO<Result<Packet, PostcardError>>) in
+    let decoded = (Std.Encoding.Postcard.decode bytes : Result<Packet, PostcardError>) in
     (match decoded with
     | Ok { id = id; label = label; state = Present true } ->
-      pure (assert ((id = 42u8) && (label = (String.from "abc"))) : Unit)
-    | _ -> pure (assert false : Unit))
-  | Err _ -> pure (assert false : Unit)
+      (assert ((id = 42u8) && (label = (String.from "abc"))) : Unit)
+    | _ -> (assert false : Unit))
+  | Err _ -> (assert false : Unit)
 
 test postcard_rejects_a_truncated_message =
-  let* bytes = Std.Encoding.Base64.decode (String.from "KgM=") in
+  let bytes = Std.Encoding.Base64.decode (String.from "KgM=") in
   match bytes with
   | Ok bytes ->
-    let* decoded = (Std.Encoding.Postcard.decode bytes : IO<Result<Packet, PostcardError>>) in
+    let decoded = (Std.Encoding.Postcard.decode bytes : Result<Packet, PostcardError>) in
     (match decoded with
-    | Err _ -> pure ()
-    | Ok _ -> pure (assert false : Unit))
-  | Err _ -> pure (assert false : Unit)
+    | Err _ -> ()
+    | Ok _ -> (assert false : Unit))
+  | Err _ -> (assert false : Unit)
 
 test typed_json_preserves_source_names_and_serde_renames =
-  let* encoded = Std.Encoding.Json.encode (packet ()) in
+  let encoded = Std.Encoding.Json.encode (packet ()) in
   match encoded with
   | Ok text ->
     let _ = (assert (text = (String.from "{\"packetId\":42,\"label\":\"abc\",\"state\":{\"Present\":true}}")) : Unit) in
-    let* decoded = (Std.Encoding.Json.decode text : IO<Result<Packet, JsonError>>) in
+    let decoded = (Std.Encoding.Json.decode text : Result<Packet, JsonError>) in
     (match decoded with
-    | Ok { id = 42u8; label = "abc"; state = Present true } -> pure ()
-    | _ -> pure (assert false : Unit))
-  | Err _ -> pure (assert false : Unit)
+    | Ok { id = 42u8; label = "abc"; state = Present true } -> ()
+    | _ -> (assert false : Unit))
+  | Err _ -> (assert false : Unit)
 
 test typed_toml_round_trips_a_record =
-  let* encoded = Std.Encoding.Toml.encode (packet ()) in
+  let encoded = Std.Encoding.Toml.encode (packet ()) in
   match encoded with
   | Ok text ->
-    let* decoded = (Std.Encoding.Toml.decode text : IO<Result<Packet, ParseError>>) in
+    let decoded = (Std.Encoding.Toml.decode text : Result<Packet, ParseError>) in
     (match decoded with
-    | Ok { id = 42u8; label = "abc"; state = Present true } -> pure ()
-    | _ -> pure (assert false : Unit))
-  | Err _ -> pure (assert false : Unit)
+    | Ok { id = 42u8; label = "abc"; state = Present true } -> ()
+    | _ -> (assert false : Unit))
+  | Err _ -> (assert false : Unit)
 
 test typed_cbor_decodes_an_integer =
-  let* bytes = Std.Encoding.Base64.decode (String.from "GCo=") in
+  let bytes = Std.Encoding.Base64.decode (String.from "GCo=") in
   match bytes with
   | Ok bytes ->
-    let* decoded = (Std.Encoding.Cbor.decode_as bytes : IO<Result<U8, DecodeError<IoError>>>) in
+    let decoded = (Std.Encoding.Cbor.decode_as bytes : Result<U8, DecodeError<IoError>>) in
     (match decoded with
-    | Ok 42u8 -> pure ()
-    | _ -> pure (assert false : Unit))
-  | Err _ -> pure (assert false : Unit)
+    | Ok 42u8 -> ()
+    | _ -> (assert false : Unit))
+  | Err _ -> (assert false : Unit)
 
 test typed_cbor_round_trips_an_owned_record =
-  let* encoded = Std.Encoding.Cbor.encode (packet ()) in
+  let encoded = Std.Encoding.Cbor.encode (packet ()) in
   match encoded with
   | Ok bytes ->
-    let* decoded = (Std.Encoding.Cbor.decode_as bytes : IO<Result<Packet, DecodeError<IoError>>>) in
+    let decoded = (Std.Encoding.Cbor.decode_as bytes : Result<Packet, DecodeError<IoError>>) in
     (match decoded with
-    | Ok { id = 42u8; label = "abc"; state = Present true } -> pure ()
-    | _ -> pure (assert false : Unit))
-  | Err _ -> pure (assert false : Unit)
+    | Ok { id = 42u8; label = "abc"; state = Present true } -> ()
+    | _ -> (assert false : Unit))
+  | Err _ -> (assert false : Unit)

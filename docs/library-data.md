@@ -273,22 +273,21 @@ The previous Node workaround is removed; see [product types](products.md).
 `open Alloc.Vec` provides the native buffer `Vec<'a>`. Besides `empty`,
 `singleton`, `from_utf8_text`, and `into_utf8_text`, `to_list` converts an owned
 `Vec<'a>` into an owned `List<'a>` and `from_list` converts an owned `List<'a>`
-into an owned `Vec<'a>`; both preserve element order and move every element. They
-are deferred `IO` actions through Rust FFI.
+into an owned `Vec<'a>`; both preserve element order and move every element.
+These conversions are pure.
 
 ```ocaml
 open Alloc.Vec
 open Alloc.List
 open Alloc.String (from)
 
-let values : IO<List<String>> =
-  let* buffer : Vec<String> = from_list (Alloc.List.singleton (from "first")) in
+let values : List<String> =
+  let buffer : Vec<String> = from_list (Alloc.List.singleton (from "first")) in
   to_list buffer
 ```
 
 `open Alloc.String` also provides `chars`, which decodes an owned `String` into
-an owned `List<Char>` as a deferred `IO` action, preserving character order and
-decoding multibyte characters individually.
+an owned `List<Char>`, preserving the order of Unicode scalar values.
 
 ## Examples and limits
 

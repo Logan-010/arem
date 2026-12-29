@@ -520,7 +520,10 @@ fn completion_can_open_a_qualified_module_and_find_re_exports() {
     let items = completion(&mut client, &uri, source, "= hash_ra");
     assert_eq!(items[0]["label"], "hash_raw");
     let docs = items[0]["documentation"].as_str().unwrap();
-    assert!(docs.contains("pub foreign hash_raw"), "{docs}");
+    assert!(
+        docs.contains("pub let hash_raw (password : Vec<U8>)"),
+        "{docs}"
+    );
     assert!(docs.contains("Returns 32 raw bytes"), "{docs}");
     client.close();
 }

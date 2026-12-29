@@ -1,7 +1,7 @@
 unopen Core.Prelude
 
 open Alloc.Vec (Vec)
-open Core.IO (IO)
+open Core.IO (IO, unsafe_perform_io)
 
 pure foreign trait Digest = rust "sha2::Digest" {}
 
@@ -27,31 +27,31 @@ foreign to_bytes<'a : Digest> : Output<'a> -> IO<Vec<U8>> =
   rust "core::iter::FromIterator::from_iter"
 
 let digest<'a : Digest> (initial : IO<'a>) = fun once (bytes : Vec<U8>) ->
-  let* state = initial in
-  let* updated = update state bytes in
-  let* result = finish updated in
-  to_bytes result
+  let state = unsafe_perform_io initial in
+  let updated = unsafe_perform_io (update state bytes) in
+  let result = unsafe_perform_io (finish updated) in
+  unsafe_perform_io (to_bytes result)
 
 (** Return the raw 28-byte SHA-224 digest. *)
-pub let sha224 (bytes : Vec<U8>) : IO<Vec<U8>> =
+pub let sha224 (bytes : Vec<U8>) : Vec<U8> =
   digest (start () : IO<Sha224>) bytes
 
 (** Return the raw 32-byte SHA-256 digest. *)
-pub let sha256 (bytes : Vec<U8>) : IO<Vec<U8>> =
+pub let sha256 (bytes : Vec<U8>) : Vec<U8> =
   digest (start () : IO<Sha256>) bytes
 
 (** Return the raw 48-byte SHA-384 digest. *)
-pub let sha384 (bytes : Vec<U8>) : IO<Vec<U8>> =
+pub let sha384 (bytes : Vec<U8>) : Vec<U8> =
   digest (start () : IO<Sha384>) bytes
 
 (** Return the raw 64-byte SHA-512 digest. *)
-pub let sha512 (bytes : Vec<U8>) : IO<Vec<U8>> =
+pub let sha512 (bytes : Vec<U8>) : Vec<U8> =
   digest (start () : IO<Sha512>) bytes
 
 (** Return the raw 28-byte SHA-512/224 digest. *)
-pub let sha512_224 (bytes : Vec<U8>) : IO<Vec<U8>> =
+pub let sha512_224 (bytes : Vec<U8>) : Vec<U8> =
   digest (start () : IO<Sha512_224>) bytes
 
 (** Return the raw 32-byte SHA-512/256 digest. *)
-pub let sha512_256 (bytes : Vec<U8>) : IO<Vec<U8>> =
+pub let sha512_256 (bytes : Vec<U8>) : Vec<U8> =
   digest (start () : IO<Sha512_256>) bytes

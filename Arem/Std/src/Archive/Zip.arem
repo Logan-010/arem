@@ -1,14 +1,20 @@
 unopen Core.Prelude
 
 open Alloc.Vec (Vec)
-open Core.IO (IO)
+open Core.IO (IO, unsafe_perform_io)
 open Core.Result (Result)
 open Std.IO (IoError)
 
-(** Create a ZIP containing one deflated regular file. *)
-pub foreign create_entry : String -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
+foreign create_entry_inner : String -> FnOnce<Vec<U8>, IO<Result<Vec<U8>, IoError>>> =
   rust "__arem::create_entry"
 
-(** Read a named regular file from a ZIP into memory, enforcing the output limit in bytes. *)
-pub foreign read_entry : Vec<U8> -> FnOnce<String, FnOnce<U32, IO<Result<Vec<U8>, IoError>>>> =
+(** Create a ZIP containing one deflated regular file. *)
+pub let create_entry (name : String) = fun once (data : Vec<U8>) ->
+  unsafe_perform_io (create_entry_inner name data)
+
+foreign read_entry_inner : Vec<U8> -> FnOnce<String, FnOnce<U32, IO<Result<Vec<U8>, IoError>>>> =
   rust "__arem::read_entry"
+
+(** Read a named regular file from a ZIP into memory, enforcing the output limit in bytes. *)
+pub let read_entry (archive : Vec<U8>) = fun once (name : String) (limit : U32) ->
+  unsafe_perform_io (read_entry_inner archive name limit)

@@ -311,7 +311,7 @@ fn bundled_std_links_only_used_crates_without_a_cargo_cache() {
         app,
         "src/Main.arem",
         &format!(
-            "{imports}open Alloc.String (from)\nlet main = let* _ = compile (String.from \"^hello$\") in print_line_or_panic \"regex linked\"\n"
+            "{imports}open Alloc.String (from)\nlet main = let _ = compile (String.from \"^hello$\") in print_line_or_panic \"regex linked\"\n"
         ),
     );
     assert_eq!(run(), "regex linked\n");

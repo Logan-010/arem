@@ -1,6 +1,6 @@
 unopen Core.Prelude
 
-open Core.IO (IO, defer, unsafe_perform_io)
+open Core.IO (IO, unsafe_perform_io)
 open Alloc.Vec (Vec)
 
 (** The native 256-bit BLAKE3 digest. *)
@@ -10,9 +10,9 @@ foreign hash_ref : &Vec<U8> -> IO<Digest> = rust "blake3::hash"
 foreign format_ref : &Digest -> IO<String> = rust "std::string::ToString::to_string"
 
 (** Hash the bytes with unkeyed BLAKE3. *)
-pub let hash (bytes : Vec<U8>) : IO<Digest> =
-  defer (fun once _ -> unsafe_perform_io (hash_ref (&bytes)))
+pub let hash (bytes : Vec<U8>) : Digest =
+  unsafe_perform_io (hash_ref (&bytes))
 
 (** Format a digest as lowercase hexadecimal. *)
-pub let to_hex (digest : Digest) : IO<String> =
-  defer (fun once _ -> unsafe_perform_io (format_ref (&digest)))
+pub let to_hex (digest : Digest) : String =
+  unsafe_perform_io (format_ref (&digest))

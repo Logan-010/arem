@@ -37,11 +37,12 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Crypto.Aead.AES.GCM`, `Std.Crypto.Aead.AES.GCMSIV`, `Std.Crypto.Aead.ChaCha` | Key generation/import and authenticated encryption with AES-256-GCM, AES-256-GCM-SIV, or ChaCha20-Poly1305 | RustCrypto AEAD crates |
 | `Std.Crypto.Aead.XChaCha` | XChaCha20-Poly1305 key generation/import, packed and detached encryption and decryption | `chacha20poly1305` |
 
-Open `Core.IO` to sequence the deferred actions. Fallible calls return `Result`
-with native errors or a documented Arem error type. Binary inputs use
+In-memory operations return their values directly. Bind them with `let`,
+including fallible operations that return a native or documented Arem error
+inside `Result`. Use `let*` to sequence `IO` actions such as file access, clock
+reads, shared-state operations, and calls that draw randomness. Binary inputs use
 `Alloc.Vec.Vec<U8>`; use `Alloc.Vec` to convert between buffers and UTF-8
-text. Operations generally take ownership of their inputs so they can run
-after the action is built. Std is rejected by `--emit-rust --no-std`; see
+text. Std is rejected by `--emit-rust --no-std`; see
 [portability and backend limits](../../docs/no-std.md).
 
 Rebuild the tools after changing any bundled source or dependency.
@@ -54,11 +55,11 @@ open Std.Regexp (compile, is_match)
 open Std.Print (line_or_panic)
 
 let main : IO<Unit> =
-  let* pattern = compile (String.from "^[a-z]+$") in
+  let pattern = compile (String.from "^[a-z]+$") in
   match pattern with
   | Err _ -> line_or_panic "Invalid pattern"
   | Ok regex ->
-      let* matched = is_match regex (String.from "arem") in
+      let matched = is_match regex (String.from "arem") in
       if matched then line_or_panic "Matched" else pure ()
 ```
 
@@ -70,25 +71,26 @@ Import `Std` or a child module and use the bundled Serde derives with
 is not otherwise known.
 
 ```ocaml
-open Core.IO (IO, pure)
 open Core.Result (Result, Result (Ok, Err))
 open Std.Encoding.Postcard (PostcardError, encode, decode)
 
 #[derive ("serde::Serialize", "serde::Deserialize")]
 type Packet = { id : U32; label : String }
 
-let round_trip (packet : Packet) : IO<Result<Packet, PostcardError>> =
-  let* encoded = encode packet in
+let round_trip (packet : Packet) : Result<Packet, PostcardError> =
+  let encoded = encode packet in
   match encoded with
   | Ok bytes -> decode bytes
-  | Err error -> pure (Err error)
+  | Err error -> Err error
 ```
 
 Serde helpers use `#[rust ("serde", "...")]`. For example, put
 `#[rust ("serde", "rename = \"packetId\"")]` on a record field to rename it
 in a format with field names. Rust validates the derives and trait bounds
 when running `aremgo check`, `build`, or `test`. Typed decoders produce owned
-values; decoding a value that borrows its input is outside this API.
+values; decoding a value that borrows its input is outside this API. Custom
+Rust implementations of the Serde traits used with in-memory codecs must
+preserve purity. CBOR's file operations return `IO`.
 
 Postcard puts no schema in the message. The sender and receiver must agree on
 the field order, variant order, and types. Its decoder reads one value and can
@@ -229,7 +231,7 @@ let main : IO<Unit> =
 
 ## Cryptography
 
-SHA-2 actions consume `Vec<U8>` and return the raw digest bytes. Use
+SHA-2 functions consume `Vec<U8>` and return the raw digest bytes. Use
 `Std.Encoding.Base64.encode` when a text representation is needed.
 
 Ed25519 imports unencrypted PKCS#8 private keys with `signing_key_from_pem`

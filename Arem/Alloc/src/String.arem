@@ -4,7 +4,7 @@ open Core.Clone (Clone)
 open Core.Cmp.Ord (Ord)
 open Core.Cmp.PartialEq (PartialEq)
 open Core.Cmp.PartialOrd (PartialOrd)
-open Core.IO (IO)
+open Core.IO (IO, unsafe_perform_io)
 open Alloc.List (List)
 open Alloc.Vec (Vec, to_list)
 
@@ -28,6 +28,5 @@ pub let concat (left : String) =
 foreign char_buffer : String -> IO<Vec<Char>> = rust "__arem::chars"
 
 (** Decode a string into a list of its characters, preserving order. *)
-pub let chars (text : String) : IO<List<Char>> =
-  let* buffer = char_buffer text in
-  to_list buffer
+pub let chars (text : String) : List<Char> =
+  to_list (unsafe_perform_io (char_buffer text))

@@ -34,6 +34,12 @@ identifiers, not expressions or macros. Use `Unit` for a nullary Rust function,
 and consuming curry stages where later arguments capture earlier owned ones.
 Rust validates the Rust signature against the declared Arem types.
 
+For a deterministic foreign operation that does not touch external or shared
+state, prefer `pure foreign` when its signature is supported. Otherwise, a pure
+Arem wrapper can run a private foreign action with `unsafe_perform_io`. Alloc
+uses this for native vector operations and limits internal mutation to buffers
+it owns.
+
 Use a module-local `foreign async` declaration for a Rust `async fn` or
 a Rust function returning a future. Write the result of awaiting it as the
 final type. The call must be fully applied inside `await (...)`, which
