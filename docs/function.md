@@ -1,8 +1,8 @@
 # Core.Function
 
-`open Core.Function` provides ordinary source-defined higher-order helpers. It is
-explicitly imported, not added to the default Prelude, and has no compiler-private
-implementation or extra effect privileges.
+`open Core.Function` provides source-defined higher-order helpers without extra
+effect privileges. It is explicitly imported rather than added to the default
+Prelude.
 
 | Binding | Contract |
 | --- | --- |
@@ -64,6 +64,12 @@ the front-end type checker.
 Supplying arguments is strict and left-to-right. Constructing a composition does
 not invoke either callback; applying the completed composition invokes inner
 before outer. Returning or composing IO actions does not execute them.
+
+The executable backend can store a concrete `compose` or `compose_once` with
+two statically known unary source callbacks in an inline closure. This applies
+when the completed composition is called immediately or bound locally and used
+only as a callee. Escaping compositions and polymorphic bindings retain their
+general lowering.
 
 Eligible aliases and partial applications remain let-polymorphic, including when
 exported through another module. For example, `let transformed = compose identity

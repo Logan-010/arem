@@ -43,6 +43,8 @@ pub foreign stdin : Unit -> IO<Stdin> = rust "std::io::stdin"
 pub foreign stdout : Unit -> IO<Stdout> = rust "std::io::stdout"
 pub foreign stderr : Unit -> IO<Stderr> = rust "std::io::stderr"
 
+pub foreign exit : I32 -> IO<Unit> = rust "std::process::exit"
+
 (** Consume an owned readable handle and box it when the action runs. *)
 pub foreign reader<'a : Read + Any> : 'a -> IO<Reader> = rust "__arem::reader"
 (** Consume an owned writable handle and box it when the action runs. *)

@@ -2,6 +2,15 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum SymbolMode<'a> {
+    Value,
+    Applied(&'a [recursion::RecursiveArgument]),
+    Inline,
+    InlineCallbacks(&'a [Span]),
+    PointerReturn,
+}
+
 impl Generator<'_> {
     fn check_native_bounds(
         &self,
@@ -229,6 +238,17 @@ impl Generator<'_> {
         symbol: &Symbol,
         ty: &Type,
     ) -> Result<String, ProjectError> {
+        self.symbol_in_mode(module, span, symbol, ty, SymbolMode::Value)
+    }
+
+    pub(super) fn symbol_in_mode(
+        &mut self,
+        module: &PathBuf,
+        span: Span,
+        symbol: &Symbol,
+        ty: &Type,
+        mode: SymbolMode<'_>,
+    ) -> Result<String, ProjectError> {
         match symbol {
             Symbol::Staged(function) => self.staged_function(function, ty),
             Symbol::Bridge {
@@ -250,7 +270,8 @@ impl Generator<'_> {
                 span,
                 "internal trait capture cannot be used as a value",
             )),
-            Symbol::Value { name, .. } => Ok(self.value_place(name)),
+            Symbol::Value { name, .. } | Symbol::InlineCallable(name) => Ok(self.value_place(name)),
+            Symbol::InlineCallback(name) => Ok(format!("({}).0", self.value_place(name))),
             Symbol::Recursive(function) => {
                 if &function.ty != ty {
                     return Err(self.error(
@@ -259,7 +280,7 @@ impl Generator<'_> {
                         "recursive calls must use the same concrete specialization",
                     ));
                 }
-                Ok(function.construct(self))
+                function.render(self, module, span, mode)
             }
             Symbol::Constructor(name, variant) => {
                 let index = self.type_index(name);
@@ -327,34 +348,7 @@ impl Generator<'_> {
                         "executable specialization nesting limit exceeded",
                     ));
                 }
-                let template = substitute(
-                    &self.checked.modules[&definition.module].binding_types
-                        [&definition.binding.span],
-                    &definition.substitutions,
-                );
-                let mut substitutions = definition.substitutions.clone();
-                if let Some(arguments) =
-                    self.checked.modules[module].monad_call_arguments.get(&span)
-                {
-                    substitutions.extend(
-                        arguments
-                            .iter()
-                            .map(|(id, argument)| (*id, argument.clone())),
-                    );
-                }
-                loop {
-                    let before = substitutions.clone();
-                    let normalized = crate::infer::normalize_type(
-                        &substitute(&template, &substitutions),
-                        &self.checked.entry().traits,
-                        &self.checked.entry().trait_instances,
-                    )
-                    .map_err(|message| self.error(module, span, message))?;
-                    specialize(&normalized, ty, &mut substitutions);
-                    if before == substitutions {
-                        break;
-                    }
-                }
+                let substitutions = self.template_substitutions(module, span, definition, ty)?;
                 let bounds = self.check_native_bounds(
                     &definition.module,
                     definition.binding.span,
@@ -392,7 +386,28 @@ impl Generator<'_> {
                     }
                 }
                 let result = if definition.binding.recursive {
-                    self.recursive_function(definition, &substitutions, ty)
+                    self.recursive_function(definition, &substitutions, ty, mode)
+                } else if matches!(
+                    mode,
+                    SymbolMode::Inline | SymbolMode::InlineCallbacks(_) | SymbolMode::PointerReturn
+                ) {
+                    let (parameters, body) = source_stages(&definition.binding);
+                    let closure_mode = match mode {
+                        SymbolMode::InlineCallbacks(callbacks) => {
+                            expressions::ClosureMode::InlineCallbacks(callbacks)
+                        }
+                        SymbolMode::PointerReturn => expressions::ClosureMode::PointerReturn,
+                        _ => expressions::ClosureMode::InlineLocal,
+                    };
+                    self.closure_with(
+                        &definition.module,
+                        parameters,
+                        body,
+                        &definition.environment,
+                        &substitutions,
+                        ty,
+                        closure_mode,
+                    )
                 } else if definition.binding.parameters.is_empty() {
                     self.expression(
                         &definition.module,
@@ -427,6 +442,40 @@ impl Generator<'_> {
                         format!("{{ {bounds} {captures} {code} }}"),
                     )
                 })
+            }
+        }
+    }
+
+    pub(super) fn template_substitutions(
+        &self,
+        module: &PathBuf,
+        span: Span,
+        definition: &Definition,
+        ty: &Type,
+    ) -> Result<Substitutions, ProjectError> {
+        let template = substitute(
+            &self.checked.modules[&definition.module].binding_types[&definition.binding.span],
+            &definition.substitutions,
+        );
+        let mut substitutions = definition.substitutions.clone();
+        if let Some(arguments) = self.checked.modules[module].monad_call_arguments.get(&span) {
+            substitutions.extend(
+                arguments
+                    .iter()
+                    .map(|(id, argument)| (*id, argument.clone())),
+            );
+        }
+        loop {
+            let before = substitutions.clone();
+            let normalized = crate::infer::normalize_type(
+                &substitute(&template, &substitutions),
+                &self.checked.entry().traits,
+                &self.checked.entry().trait_instances,
+            )
+            .map_err(|message| self.error(module, span, message))?;
+            specialize(&normalized, ty, &mut substitutions);
+            if before == substitutions {
+                return Ok(substitutions);
             }
         }
     }

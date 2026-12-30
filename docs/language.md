@@ -818,23 +818,35 @@ emission, but uses a separate lowering pipeline. The entry module must define an
 - Function definitions are specialized at use sites, including higher-order
   functions, local functions, and polymorphic callable aliases/partial applications. Definition-site
   environments preserve lexical shadowing across modules.
-- `let rec` functions (including function-literal bindings) use concrete typed
-  Rust factory functions. Captured immutable values are passed explicitly; a
-  recursive reference constructs a function with the original captures, without
-  a reference-counting cycle, mutable placeholder, erased value, or interpreter.
+- `let rec` functions use concrete typed Rust functions. Calls that supply all
+  declared parameters to a statically known recursive binding, including calls
+  between mutual-recursion members, do not allocate callable stages. Unary calls
+  pass captures directly; curried calls statically invoke inline Rust closures,
+  running each stage before evaluating the next argument. Concrete local
+  [non-escaping partials](higher-order.md#strict-initialization-not-re-evaluation)
+  can also use inline closures; escaping callable values use the boxed layout.
+  The curried optimization also applies to recursive multi-parameter function literals.
   Local/imported recursion, curried calls, higher-order recursive references,
   and recursive IO-producing functions are supported. Identical recursive
-  specializations share a factory when their definition, concrete type,
+  specializations share generated code when their definition, concrete type,
   substitutions, and capture environment agree. Unused recursive definitions
   need not be lowered, but are still type-checked.
 - Function literals/definitions can be specialized because constructing them does
   not evaluate their bodies. Other strict initializers execute once in the
   specified module/source order, even if their results are unused.
 - `let* value = action in body` is desugared to a call of the selected standard
-  Monad implementation's ordinary generic bind. Lowering specializes that source
-  method body; no hard-coded IO-family registry or runtime IO implementation is
-  used. A locally bound `bind` does not change dispatch. User-defined instances
-  work, but unresolved instance constraints are not generalized.
+  Monad implementation's ordinary generic bind. A locally bound `bind` does
+  not change dispatch. User-defined instances work, but unresolved instance
+  constraints are not generalized. For the bundled `Core.IO` bind, executable
+  lowering stores the continuation inline in the deferred action. A bind
+  supplied directly to `unsafe_perform_io`, or run while executing another
+  bind, sequences its action and continuation without boxing an intermediate
+  action.
+  Concrete local actions built with `pure`, `defer` of a function literal, or
+  a known IO bind can also keep their thunks inline when consumed only by
+  the bundled runner or known IO binds. Construction remains strict and
+  execution consumes the action. Actions used as general values retain the
+  boxed representation.
 - `Core.IO` exports `pure : 'a -> IO<'a>`,
   `bind : IO<'a> -> FnOnce<FnOnce<'a, IO<'b>>, IO<'b>>`, and
   defer and `unsafe_perform_io`. Std.IO provides fallible console output.
@@ -868,10 +880,22 @@ effects, sequencing, action reconstruction, ownership failures, and scopes. Nume
 overflow-check settings independently of optimization, including runtime
 literal-only arithmetic, division traps, and unchanged IEEE floating behavior.
 The initial runtime does not guarantee stack-safe execution of deeply nested binds.
-Recursive calls likewise use the Rust call stack, with no tail-call optimization
-or stack-safety guarantee. Runtime recursion depth is separate from the compiler's
-128-level template-specialization nesting limit. Recursion is monomorphic inside
-its own definition, as in the checker; separate uses may specialize a generalized
+Executable lowering turns eligible direct self-tail calls in native unary
+functions into Rust loop iterations. A scalar or tuple of scalars can carry
+state across iterations. Branches and scalar local bindings can lead to a back
+edge when the replacement argument is scalar and no owned temporaries must stay
+alive across the call. Fully applied curried self-tail calls can also loop when
+all stages are reusable and their distinct, bare parameters have eligible state
+types. The final stage evaluates every replacement argument left to right using
+the current state, then updates the state as a tuple. Partial application keeps
+its ordinary staging. A mutual-recursion group of reusable unary functions with
+the same result type and eligible argument types can use a shared loop. Its state
+tags the next member and carries that member's argument, which can have a different
+type from the other members' arguments. Calls that still need their frames,
+including mutual calls between curried functions, use the Rust stack. Runtime
+recursion depth is separate from the compiler's 128-level template-specialization
+nesting limit. Recursion is monomorphic inside its own definition, as in the
+checker; separate uses may specialize a generalized
 function at different concrete types. Mutual recursion is supported with `let
 rec a ... and b ...` chains, where every member is monomorphic and must be
 annotated with a concrete type (polymorphic mutual members are diagnosed, and

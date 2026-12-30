@@ -5,9 +5,20 @@ where
     action.0(())
 }
 
+pub fn then_run<A, B>(action: IO<impl FnOnce(()) -> A>, continuation: impl FnOnce(A) -> B) -> B {
+    continuation(run(action))
+}
+
+pub fn bind_inline<A, B>(
+    action: IO<impl FnOnce(()) -> A>,
+    continuation: impl FnOnce(A) -> B,
+) -> IO<impl FnOnce(()) -> B> {
+    IO(move |()| then_run(action, continuation))
+}
+
 pub fn bind_run<'env, A: 'env, B: 'env>(
-    action: IO<Once<'env, (), A>>,
-    continuation: Once<'env, A, B>,
+    action: IO<impl FnOnce(()) -> A + 'env>,
+    continuation: impl FnOnce(A) -> B + 'env,
 ) -> IO<Once<'env, (), B>> {
-    IO(::alloc::boxed::Box::new(move |()| continuation(run(action))))
+    IO(::alloc::boxed::Box::new(move |()| then_run(action, continuation)))
 }

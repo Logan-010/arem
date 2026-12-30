@@ -815,6 +815,32 @@ does not enable no_std executable emission.
 - [x] Add compiled regression tests for recursion, captures, IO, shadowing, and diagnostics.
 - [x] Document remaining stack/specialization limits and run workspace validation
   (244 tests and strict Clippy pass; existing workspace formatting differences remain).
+- [x] Skip callable allocation at statically known unary recursive calls in
+  executables, including mutual recursion; verify with a counting allocator.
+- [x] Remove staging allocations at statically known, fully saturated curried
+  recursive calls; verify allocation counts, argument order, and partial reuse.
+- [x] Lower eligible unary self-tail calls with scalar or tuple state to
+  constant-stack loops; verify deep recursion with a small stack and allocation counter.
+- [x] Lower eligible unary mutual tail calls to a shared state machine; verify
+  deep transitions between different argument types on a small stack with no
+  heap allocations.
+- [x] Lower eligible fully applied curried self-tail calls to tuple-state
+  loops; verify bounded stack, zero allocations, and argument evaluation order.
+- [ ] Extend mutual tail-call lowering to eligible curried groups.
+- [x] Store concrete local partial applications inline when all uses directly
+  supply the remaining arguments; verify allocation counts, argument order, and reuse.
+- [x] Pass known unary callbacks as concrete Rust closures at eligible
+  higher-order calls; verify zero allocations, invocation order, and reuse.
+- [x] Keep callbacks inline through statically known forwarding chains;
+  verify no boxing or allocations and preserve move semantics.
+- [x] Keep hosted `Core.IO` bind continuations inline and run immediately
+  consumed binds without boxing an intermediate action.
+- [x] Keep known non-escaping `Core.Function` compositions inline; verify
+  zero allocations, no boxed stages, and inner-before-outer execution.
+- [x] Store concrete local IO thunks inline for known consumers; verify
+  zero allocations, deferred execution, and effect order.
+- [x] Use function pointers for eligible captureless local callable storage and
+  known returns; verify runtime selection, reuse, and zero allocations.
 
 ### Algebraic types and exhaustive matching
 

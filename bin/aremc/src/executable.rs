@@ -19,12 +19,16 @@ use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, MatchArm,
 mod asynchronous;
 mod bindings;
 mod bridges;
+mod callbacks;
 mod expressions;
 mod helpers;
 mod higher_order;
+mod io;
 mod origins;
 mod outlives;
+mod partials;
 mod patterns;
+mod pointers;
 mod records;
 mod types;
 use higher_order::StagedFunction;
@@ -36,6 +40,8 @@ use recursion::{RecursiveFunction, SpecializationKey};
 #[derive(Clone)]
 enum Symbol {
     Staged(Rc<StagedFunction>),
+    InlineCallable(String),
+    InlineCallback(String),
     Value {
         name: String,
         ty: Type,
@@ -484,7 +490,9 @@ fn emit(
         .into_values()
         .collect::<String>();
     let mut rust = format!(
-        "#[allow(dead_code)] mod __arem {{\npub type Function<'env, A, B> = ::alloc::boxed::Box<dyn Fn(A) -> B + 'env>;\npub type Once<'env, A, B> = ::alloc::boxed::Box<dyn FnOnce(A) -> B + 'env>;\n{}\n{}\n{}\n}}\n#[allow(dead_code)] struct __AremOnce;\n",
+        "#[allow(dead_code)] mod __arem {{\npub type Function<'env, A, B> = ::alloc::boxed::Box<dyn Fn(A) -> B + 'env>;\npub type Once<'env, A, B> = ::alloc::boxed::Box<dyn FnOnce(A) -> B + 'env>;\npub struct InlineCallback<F>(pub F);\npub fn apply_inline<A, B>(f: impl FnOnce(A) -> B, a: A) -> B {{ f(a) }}\npub fn reusable_inline<A, B, F: Fn(A) -> B>(f: F) -> F {{ f }}\n{}\n{}\n{}\n{}\n{}\n}}\n#[allow(dead_code)] struct __AremOnce;\n",
+        include_str!("callable_stages.rs.txt"),
+        include_str!("callable_composition.rs.txt"),
         include_str!("io_type.rs.txt"),
         include_str!("io_executable.rs.txt"),
         include_str!("io_runtime.rs.txt")

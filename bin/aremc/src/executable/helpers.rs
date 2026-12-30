@@ -2,11 +2,26 @@
 
 use super::*;
 pub(super) fn function_expression(expression: &Expr) -> bool {
+    function_literal(expression).is_some()
+}
+
+pub(super) fn function_literal(expression: &Expr) -> Option<(&[Pattern], &Expr)> {
     match &expression.kind {
-        ExprKind::Function { .. } => true,
-        ExprKind::Annotated { expression, .. } => function_expression(expression),
-        _ => false,
+        ExprKind::Function {
+            parameters, body, ..
+        } => Some((parameters, body)),
+        ExprKind::Annotated { expression, .. } => function_literal(expression),
+        _ => None,
     }
+}
+
+pub(super) fn source_stages(binding: &Binding) -> (&[Pattern], &Expr) {
+    if binding.parameters.is_empty()
+        && let Some(literal) = function_literal(&binding.value)
+    {
+        return literal;
+    }
+    (&binding.parameters, &binding.value)
 }
 
 // Conservatively retain names mentioned by a definition, rather than every

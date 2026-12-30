@@ -278,10 +278,40 @@ fn passing_a_polymorphic_consuming_callable_moves_its_ownership() {
 
 #[test]
 fn reusable_curried_stages_do_not_implicitly_clone_owned_arguments() {
-    let output = Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet choose first second = first\nlet saved = choose (String.from \"owned\")\nlet main = print_line (saved true)").compile();
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("cannot move"), "{stderr}");
+    for source in [
+        "open Alloc.String (from)\nopen Core.IO\nlet choose first second = first\nlet saved = choose (String.from \"owned\")\nlet main = print_line (saved true)",
+        "open Alloc.String (from)\nopen Core.IO\nlet rec choose first second = if second then first else choose first true\nlet main = print_line (choose (String.from \"owned\") false)",
+        "open Alloc.String (from)\nopen Core.IO\nlet choose first second = first\nlet main = let saved : Bool -> String = choose (String.from \"owned\") in print_line (saved true)",
+    ] {
+        let output = Fixture::new(source).compile();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("cannot move") || stderr.contains("E0525"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn local_partial_can_escape_as_a_boxed_callback() {
+    Fixture::new(
+        r#"
+open Alloc.String (from)
+open Core.IO
+open Core.Function (compose)
+let add first second = first + second
+let apply (f : I32 -> I32) n = f n
+let make (n : I32) : I32 -> I32 = let partial : I32 -> I32 = add n in partial
+let compose_and_return (offset : I32) : I32 -> I32 =
+  let composed : I32 -> I32 = compose (fun n -> n + offset) (fun n -> n * 2) in composed
+let main =
+  let partial : I32 -> I32 = add 40 in
+  if apply partial 2 = 42 && apply (make 39) 3 = 42 && apply (compose_and_return 2) 20 = 42
+    then print_line (String.from "escaped partial") else pure ()
+"#,
+    )
+    .stdout("escaped partial\n");
 }
 
 #[test]
@@ -458,10 +488,12 @@ fn core_function_partial_initialization_preserves_callback_effect_order() {
 }
 
 #[test]
-fn core_function_once_partials_cannot_be_consumed_twice() {
+fn consuming_partials_cannot_be_consumed_twice() {
     for source in [
         "open Core.IO\nopen Core.Function\nlet saved = constant 42i32\nlet first = saved true\nlet second = saved ()\nlet main = pure ()",
         "open Core.IO\nopen Core.Function\nlet partial = compose identity\nlet first = partial identity\nlet second = partial identity\nlet main = if first true && second true then pure () else pure ()",
+        "open Core.IO\nlet rec repeat = fun once (value : I32) n -> if n = 0 then value else repeat value (n - 1)\nlet main = let saved : FnOnce<I32, I32> = repeat 42 in let first = saved 1 in let second = saved 2 in pure ()",
+        "open Core.IO\nopen Core.Function (compose_once)\nlet main = let saved : FnOnce<I32, I32> = compose_once (fun once n -> n + 1) (fun once n -> n * 2) in let first = saved 1 in let second = saved 2 in pure ()",
     ] {
         let output = Fixture::new(source).compile();
         assert!(!output.status.success());
@@ -471,6 +503,56 @@ fn core_function_once_partials_cannot_be_consumed_twice() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+#[test]
+fn inline_captureless_consuming_callback_cannot_be_called_twice() {
+    let output = Fixture::new(
+        r#"
+open Core.IO
+let twice (callback : FnOnce<I32, I32>) = callback 1 + callback 2
+let result = twice (fun once n -> n + 1)
+let main = pure ()
+"#,
+    )
+    .compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("moved"), "{stderr}");
+}
+
+#[test]
+fn forwarding_a_reusable_callback_still_moves_it() {
+    let output = Fixture::new(
+        r#"
+open Core.IO
+let invoke value callback = callback value
+let twice callback = invoke 1 callback + invoke 2 callback
+let result = twice (fun n -> n + 1)
+let main = pure ()
+"#,
+    )
+    .compile();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("moved"), "{stderr}");
+}
+
+#[test]
+fn shadowed_forwarding_target_keeps_the_boxed_callback_path() {
+    Fixture::new(
+        r#"
+open Alloc.String (from)
+open Core.IO
+let invoke callback = callback 0i32
+let outer callback =
+  let invoke argument = argument in
+  let saved = invoke callback in saved 40i32
+let main =
+  if outer (fun n -> n + 2) = 42 then print_line (String.from "shadowed") else pure ()
+"#,
+    )
+    .stdout("shadowed\n");
 }
 
 #[test]

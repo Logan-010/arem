@@ -196,6 +196,636 @@ fn public_open_reexport_chains_execute_end_to_end() {
 }
 
 #[test]
+fn direct_unary_recursion_with_captures_does_not_allocate() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+let offset = 2i32
+let rec sum n = if n = 0 then offset else n + sum (n - 1)
+let rec even n = if n = 0 then offset else odd (n - 1)
+and odd n = if n = 0 then 0 else even (n - 1)
+let answer = (check (sum 10 + even 12) 59 : Unit)
+let main = pure ()
+"#,
+    );
+    assert_no_allocations(&mut fixture, "");
+}
+
+#[test]
+fn saturated_curried_recursion_does_not_allocate() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+type Token = Token of I32
+let offset = 2i32
+let rec sum n total bias =
+  if n = 0 then total + bias + offset else sum (n - 1) (total + n) bias
+let rec even (n, carry) (token : Token) =
+  if n = 0 then match token with | Token value -> value + carry + offset
+  else odd (n - 1, carry + 1) token
+and odd (n, carry) (token : Token) =
+  if n = 0 then 0 else even (n - 1, carry + 1) token
+let rec inspect = fun once (token : Token) n ->
+  match &token with
+  | Token value -> if n = 0 then *value else inspect (Token (1 + *value)) (n - 1)
+let total = (check ((sum 10 : I32 -> I32 -> I32) 0 1) 58 : Unit)
+let parity = (check (even (12, 0) (Token 7)) 21 : Unit)
+let owned = (check (inspect (Token 31) 11) 42 : Unit)
+let main = pure ()
+"#,
+    );
+    assert_no_allocations(&mut fixture, "");
+}
+
+#[test]
+fn deep_self_tail_recursion_uses_constant_stack_without_allocations() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+let offset = 2i32
+let rec count (remaining, total) =
+  match remaining with
+  | 0 -> total + offset
+  | n ->
+    let next = total + 1 in
+    if n > 0 then count (n - 1, next) else count (n + 1, next)
+let positive = (check (count (1000000, 0)) 1000002 : Unit)
+let negative = (check (count (-1000000, 0)) 1000002 : Unit)
+let main = pure ()
+"#,
+    );
+    assert_no_allocations(&mut fixture, "");
+}
+
+#[test]
+fn curried_self_tail_calls_use_bounded_stack_and_evaluate_arguments_in_order() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+foreign mark_left : Unit -> IO<Unit> = rust "crate::mark_left"
+foreign mark_right : Unit -> IO<Unit> = rust "crate::mark_right"
+foreign finish : Unit -> IO<Unit> = rust "crate::finish"
+let offset = 1i64
+let rec walk (count : I64) (total : I64) =
+  if count = 0 then total + offset else
+    walk
+      (let left = unsafe_perform_io (mark_left ()) in count - 1)
+      (let right = unsafe_perform_io (mark_right ()) in total + count)
+let sum = (check (walk 1000000 0) 500000500001i64 : Unit)
+let main =
+  let partial : I64 -> I64 = walk 2 in
+  let first = (check (partial 0) 4i64 : Unit) in
+  let second = (check (partial 1) 5i64 : Unit) in
+  finish ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert!(rust.contains("continue;"));
+    assert_no_allocations(
+        &mut fixture,
+        r#"
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+static PHASE: AtomicU32 = AtomicU32::new(0);
+
+fn mark_left() { assert_eq!(PHASE.fetch_add(1, Relaxed) % 2, 0); }
+fn mark_right() { assert_eq!(PHASE.fetch_add(1, Relaxed) % 2, 1); }
+fn finish() { assert_eq!(PHASE.load(Relaxed), 2_000_008); }
+"#,
+    );
+}
+
+#[test]
+fn deep_mutual_tail_recursion_uses_constant_stack_without_allocations() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+type Offset = { value: I32 }
+let offset = { value = 7 }
+let rec left (remaining, bonus) =
+  if remaining = 0 then offset.value + bonus else right (remaining - 1)
+and right (remaining : I32) =
+  match remaining with
+  | 0 -> offset.value + 2
+  | n -> left (n - 1, 1)
+let from_left = (check (left (1000000, 3)) 8 : Unit)
+let from_right = (check (right 1000000) 9 : Unit)
+let main = pure ()
+"#,
+    );
+    assert_no_allocations(&mut fixture, "");
+}
+
+#[test]
+fn local_partials_are_inline_and_evaluate_arguments_once_in_source_order() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+foreign begin : Unit -> IO<I32> = rust "crate::begin"
+foreign supply : Unit -> IO<I32> = rust "crate::supply"
+foreign between : Unit -> IO<Unit> = rust "crate::between"
+foreign first_use : Unit -> IO<I32> = rust "crate::first_use"
+foreign second_use : Unit -> IO<I32> = rust "crate::second_use"
+let add first second third fourth = first + second + third + fourth
+let rec repeat value n =
+  if n = 0 then value else
+    let next : I32 -> I32 = repeat value in next (n - 1)
+let rec consume = fun once (value : I32) n ->
+  if n = 0 then value else consume value (n - 1)
+let main =
+  let saved : I32 -> I32 -> I32 = add (unsafe_perform_io (begin ())) (unsafe_perform_io (supply ())) in
+  let checkpoint = unsafe_perform_io (between ()) in
+  let first = (check (saved (unsafe_perform_io (first_use ())) 1) 42 : Unit) in
+  let second = (check (saved (unsafe_perform_io (second_use ())) 2) 46 : Unit) in
+  let recursive : I32 -> I32 = repeat 42 in
+  let consuming : FnOnce<I32, I32> = consume 42 in
+  let repeated = (check (recursive 3 + recursive 5) 84 : Unit) in
+  let consumed = (check (consuming 3) 42 : Unit) in
+  pure ()
+"#,
+    );
+    assert_no_allocations(
+        &mut fixture,
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static PHASE: AtomicU8 = AtomicU8::new(0);
+
+fn begin() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 0); 10 }
+fn supply() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 1); 11 }
+fn between() { assert_eq!(PHASE.fetch_add(1, Relaxed), 2); }
+fn first_use() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 3); 20 }
+fn second_use() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 4); 23 }
+"#,
+    );
+}
+
+#[test]
+fn known_captureless_callbacks_use_concrete_types_without_allocating() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+open Core.Function (apply)
+foreign pure macro check = rust "crate::check"
+let inc n = n + 1
+let dec = fun n -> n - 1
+let twice callback value = callback (callback value)
+let chain first second value = second (first value)
+let run_once (callback : FnOnce<I32, I32>) = callback 40
+let single = (check (apply inc 41) 42 : Unit)
+let reused = (check (twice inc 40) 42 : Unit)
+let distinct = (check (chain dec (fun n -> n * 2) 22) 42 : Unit)
+let captured = let offset = 2i32 in (check (twice (fun n -> n + offset) 38) 42 : Unit)
+let consumed = (check (run_once (fun once n -> n + 2)) 42 : Unit)
+let main = pure ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    // The callback parameters use inferred Rust types, not boxed callable types.
+    assert_eq!(rust.matches(": __arem::InlineCallback<_>|").count(), 6);
+    assert_no_allocations(&mut fixture, "");
+}
+
+#[test]
+fn captureless_functions_use_pointers_at_local_storage_and_known_returns() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+foreign select : Unit -> IO<Bool> = rust "crate::select"
+foreign finish : Unit -> IO<Unit> = rust "crate::finish"
+let inc (n : I32) = n + 1
+let choose (up : Bool) : I32 -> I32 =
+  match up with
+  | true -> inc
+  | false -> fun (n : I32) -> n - 1
+let main =
+  let stored : I32 -> I32 =
+    if unsafe_perform_io (select ()) then (fun n -> n * 2) else inc in
+  let first = (check (stored 21) 42 : Unit) in
+  let reused = (check (stored 22) 44 : Unit) in
+  let returned : I32 -> I32 = choose false in
+  let second = (check (returned 43) 42 : Unit) in
+  let direct = (check (choose true 41) 42 : Unit) in
+  finish ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert!(rust.contains(": fn(i32) -> i32"));
+    assert!(rust.contains("| -> fn(i32) -> i32"));
+    assert!(!rust.contains("__arem::Function<'_, i32, i32>"));
+    assert_no_allocations(
+        &mut fixture,
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static SELECTIONS: AtomicU8 = AtomicU8::new(0);
+
+fn select() -> bool { assert_eq!(SELECTIONS.fetch_add(1, Relaxed), 0); true }
+fn finish() { assert_eq!(SELECTIONS.load(Relaxed), 1); }
+"#,
+    );
+}
+
+#[test]
+fn a_capturing_function_return_retains_its_boxed_layout() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+let choose (offset : I32) : I32 -> I32 =
+  if offset = 0 then (fun n -> n) else (fun n -> n + offset)
+let main =
+  let saved : I32 -> I32 = choose 2 in
+  let result = (check (saved 40) 42 : Unit) in
+  pure ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert!(rust.contains("__arem::Function<'_, i32, i32>"));
+    assert_allocations(&mut fixture, 1, "");
+}
+
+#[test]
+fn callbacks_stay_inline_when_forwarded_through_known_functions() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+let invoke value callback = callback value + callback (value + 1)
+let middle value callback =
+  let next = value + 1 in invoke next callback
+let outer value callback = middle (value + 1) callback
+let consume (callback : FnOnce<I32, I32>) = callback 40
+let relay callback = consume callback
+let result =
+  let offset = 2i32 in (check (outer 17 (fun n -> n + offset)) 43 : Unit)
+let consumed = (check (relay (fun once n -> n + 2)) 42 : Unit)
+let main = pure ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert_eq!(rust.matches(": __arem::InlineCallback<_>|").count(), 5);
+    // No callable on this fixture's forwarding path needs a boxed layout.
+    assert!(!rust.contains("__arem::Function<'_, i32, i32>"));
+    assert!(!rust.contains("__arem::Once<'_, i32, i32>"));
+    assert_no_allocations(&mut fixture, "");
+}
+
+#[test]
+fn immediately_run_io_binds_sequence_without_allocating() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+foreign first : Unit -> IO<I32> = rust "crate::first"
+foreign second : Unit -> IO<I32> = rust "crate::second"
+foreign finish : Unit -> IO<Unit> = rust "crate::finish"
+let offset = 7i32
+let result = unsafe_perform_io (
+  let* a = first () in
+  let* b = second () in
+  let checked = (check (a + b + offset) 42 : Unit) in
+  finish ())
+let main = pure ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert_eq!(rust.matches("__arem::then_run(").count(), 2);
+    assert!(!rust.contains("__arem::bind_run("));
+    assert_no_allocations(
+        &mut fixture,
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static PHASE: AtomicU8 = AtomicU8::new(0);
+
+fn first() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 0); 15 }
+fn second() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 1); 20 }
+fn finish() { assert_eq!(PHASE.fetch_add(1, Relaxed), 2); }
+"#,
+    );
+}
+
+#[test]
+fn stored_io_bind_allocates_only_its_outer_action_and_stays_deferred() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+foreign first : Unit -> IO<I32> = rust "crate::first"
+foreign second : Unit -> IO<I32> = rust "crate::second"
+foreign pending : Unit -> IO<Unit> = rust "crate::pending"
+let offset = 7i32
+let action =
+  let* a = first () in
+  let* b = second () in
+  let checked = (check (a + b + offset) 42 : Unit) in
+  pure ()
+let before_run = unsafe_perform_io (pending ())
+let main = action
+"#,
+    );
+    assert_allocations(
+        &mut fixture,
+        1,
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static PHASE: AtomicU8 = AtomicU8::new(0);
+
+fn pending() { assert_eq!(PHASE.fetch_add(1, Relaxed), 0); }
+fn first() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 1); 15 }
+fn second() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 2); 20 }
+"#,
+    );
+}
+
+#[test]
+fn local_io_actions_stay_inline_and_run_only_when_consumed() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+foreign prepare : Unit -> IO<I32> = rust "crate::prepare"
+foreign pending : Unit -> IO<Unit> = rust "crate::pending"
+foreign first : Unit -> IO<I32> = rust "crate::first"
+foreign second : Unit -> IO<I32> = rust "crate::second"
+foreign between : Unit -> IO<Unit> = rust "crate::between"
+foreign finish : Unit -> IO<Unit> = rust "crate::finish"
+let main =
+  let offset = 2i32 in
+  let seed = pure (unsafe_perform_io (prepare ())) in
+  let action =
+    let* a = seed in
+    let* b = first () in
+    pure (a + b + offset)
+  in
+  let before_a = unsafe_perform_io (pending ()) in
+  let result_a = (check (unsafe_perform_io action) 42 : Unit) in
+  let thunk = defer (fun once _ ->
+    let n = unsafe_perform_io (second ()) in n + offset) in
+  let before_b = unsafe_perform_io (between ()) in
+  let result_b = (check (unsafe_perform_io (let* n = thunk in pure n)) 42 : Unit) in
+  finish ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert_eq!(rust.matches("__arem::bind_inline(").count(), 1);
+    assert!(!rust.contains("__arem::bind_run("));
+    assert_no_allocations(
+        &mut fixture,
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static PHASE: AtomicU8 = AtomicU8::new(0);
+
+fn prepare() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 0); 10 }
+fn pending() { assert_eq!(PHASE.fetch_add(1, Relaxed), 1); }
+fn first() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 2); 30 }
+fn between() { assert_eq!(PHASE.fetch_add(1, Relaxed), 3); }
+fn second() -> i32 { assert_eq!(PHASE.fetch_add(1, Relaxed), 4); 40 }
+fn finish() { assert_eq!(PHASE.load(Relaxed), 5); }
+"#,
+    );
+}
+
+#[test]
+fn an_escaping_local_io_action_keeps_the_boxed_layout() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign pure macro check = rust "crate::check"
+let make (value : I32) : IO<I32> =
+  let action = pure value in action
+let result = (check (unsafe_perform_io (make 42)) 42 : Unit)
+let main = pure ()
+"#,
+    );
+    assert_allocations(&mut fixture, 1, "");
+}
+
+#[test]
+fn known_local_compositions_run_inner_first_without_allocating_or_boxing() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+open Core.Function (compose, compose_once)
+foreign pure macro check = rust "crate::check"
+foreign constructed : Unit -> IO<Unit> = rust "crate::constructed"
+foreign inner_mark : Unit -> IO<Unit> = rust "crate::inner_mark"
+foreign outer_mark : Unit -> IO<Unit> = rust "crate::outer_mark"
+foreign finished : Unit -> IO<Unit> = rust "crate::finished"
+let double n = n * 2
+let main =
+  let offset = 2i32 in
+  let saved : I32 -> I32 =
+    compose
+      (fun n -> let event = unsafe_perform_io (outer_mark ()) in n + offset)
+      (fun n -> let event = unsafe_perform_io (inner_mark ()) in n * 2) in
+  let ready = unsafe_perform_io (constructed ()) in
+  let first = (check (saved 20) 42 : Unit) in
+  let second = (check (saved 21) 44 : Unit) in
+  let consuming : FnOnce<I32, I32> =
+    compose_once
+      (fun once n -> let event = unsafe_perform_io (outer_mark ()) in n + offset)
+      (fun once n -> let event = unsafe_perform_io (inner_mark ()) in n * 2) in
+  let consumed = (check (consuming 20) 42 : Unit) in
+  let direct = (check (compose (fun n -> n + offset) double 20) 42 : Unit) in
+  finished ()
+"#,
+    );
+    let rust = fixture.emit().unwrap();
+    assert_eq!(rust.matches("__arem::compose(").count(), 2);
+    assert_eq!(rust.matches("__arem::compose_once(").count(), 1);
+    assert!(!rust.contains("__arem::Function<'_, i32, i32>"));
+    assert!(!rust.contains("__arem::Once<'_, i32, i32>"));
+    assert_no_allocations(
+        &mut fixture,
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static PHASE: AtomicU8 = AtomicU8::new(0);
+
+fn constructed() { assert_eq!(PHASE.fetch_add(1, Relaxed), 0); }
+fn inner_mark() { assert_eq!(PHASE.fetch_add(1, Relaxed) % 2, 1); }
+fn outer_mark() { assert_eq!(PHASE.fetch_add(1, Relaxed) % 2, 0); }
+fn finished() { assert_eq!(PHASE.load(Relaxed), 7); }
+"#,
+    );
+}
+
+#[test]
+fn tail_calls_keep_frames_with_drop_values() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign type Token = rust "crate::Token"
+foreign track : I32 -> IO<Token> = rust "crate::track"
+foreign pure macro done = rust "crate::done"
+let rec descend n =
+  if n = 0 then () else
+    let held = unsafe_perform_io (track n) in descend (n - 1)
+let rec forward n =
+  if n = 0 then () else
+    let held = unsafe_perform_io (track n) in bounce (n - 1)
+and bounce n = forward n
+let rec accumulate n total =
+  if n = 0 then total else
+    let held = unsafe_perform_io (track n) in accumulate (n - 1) (total + 1)
+let result = descend 3
+let checked = (done : Unit)
+let start : I32 -> Unit = if true then forward else bounce
+let second = start 3
+let checked_again = (done : Unit)
+let third = accumulate 3 0
+let checked_curried = (done : Unit)
+let main = pure ()
+"#,
+    );
+    let mut rust = fixture.emit().unwrap();
+    rust.push_str(
+        r#"
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+static NEXT_DROP: AtomicI32 = AtomicI32::new(1);
+
+struct Token(i32);
+impl Drop for Token {
+    fn drop(&mut self) { assert_eq!(self.0, NEXT_DROP.fetch_add(1, Relaxed)); }
+}
+
+fn track(n: i32) -> Token { Token(n) }
+
+#[macro_export]
+macro_rules! done {
+    () => { assert_eq!(NEXT_DROP.swap(1, Relaxed), 4) };
+}
+"#,
+    );
+    let output = Command::new(fixture.compile_rust(&rust)).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn assert_no_allocations(fixture: &mut Fixture, support: &str) {
+    assert_allocations(fixture, 0, support);
+}
+
+fn assert_allocations(fixture: &mut Fixture, expected: usize, support: &str) {
+    let mut rust = fixture
+        .emit()
+        .unwrap()
+        .replacen("fn main() {", "fn arem_main() {", 1);
+    rust.push_str(
+        r#"
+#[macro_export]
+macro_rules! check {
+    ($value:expr, $expected:expr) => { assert_eq!($value, $expected) };
+}
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct CountingAllocator;
+thread_local! {
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+fn main() {
+    std::thread::Builder::new().stack_size(64 * 1024).spawn(|| {
+        let before = ALLOCATIONS.get();
+        arem_main();
+        assert_eq!(ALLOCATIONS.get() - before, EXPECTED_ALLOCATIONS);
+    }).unwrap().join().unwrap();
+}
+"#,
+    );
+    rust.push_str(&format!(
+        "const EXPECTED_ALLOCATIONS: usize = {expected};\n"
+    ));
+    rust.push_str(support);
+    let output = Command::new(fixture.compile_rust(&rust)).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn recursive_curry_stages_run_before_the_next_argument_and_partials_remain_reusable() {
+    let mut fixture = Fixture::new(
+        r#"
+open Core.IO
+foreign type Token = rust "crate::Token"
+foreign first : Unit -> IO<Token> = rust "crate::first"
+foreign next : Unit -> IO<I32> = rust "crate::next"
+foreign pure macro check = rust "crate::check"
+let rec repeat (_ : Token) n =
+  if n = 0 then 42 else repeat (unsafe_perform_io (first ())) (n - 1)
+let rec borrowed n (_ : &Token) =
+  if n = 0 then 42 else borrowed (n - 1) &(unsafe_perform_io (first ()))
+let full = (check (repeat (unsafe_perform_io (first ())) (unsafe_perform_io (next ()))) : Unit)
+let borrowed_full = (check (borrowed 0 &(unsafe_perform_io (first ()))) : Unit)
+let after_borrow = unsafe_perform_io (next ())
+let partial : I32 -> I32 = repeat (unsafe_perform_io (first ()))
+let initial = (check (partial (unsafe_perform_io (next ()))) : Unit)
+let again = (check (partial 0) : Unit)
+let main = pure ()
+"#,
+    );
+    let mut rust = fixture.emit().unwrap();
+    rust.push_str(
+        r#"
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+static STAGE: AtomicU8 = AtomicU8::new(0);
+
+struct Token;
+impl Drop for Token {
+    fn drop(&mut self) { assert_eq!(STAGE.swap(2, Relaxed), 1); }
+}
+
+fn first() -> Token {
+    assert_eq!(STAGE.swap(1, Relaxed), 0);
+    Token
+}
+
+fn next() -> i32 {
+    assert_eq!(STAGE.swap(0, Relaxed), 2);
+    0
+}
+
+#[macro_export]
+macro_rules! check {
+    ($value:expr) => { assert_eq!($value, 42) };
+}
+"#,
+    );
+    let output = Command::new(fixture.compile_rust(&rust)).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn recursive_arithmetic_and_curried_partial_applications_execute() {
     Fixture::new(r#"
 open Alloc.String (from)

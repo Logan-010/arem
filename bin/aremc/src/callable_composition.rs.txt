@@ -1,0 +1,10 @@
+pub fn compose<A, B, C>(outer: impl Fn(B) -> C, inner: impl Fn(A) -> B) -> impl Fn(A) -> C {
+    move |value| outer(inner(value))
+}
+
+pub fn compose_once<A, B, C>(
+    outer: impl FnOnce(B) -> C,
+    inner: impl FnOnce(A) -> B,
+) -> impl FnOnce(A) -> C {
+    move |value| outer(inner(value))
+}

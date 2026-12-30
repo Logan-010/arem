@@ -7,6 +7,7 @@ use crate::syntax::{MatchArm, PatternLiteral};
 type BoxPatterns = Vec<(String, CheckedPattern)>;
 
 impl Generator<'_> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn match_expression(
         &mut self,
         module: &PathBuf,
@@ -15,8 +16,40 @@ impl Generator<'_> {
         environment: &Environment,
         substitutions: &Substitutions,
         run_action: bool,
+        tail: Option<&mut recursion::TailLoop<'_>>,
     ) -> Result<String, ProjectError> {
-        let borrowed = matches!(self.ty(module, value.span, substitutions), Type::Named { name, .. } if name == "@ref");
+        let mut tail =
+            tail.filter(|_| recursion::tail_scalar(&self.ty(module, value.span, substitutions)));
+        self.match_expression_with(
+            module,
+            value,
+            arms,
+            environment,
+            substitutions,
+            |generator, body, local| {
+                generator.expression_in_position(
+                    module,
+                    body,
+                    local,
+                    substitutions,
+                    run_action,
+                    tail.as_deref_mut(),
+                )
+            },
+        )
+    }
+
+    pub(super) fn match_expression_with(
+        &mut self,
+        module: &PathBuf,
+        value: &Expr,
+        arms: &[MatchArm],
+        environment: &Environment,
+        substitutions: &Substitutions,
+        mut render_body: impl FnMut(&mut Self, &Expr, &Environment) -> Result<String, ProjectError>,
+    ) -> Result<String, ProjectError> {
+        let ty = self.ty(module, value.span, substitutions);
+        let borrowed = matches!(&ty, Type::Named { name, .. } if name == "@ref");
         let value = self.expression(module, value, environment, substitutions)?;
         let subject = self.fresh();
         let result = self.fresh();
@@ -64,15 +97,7 @@ impl Generator<'_> {
                     substitutions,
                     &used,
                     borrowed,
-                    |generator, local| {
-                        generator.expression_with(
-                            module,
-                            &arm.body,
-                            local,
-                            substitutions,
-                            run_action,
-                        )
-                    },
+                    |generator, local| render_body(generator, &arm.body, local),
                 )?;
                 branches.push_str(&format!("{pattern}{guard} => {{ {body} }},"));
             }

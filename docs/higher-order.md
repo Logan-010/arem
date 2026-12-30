@@ -89,6 +89,30 @@ Owned partial-application arguments are captured at initialization, not copied
 or deferred until the first call. Lexically shadowed names are not captured just
 because their spelling appears in a nested function or match pattern.
 
+The executable backend can store a concrete local partial inline when its
+callee is a known source function and the local is used only by name with all
+remaining declared arguments. This does not defer or replay any supplied
+argument. Returning the partial, passing it as a callback, or capturing it in
+another callable uses the general boxed representation.
+
+At a fully applied call to a known nonrecursive source function, the executable
+backend can also specialize a directly called callback parameter to the
+concrete Rust closure type of a named unary function or unary lambda. This
+passes captureless callbacks without boxing and can keep captures inline too.
+The callback can also stay inline through fully applied calls to other known
+nonrecursive functions when each use in the chain calls it or forwards it to
+another eligible parameter. Forwarding transfers ownership even when the
+underlying Rust closure is copyable. Callback parameters that are stored,
+returned, or passed through an unproven call retain the boxed convention.
+
+For a concrete reusable unary callable with scalar or scalar-tuple inputs and
+outputs, the executable backend can use a Rust `fn` pointer when the callable
+body is proven captureless. Local storage used only to call the pointer and
+returns from known, fully applied factories can use this representation,
+including selection by `if` or `match`. Selection occurs once. A factory
+result must still be consumed as a known callee; capturing and consuming
+callable values retain their existing representations.
+
 ## Explicit ownership of curry stages
 
 Ordinary arrows and `fun` promise reusable `Fn`; `FnOnce` and `fun once` consume.

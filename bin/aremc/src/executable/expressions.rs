@@ -2,6 +2,45 @@
 
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum ClosureMode<'a> {
+    Boxed,
+    RunAction,
+    Inline,
+    InlineTail(&'a recursion::RecursiveFunction, &'a [String]),
+    InlineAction,
+    InlineLocal,
+    InlineCallbacks(&'a [Span]),
+    PointerReturn,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IoPosition {
+    Boxed,
+    Inline,
+    Run,
+}
+
+pub(super) fn borrowed_application_operand(argument: &Expr) -> Option<&Expr> {
+    match &argument.kind {
+        ExprKind::Unary { operator, operand }
+            if operator == "&"
+                && matches!(
+                    operand.kind,
+                    ExprKind::Apply { .. }
+                        | ExprKind::Record { .. }
+                        | ExprKind::Tuple(_)
+                        | ExprKind::If { .. }
+                        | ExprKind::Let { .. }
+                        | ExprKind::Match { .. }
+                ) =>
+        {
+            Some(operand)
+        }
+        _ => None,
+    }
+}
+
 impl Generator<'_> {
     pub(super) fn fresh(&mut self) -> String {
         let name = format!("__value_{}", self.next);
@@ -30,12 +69,12 @@ impl Generator<'_> {
             environment,
             substitutions,
             ty,
-            false,
+            ClosureMode::Boxed,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn closure_with(
+    pub(super) fn closure_with(
         &mut self,
         module: &PathBuf,
         parameters: &[Pattern],
@@ -43,9 +82,23 @@ impl Generator<'_> {
         environment: &Environment,
         substitutions: &Substitutions,
         ty: &Type,
-        run_action: bool,
+        mode: ClosureMode<'_>,
     ) -> Result<String, ProjectError> {
+        let run_action = matches!(mode, ClosureMode::RunAction | ClosureMode::InlineAction);
         if parameters.is_empty() {
+            if matches!(mode, ClosureMode::PointerReturn) {
+                return self.pointer_result_expression(module, body, environment, substitutions);
+            }
+            if let ClosureMode::InlineTail(function, inputs) = mode {
+                return self.curried_tail_body(
+                    module,
+                    body,
+                    environment,
+                    substitutions,
+                    function,
+                    inputs,
+                );
+            }
             return self.expression_with(module, body, environment, substitutions, run_action);
         }
         let worker_input = Type::Named {
@@ -53,13 +106,19 @@ impl Generator<'_> {
             arguments: vec![],
         };
         let worker_result = ty.worker_result();
-        let (argument, result, _) = if let Some(result) = worker_result {
+        let (argument, result, once) = if let Some(result) = worker_result {
             (&worker_input, result, true)
         } else {
             ty.callable_parts().expect("checked closure")
         };
-        let run_action = run_action || worker_result.is_some();
+        let next_mode = if worker_result.is_some() {
+            ClosureMode::RunAction
+        } else {
+            mode
+        };
         let parameter = self.fresh();
+        let inline_parameter = matches!(mode, ClosureMode::InlineCallbacks(callbacks)
+            if callbacks.contains(&parameters[0].span));
         // A template's definition-site dependencies are borrowed even when the
         // caller is consuming. Moving a caller must not move an imported or
         // enclosing helper's private captured values into that caller.
@@ -97,13 +156,15 @@ impl Generator<'_> {
             CheckedPattern::Binding { name, .. } => {
                 let mut local = environment.clone();
                 if name != "_" {
-                    local.insert(
-                        name,
+                    let symbol = if inline_parameter {
+                        Symbol::InlineCallback(parameter.clone())
+                    } else {
                         Symbol::Value {
                             name: parameter.clone(),
                             ty: argument.clone(),
-                        },
-                    );
+                        }
+                    };
+                    local.insert(name, symbol);
                 }
                 self.closure_with(
                     module,
@@ -112,7 +173,7 @@ impl Generator<'_> {
                     &local,
                     substitutions,
                     result,
-                    run_action,
+                    next_mode,
                 )
             }
             // A richer pattern re-matches the argument so the body sees only
@@ -132,13 +193,16 @@ impl Generator<'_> {
                         local,
                         substitutions,
                         result,
-                        run_action,
+                        next_mode,
                     )
                 },
             ),
         }?;
-        let native = self.native(module, body.span, ty)?;
-        let argument = self.native(module, parameters[0].span, argument)?;
+        let argument = if inline_parameter {
+            "__arem::InlineCallback<_>".into()
+        } else {
+            self.native(module, parameters[0].span, argument)?
+        };
         self.value_aliases = saved_aliases;
         let names = code
             .split(|character: char| !character.is_alphanumeric() && character != '_')
@@ -157,11 +221,44 @@ impl Generator<'_> {
             _ => pattern.span,
         };
         let parameter = self.mark(module, span, parameter);
-        let closure = if worker_result.is_some() {
+        let inline_local = matches!(
+            mode,
+            ClosureMode::InlineLocal | ClosureMode::InlineCallbacks(_) | ClosureMode::PointerReturn
+        );
+        let inline = inline_local
+            || matches!(
+                mode,
+                ClosureMode::Inline | ClosureMode::InlineAction | ClosureMode::InlineTail(..)
+            );
+        let returns = if matches!(mode, ClosureMode::PointerReturn) && parameters.len() == 1 {
+            let result = self.native_function_pointer(module, body.span, result)?;
+            format!(" -> {result}")
+        } else if inline && parameters.len() == 1 && !(inline_local && once) {
+            let result = self.native(module, body.span, result)?;
+            format!(" -> {result}")
+        } else {
+            String::new()
+        };
+        let closure = if inline_local && once {
+            // Even a capture-free consuming callable must be moved at its use.
+            let token = self.fresh();
+            format!(
+                "{{ let {token} = __AremOnce; move |{parameter}: {argument}|{returns} {{ let _consumed = {token}; {code} }} }}"
+            )
+        } else if worker_result.is_some() && returns.is_empty() {
             format!("move || {{ let {parameter}: () = (); {code} }}")
         } else {
-            format!("move |{parameter}: {argument}| {{ {code} }}")
+            format!("move |{parameter}: {argument}|{returns} {{ {code} }}")
         };
+        if inline_local && !once {
+            return Ok(format!(
+                "{{ {captures} __arem::reusable_inline({closure}) }}"
+            ));
+        }
+        if inline {
+            return Ok(format!("{{ {captures} {closure} }}"));
+        }
+        let native = self.native(module, body.span, ty)?;
         Ok(format!(
             "{{ {captures} let __closure: {native} = ::std::boxed::Box::new({closure}); __closure }}"
         ))
@@ -256,8 +353,55 @@ impl Generator<'_> {
         substitutions: &Substitutions,
         run_action: bool,
     ) -> Result<String, ProjectError> {
-        let code =
-            self.lower_expression(module, expression, environment, substitutions, run_action)?;
+        self.expression_in_position(
+            module,
+            expression,
+            environment,
+            substitutions,
+            run_action,
+            None,
+        )
+    }
+
+    pub(super) fn expression_in_position(
+        &mut self,
+        module: &PathBuf,
+        expression: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+        run_action: bool,
+        tail: Option<&mut recursion::TailLoop<'_>>,
+    ) -> Result<String, ProjectError> {
+        let code = self.lower_expression(
+            module,
+            expression,
+            environment,
+            substitutions,
+            if run_action {
+                IoPosition::Run
+            } else {
+                IoPosition::Boxed
+            },
+            tail,
+        )?;
+        Ok(self.mark(module, expression.span, code))
+    }
+
+    pub(super) fn inline_io_bind(
+        &mut self,
+        module: &PathBuf,
+        expression: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+    ) -> Result<String, ProjectError> {
+        let code = self.lower_expression(
+            module,
+            expression,
+            environment,
+            substitutions,
+            IoPosition::Inline,
+            None,
+        )?;
         Ok(self.mark(module, expression.span, code))
     }
 
@@ -267,26 +411,32 @@ impl Generator<'_> {
         expression: &Expr,
         environment: &Environment,
         substitutions: &Substitutions,
-        run_action: bool,
+        io_position: IoPosition,
+        mut tail: Option<&mut recursion::TailLoop<'_>>,
     ) -> Result<String, ProjectError> {
         let span = expression.span;
+        let run_action = io_position == IoPosition::Run;
         // Run the continuation's action inside its lexical scopes. Returning a
         // boxed action first would let a borrow escape a local let or match arm.
         if run_action
             && !matches!(
                 expression.kind,
                 ExprKind::Let { .. }
+                    | ExprKind::LetBind { .. }
                     | ExprKind::If { .. }
                     | ExprKind::Match { .. }
                     | ExprKind::LetPattern { .. }
                     | ExprKind::Annotated { .. }
             )
         {
-            let action = self.expression(module, expression, environment, substitutions)?;
+            let action =
+                self.io_action_expression(module, expression, environment, substitutions)?;
             return Ok(format!("__arem::run({action})"));
         }
         match &expression.kind {
-            ExprKind::Unsafe(body) => self.expression(module, body, environment, substitutions),
+            ExprKind::Unsafe(body) => {
+                self.expression_in_position(module, body, environment, substitutions, false, tail)
+            }
             ExprKind::Tuple(elements) => Ok(format!(
                 "({})",
                 elements
@@ -493,27 +643,16 @@ impl Generator<'_> {
                 {
                     return Ok(call);
                 }
+                if let Some(call) =
+                    self.known_application(module, expression, environment, substitutions, tail)?
+                {
+                    return Ok(call);
+                }
                 // Declare an owned temporary before the callable, but evaluate
                 // it afterwards. Typed callable lifetimes may mention their
                 // argument, so the referent must outlive the callable's drop.
                 // Named/field places must remain borrows, never hidden moves.
-                let borrowed_temporary = match &argument.kind {
-                    ExprKind::Unary { operator, operand }
-                        if operator == "&"
-                            && matches!(
-                                operand.kind,
-                                ExprKind::Apply { .. }
-                                    | ExprKind::Record { .. }
-                                    | ExprKind::Tuple(_)
-                                    | ExprKind::If { .. }
-                                    | ExprKind::Let { .. }
-                                    | ExprKind::Match { .. }
-                            ) =>
-                    {
-                        Some(operand.as_ref())
-                    }
-                    _ => None,
-                };
+                let borrowed_temporary = borrowed_application_operand(argument);
                 let reusable = matches!(
                     self.ty(module, function.span, substitutions),
                     Type::Function(..)
@@ -565,7 +704,7 @@ impl Generator<'_> {
             }
             ExprKind::Let { bindings, body } => {
                 if bindings.len() > 1 {
-                    // Mutual recursion: siblings lower to factory functions in
+                    // Mutual recursion: siblings lower to functions in
                     // the shared definition pool and call one another by name;
                     // only the body runs here.
                     let functions =
@@ -580,11 +719,51 @@ impl Generator<'_> {
                 }
                 let binding = &bindings[0];
                 let mut statements = String::new();
-                let symbol =
-                    self.binding(module, binding, environment, substitutions, &mut statements)?;
+                let symbol = if let Some(symbol) = self.inline_io_binding(
+                    module,
+                    binding,
+                    body,
+                    environment,
+                    substitutions,
+                    &mut statements,
+                )? {
+                    symbol
+                } else if let Some(symbol) = self.pointer_binding(
+                    module,
+                    binding,
+                    body,
+                    environment,
+                    substitutions,
+                    &mut statements,
+                )? {
+                    symbol
+                } else if let Some(symbol) = self.inline_partial(
+                    module,
+                    binding,
+                    body,
+                    environment,
+                    substitutions,
+                    &mut statements,
+                )? {
+                    symbol
+                } else {
+                    self.binding(module, binding, environment, substitutions, &mut statements)?
+                };
                 let mut local = environment.clone();
                 local.insert(binding.name.clone(), symbol);
-                let body = self.expression_with(module, body, &local, substitutions, run_action)?;
+                // A value that needs dropping must stay live across an ordinary call.
+                let tail = tail.filter(|_| {
+                    let ty = &self.checked.modules[module].binding_types[&binding.span];
+                    recursion::tail_scalar(&substitute(ty, substitutions))
+                });
+                let body = self.expression_in_position(
+                    module,
+                    body,
+                    &local,
+                    substitutions,
+                    run_action,
+                    tail,
+                )?;
                 Ok(format!("{{ {statements} {body} }}"))
             }
             ExprKind::LetBind {
@@ -593,9 +772,25 @@ impl Generator<'_> {
                 body,
                 ..
             } => {
+                let io_bind = match io_position {
+                    IoPosition::Boxed => "bind_run",
+                    IoPosition::Inline => "bind_inline",
+                    IoPosition::Run => "then_run",
+                };
+                let run_if_needed = |action: String| {
+                    if run_action {
+                        format!("__arem::run({action})")
+                    } else {
+                        action
+                    }
+                };
                 let dispatch = &self.checked.modules[module].bind_methods[&span];
                 if let crate::infer::BindTarget::Nested { io_depth, branches } = dispatch {
-                    let action = self.expression(module, action, environment, substitutions)?;
+                    let action = if *io_depth > 0 {
+                        self.io_action_expression(module, action, environment, substitutions)?
+                    } else {
+                        self.expression(module, action, environment, substitutions)?
+                    };
                     let output = self.ty(module, body.span, substitutions);
                     let returned = if *io_depth == 0 {
                         output
@@ -613,7 +808,11 @@ impl Generator<'_> {
                         environment,
                         substitutions,
                         &ty,
-                        *io_depth != 0,
+                        if *io_depth == 0 {
+                            ClosureMode::Inline
+                        } else {
+                            ClosureMode::InlineAction
+                        },
                     )?;
                     let option = if branches.contains(&crate::infer::BindBranch::Option) {
                         format!("__AremType{}", self.type_index(crate::stdlib::OPTION_TYPE))
@@ -622,7 +821,7 @@ impl Generator<'_> {
                     };
                     let pending = self.fresh();
                     let value = self.fresh();
-                    // bind_run performs the first IO layer; the others are still pending.
+                    // The bind runs the first IO layer; the others are still pending.
                     let source = (1..*io_depth).fold(pending.clone(), |source, _| {
                         format!("__arem::run({source})")
                     });
@@ -634,51 +833,18 @@ impl Generator<'_> {
                         &option,
                     );
                     return Ok(if *io_depth == 0 {
-                        format!("{{ let {pending} = {action}; {body} }}")
+                        run_if_needed(format!("{{ let {pending} = {action}; {body} }}"))
                     } else {
-                        format!(
-                            "__arem::bind_run({action}, ::alloc::boxed::Box::new(move |{pending}| {{ {body} }}))"
-                        )
+                        format!("__arem::{io_bind}({action}, move |{pending}| {{ {body} }})")
                     });
                 }
                 let action_ty = self.ty(module, action.span, substitutions);
-                let Type::Named { name, .. } = &action_ty else {
-                    return Err(self.error(
-                        module,
-                        span,
-                        "let* specialization requires a concrete action type",
-                    ));
-                };
-                let method =
-                    match dispatch {
-                        crate::infer::BindTarget::Nested { .. } => {
-                            unreachable!("nested bind handled above")
-                        }
-                        crate::infer::BindTarget::Concrete(method, _) => method,
-                        crate::infer::BindTarget::Generic => {
-                            let key = ("Core.Monad.Monad".into(), name.clone(), vec![]);
-                            let instance =
-                                self.checked.entry().trait_instances.get(&key).ok_or_else(
-                                    || {
-                                        self.error(
-                                            module,
-                                            span,
-                                            format!(
-                                                "no executable Monad implementation for {action_ty}"
-                                            ),
-                                        )
-                                    },
-                                )?;
-                            &instance.methods["bind"]
-                        }
-                    };
-                if name == crate::stdlib::IO_TYPE
-                    && self.checked.project.modules[&method.module]
-                        .bundled_id
-                        .as_deref()
-                        == Some(std::path::Path::new("Core/IO.arem"))
+                let method = self.bind_method(module, span, &action_ty)?;
+                if matches!(&action_ty, Type::Named { name, .. } if name == crate::stdlib::IO_TYPE)
+                    && self.is_core_io(&method.module)
                 {
-                    let action = self.expression(module, action, environment, substitutions)?;
+                    let action =
+                        self.io_action_expression(module, action, environment, substitutions)?;
                     let Type::Named {
                         arguments: output, ..
                     } = self.ty(module, body.span, substitutions)
@@ -696,9 +862,9 @@ impl Generator<'_> {
                         environment,
                         substitutions,
                         &continuation_ty,
-                        true,
+                        ClosureMode::InlineAction,
                     )?;
-                    return Ok(format!("__arem::bind_run({action}, {continuation})"));
+                    return Ok(format!("__arem::{io_bind}({action}, {continuation})"));
                 }
                 let continuation_ty = Type::once(
                     self.ty(module, parameter.span, substitutions),
@@ -730,13 +896,19 @@ impl Generator<'_> {
                 )?;
                 let function = self.fresh();
                 let partial = self.fresh();
-                Ok(format!(
+                Ok(run_if_needed(format!(
                     "{{ let {function} = {bind}; let {partial} = {function}({action}); {partial}({continuation}) }}"
-                ))
+                )))
             }
-            ExprKind::Match { value, arms } => {
-                self.match_expression(module, value, arms, environment, substitutions, run_action)
-            }
+            ExprKind::Match { value, arms } => self.match_expression(
+                module,
+                value,
+                arms,
+                environment,
+                substitutions,
+                run_action,
+                tail,
+            ),
             ExprKind::LetPattern {
                 pattern,
                 value,
@@ -757,6 +929,7 @@ impl Generator<'_> {
                     environment,
                     substitutions,
                     run_action,
+                    tail,
                 )
             }
             ExprKind::If {
@@ -765,19 +938,21 @@ impl Generator<'_> {
                 else_branch,
             } => {
                 let condition = self.expression(module, condition, environment, substitutions)?;
-                let yes = self.expression_with(
+                let yes = self.expression_in_position(
                     module,
                     then_branch,
                     environment,
                     substitutions,
                     run_action,
+                    tail.as_deref_mut(),
                 )?;
-                let no = self.expression_with(
+                let no = self.expression_in_position(
                     module,
                     else_branch,
                     environment,
                     substitutions,
                     run_action,
+                    tail,
                 )?;
                 let temporary = self.fresh();
                 Ok(format!(
@@ -843,7 +1018,14 @@ impl Generator<'_> {
                     };
                     return Ok(format!("{{ {statements}{expansion} }}"));
                 }
-                self.expression_with(module, expression, environment, substitutions, run_action)
+                self.expression_in_position(
+                    module,
+                    expression,
+                    environment,
+                    substitutions,
+                    run_action,
+                    tail,
+                )
             }
         }
     }
