@@ -42,6 +42,7 @@ pub struct LexedSource {
 pub enum TokenKind {
     Let,
     LetBind,
+    LetNestedBind(usize),
     Async,
     Await,
     Pub,
@@ -305,7 +306,15 @@ impl Lexer<'_> {
         match &self.source[start..self.offset] {
             "let" if self.peek() == Some('*') => {
                 self.bump();
-                TokenKind::LetBind
+                let end = self.offset;
+                while self.peek() == Some('*') {
+                    self.bump();
+                }
+                if self.offset == end {
+                    TokenKind::LetBind
+                } else {
+                    TokenKind::LetNestedBind(1 + self.offset - end)
+                }
             }
             "let" => TokenKind::Let,
             "async" => TokenKind::Async,

@@ -6,6 +6,11 @@ open Std.IO (IoError)
 
 foreign async read_inner : String -> Result<Vec<U8>, IoError> = rust "tokio::fs::read"
 foreign async write_inner : String -> Vec<U8> -> Result<Unit, IoError> = rust "tokio::fs::write"
+foreign async exists_inner : String -> Result<Bool, IoError> = rust "tokio::fs::try_exists"
+
+(** Check whether the path exists when polled, following symlinks and preserving errors. *)
+pub let async file_exists (path : String) : Result<Bool, IoError> =
+  await (exists_inner path)
 
 (** Create a future that reads a whole file when polled. *)
 pub let async read_bytes (path : String) : Result<Vec<U8>, IoError> =

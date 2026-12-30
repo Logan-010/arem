@@ -370,6 +370,16 @@ impl CheckedModule {
 pub enum BindTarget {
     Concrete(MethodRef, usize),
     Generic,
+    Nested {
+        io_depth: usize,
+        branches: Vec<BindBranch>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindBranch {
+    Result,
+    Option,
 }
 
 #[derive(Clone)]

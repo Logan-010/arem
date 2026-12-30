@@ -165,9 +165,44 @@ impl Generator<'_> {
         use crate::infer::{BindTarget, monad_action_parts};
 
         let dispatch = &self.module.bind_methods[&span];
+        if let BindTarget::Nested { io_depth, branches } = dispatch {
+            let action = self.expression(action, environment)?;
+            let pending = self.local();
+            let value = self.local();
+            let pattern = self.checked_patterns[&parameter.span].clone();
+            let borrowed = matches!(&self.expression_types[&parameter.span], Type::Named { name, .. } if name == "@ref");
+            let continuation = self.parameter_match(
+                &pattern,
+                &value,
+                environment,
+                body,
+                borrowed,
+                parameter.span,
+                |generator, local| generator.expression_with(body, local, *io_depth != 0),
+            )?;
+            let option = if branches.contains(&crate::infer::BindBranch::Option) {
+                let nominal = crate::stdlib::OPTION_TYPE;
+                self.used_records.insert(nominal.into());
+                self.records[nominal].variant_path()
+            } else {
+                String::new()
+            };
+            let source = (0..*io_depth).fold(pending.clone(), |source, _| {
+                format!("super::__arem_io::unsafe_perform_io({source})")
+            });
+            let body = nested_bind_match(&source, &value, &continuation, branches, &option);
+            let body = if *io_depth == 0 {
+                body
+            } else {
+                self.io_support.inline = true;
+                format!("super::__arem_io::defer(move |()| {{ {body} }})")
+            };
+            return Ok(format!("{{ let {pending} = {action}; {body} }}"));
+        }
         let action_type = &self.expression_types[&action.span];
         let body_type = &self.expression_types[&body.span];
         let (target, input, output) = match dispatch {
+            BindTarget::Nested { .. } => unreachable!("nested bind handled above"),
             BindTarget::Generic => {
                 let (target, input) =
                     monad_action_parts(action_type).expect("checked generic action");

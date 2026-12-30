@@ -134,6 +134,11 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
   A `Result` chain can change its success type but must keep its error type.
 - `let* _ = action in body` discards the action's result regardless of its type.
   `let* () = action in body` destructures the result and requires it to be `Unit`.
+- `let**`, `let***`, and longer forms bind one nested layer per star. The
+  supported stacks have zero or more leading `IO` layers followed by `Result`
+  and `Option` layers. Leading `IO` layers run in order in one deferred action.
+  Each `Err` or `None` skips the continuation and is returned at its original
+  short-circuit layer. See [nested monad sequencing](ffi.md#nested-monad-sequencing).
 - Fallible foreign calls return `IO<Result<T, E>>`. `Core.Result.Result` maps
   directly to Rust's Result; errors are returned and handled explicitly.
   Rust/integer panics retain Rust behavior.

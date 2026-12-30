@@ -62,6 +62,7 @@ fn let_bind_preserves_scopes_annotations_and_spans() {
         parameter,
         action,
         body,
+        depth: 1,
     } = &program.value.kind
     else {
         panic!()
@@ -98,6 +99,11 @@ fn let_bind_tokens_require_adjacency_and_preserve_comment_priority() {
     let tokens = lex("let*-- comment\nx").unwrap();
     assert_eq!(tokens[0].kind, TokenKind::LetBind);
     assert_eq!(tokens.len(), 2);
+    let program = binding("let program = let**** value = action in finish value");
+    assert!(matches!(
+        program.value.kind,
+        ExprKind::LetBind { depth: 4, .. }
+    ));
 }
 
 #[test]

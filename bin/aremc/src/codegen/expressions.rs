@@ -209,6 +209,7 @@ impl Generator<'_> {
                 parameter,
                 action,
                 body,
+                ..
             } => self.monad_bind(span, parameter, action, body, environment),
             ExprKind::LetPattern {
                 pattern,

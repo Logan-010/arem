@@ -571,6 +571,54 @@ impl Generator<'_> {
                 body,
                 ..
             } => {
+                let dispatch = &self.checked.modules[module].bind_methods[&span];
+                if let crate::infer::BindTarget::Nested { io_depth, branches } = dispatch {
+                    let action = self.expression(module, action, environment, substitutions)?;
+                    let output = self.ty(module, body.span, substitutions);
+                    let returned = if *io_depth == 0 {
+                        output
+                    } else {
+                        let Type::Named { arguments, .. } = output else {
+                            unreachable!("checked IO continuation");
+                        };
+                        arguments.into_iter().next().unwrap()
+                    };
+                    let ty = Type::once(self.ty(module, parameter.span, substitutions), returned);
+                    let continuation = self.closure_with(
+                        module,
+                        std::slice::from_ref(parameter),
+                        body,
+                        environment,
+                        substitutions,
+                        &ty,
+                        *io_depth != 0,
+                    )?;
+                    let option = if branches.contains(&crate::infer::BindBranch::Option) {
+                        format!("__AremType{}", self.type_index(crate::stdlib::OPTION_TYPE))
+                    } else {
+                        String::new()
+                    };
+                    let pending = self.fresh();
+                    let value = self.fresh();
+                    // bind_run performs the first IO layer; the others are still pending.
+                    let source = (1..*io_depth).fold(pending.clone(), |source, _| {
+                        format!("__arem::run({source})")
+                    });
+                    let body = crate::codegen::nested_bind_match(
+                        &source,
+                        &value,
+                        &format!("({continuation})({value})"),
+                        branches,
+                        &option,
+                    );
+                    return Ok(if *io_depth == 0 {
+                        format!("{{ let {pending} = {action}; {body} }}")
+                    } else {
+                        format!(
+                            "__arem::bind_run({action}, ::alloc::boxed::Box::new(move |{pending}| {{ {body} }}))"
+                        )
+                    });
+                }
                 let action_ty = self.ty(module, action.span, substitutions);
                 let Type::Named { name, .. } = &action_ty else {
                     return Err(self.error(
@@ -580,7 +628,10 @@ impl Generator<'_> {
                     ));
                 };
                 let method =
-                    match &self.checked.modules[module].bind_methods[&span] {
+                    match dispatch {
+                        crate::infer::BindTarget::Nested { .. } => {
+                            unreachable!("nested bind handled above")
+                        }
                         crate::infer::BindTarget::Concrete(method, _) => method,
                         crate::infer::BindTarget::Generic => {
                             let key = ("Core.Monad.Monad".into(), name.clone(), vec![]);

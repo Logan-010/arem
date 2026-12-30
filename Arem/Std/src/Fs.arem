@@ -13,6 +13,9 @@ pub foreign open_file : String -> IO<Result<File, IoError>> = rust "std::fs::Fil
 (** Open a file for writing, creating it or truncating its previous contents. *)
 pub foreign create_file : String -> IO<Result<File, IoError>> = rust "std::fs::File::create"
 
+(** Check whether the path exists, following symlinks. Return errors that prevent the check. *)
+pub foreign file_exists : String -> IO<Result<Bool, IoError>> = rust "std::fs::exists"
+
 (** Read a whole file as bytes without interpreting its contents. *)
 pub foreign read_bytes : String -> IO<Result<Vec<U8>, IoError>> =
   rust "std::fs::read"

@@ -49,3 +49,5 @@ let escaped = '\n'
 --              ^ string.escape
 let pending = unsafe (read_value : I32)
 --            ^ keyword.modifier
+let action = let**** value = nested in finish value
+--           ^ keyword.coroutine

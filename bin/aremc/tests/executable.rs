@@ -523,6 +523,37 @@ fn recursive_example_compiles_and_runs() {
 }
 
 #[test]
+fn asterisk_depth_sequences_nested_monads_and_preserves_errors() {
+    Fixture::new(
+        r#"
+open Core.IO
+open Core.Option (Option, Option (Some, None))
+open Core.Result (Result, Result (Ok, Err))
+foreign pure macro assert = rust "core::assert"
+
+let mixed (first : IO<Result<Option<Result<I32, Bool>>, Str>>) : IO<Result<Option<Result<I32, Bool>>, Str>> =
+  let**** value = first in pure (Ok (Some (Ok (value + 1))))
+
+let main =
+  let* a = mixed (pure (Err "outer")) in
+  let* b = mixed (pure (Ok None)) in
+  let* c = mixed (pure (Ok (Some (Err true)))) in
+  let* d = mixed (pure (Ok (Some (Ok 41)))) in
+  let* e =
+    (let** _ = (pure (Err "skipped") : IO<Result<I32, Str>>) in
+     let () = (assert false : Unit) in pure (Ok ())) in
+  let f =
+    let** value = (Some (Ok 42) : Option<Result<I32, Bool>>) in
+    Some (Ok (value = 42)) in
+  pure (match (a, b, c, d, e, f) with
+    | (Err "outer", Ok None, Ok (Some (Err true)), Ok (Some (Ok 42)), Err "skipped", Some (Ok true)) -> ()
+    | _ -> (assert false : Unit))
+"#,
+    )
+    .stdout("");
+}
+
+#[test]
 fn result_monad_specializes_generic_let_star_and_rejects_switching_errors() {
     Fixture::new(
         r#"

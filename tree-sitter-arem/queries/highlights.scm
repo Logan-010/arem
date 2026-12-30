@@ -42,6 +42,7 @@
 (match_expression "with" @keyword.conditional)
 (record_expression "with" @keyword)
 ["let*" "async" "await"] @keyword.coroutine
+(nested_bind_keyword) @keyword.coroutine
 "unsafe" @keyword.modifier
 ["=" "->" "+" "-" "*" "/" "<" ">" "<=" ">=" "<>" "&&" "||" "&" "|"] @operator
 ["(" ")" "{" "}" "[" "]"] @punctuation.bracket

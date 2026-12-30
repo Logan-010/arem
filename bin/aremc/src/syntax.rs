@@ -470,6 +470,7 @@ pub(crate) fn free_names(
             parameter,
             action,
             body,
+            ..
         } => {
             free_names(body, in_scope, names);
             let mut bound = BTreeSet::new();
@@ -575,6 +576,7 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     LetBind {
+        depth: usize,
         parameter: Pattern,
         action: Box<Expr>,
         body: Box<Expr>,

@@ -299,11 +299,12 @@ impl Inferencer {
                 self.expression_in_context(&local, body, annotations, expected)
             }
             ExprKind::LetBind {
+                depth,
                 parameter,
                 action,
                 body,
             } => {
-                let action_ty = self.expression(environment, action, annotations)?;
+                let input = self.expression(environment, action, annotations)?;
                 let value = self.fresh();
                 let mut local = environment.clone();
                 let parameter_ty = self.parameter_types(
@@ -314,7 +315,68 @@ impl Inferencer {
                 )?;
                 self.unify(&value, &parameter_ty[0], parameter.span)?;
                 self.expression_types.insert(parameter.span, value.clone());
-                let action_ty = self.resolve(&action_ty);
+                let action_ty = self.resolve(&input);
+                if *depth > 1 {
+                    use crate::stdlib::{IO_TYPE, OPTION_TYPE, RESULT_TYPE};
+
+                    let mut payload = &action_ty;
+                    let mut io_depth = 0;
+                    let mut branches = Vec::new();
+                    let mut errors = Vec::new();
+                    for _ in 0..*depth {
+                        match payload {
+                            Type::Named { name, arguments }
+                                if name == IO_TYPE && branches.is_empty() =>
+                            {
+                                io_depth += 1;
+                                payload = &arguments[0];
+                            }
+                            Type::Named { name, arguments } if name == RESULT_TYPE => {
+                                branches.push(BindBranch::Result);
+                                errors.push(arguments[1].clone());
+                                payload = &arguments[0];
+                            }
+                            Type::Named { name, arguments } if name == OPTION_TYPE => {
+                                branches.push(BindBranch::Option);
+                                payload = &arguments[0];
+                            }
+                            other => {
+                                return Err(self.error(action.span, format!(
+                                    "nested let bind requires one known layer per star (IO layers first, then Result or Option); found {other}"
+                                )));
+                            }
+                        }
+                    }
+                    self.unify(&value, payload, parameter.span)?;
+                    let mut output = self.fresh();
+                    for branch in branches.iter().rev() {
+                        output = match branch {
+                            BindBranch::Result => Type::Named {
+                                name: RESULT_TYPE.into(),
+                                arguments: vec![output, errors.pop().unwrap()],
+                            },
+                            BindBranch::Option => Type::Named {
+                                name: OPTION_TYPE.into(),
+                                arguments: vec![output],
+                            },
+                        };
+                    }
+                    if io_depth != 0 {
+                        output = Type::Named {
+                            name: IO_TYPE.into(),
+                            arguments: vec![output],
+                        };
+                    }
+                    if let Some(expected) = expected {
+                        self.unify(&output, expected, span)?;
+                    }
+                    self.sync_expression(&local, body, annotations, Some(&output))?;
+                    self.bind_methods
+                        .insert(span, BindTarget::Nested { io_depth, branches });
+                    let output = self.resolve(&output);
+                    self.expression_types.insert(span, output.clone());
+                    return Ok(output);
+                }
                 if let Some((action_self, input)) = monad_action_parts(&action_ty) {
                     let context = expected.map(|ty| self.resolve(ty));
                     let context = context.as_ref().and_then(monad_action_parts);

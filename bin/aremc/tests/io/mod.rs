@@ -3,6 +3,47 @@
 use super::*;
 
 #[test]
+fn nested_binds_preserve_deferred_io_and_short_circuit_each_layer() {
+    let mut fixture = Fixture::new(&[(
+        "Main.arem",
+        r#"
+open Core.IO
+open Core.Option (Option, Option (Some, None))
+open Core.Result (Result, Result (Ok, Err))
+
+pub let sequence (action : IO<Result<Option<I32>, String>>) (divisor : I32) =
+  let*** value = action in
+  pure (Ok (Some (value / divisor)))
+
+pub let flatten (action : IO<IO<I32>>) =
+  let** value = action in pure value
+
+pub let present (value : I32) : Result<Option<I32>, String> = Ok (Some value)
+pub let missing (_ : Unit) : Result<Option<I32>, String> = Ok None
+pub let get (option : Option<I32>) = match option with | Some value -> value | None -> -1
+"#,
+    )]);
+    succeeds(fixture.run(
+        r#"
+use generated::__arem_io::{defer, unsafe_perform_io};
+let dropped = generated::sequence(defer(|()| panic!("early IO")), 0);
+drop(dropped);
+let failed = generated::sequence(defer(|()| Err(String::from("first error"))), 0);
+assert!(matches!(unsafe_perform_io(failed), Err(error) if error == "first error"));
+let absent = generated::sequence(defer(generated::missing), 0);
+assert_eq!(generated::get(unsafe_perform_io(absent).unwrap()), -1);
+let count = std::cell::Cell::new(0);
+let present = generated::sequence(defer(|()| { count.set(count.get() + 1); generated::present(42) }), 2);
+assert_eq!(count.get(), 0);
+assert_eq!(generated::get(unsafe_perform_io(present).unwrap()), 21);
+assert_eq!(count.get(), 1);
+assert_eq!(unsafe_perform_io(generated::flatten(defer(|()| defer(|()| 31)))), 31);
+"#,
+        true,
+    ));
+}
+
+#[test]
 fn library_io_runs_actions_before_continuation_locals_are_dropped() {
     let mut fixture = Fixture::new(&[(
         "Main.arem",

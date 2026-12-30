@@ -109,6 +109,7 @@ pub struct CoreModule {
 }
 
 pub(crate) const RESULT_TYPE: &str = "Core.Result.Result";
+pub(crate) const OPTION_TYPE: &str = "Core.Option.Option";
 pub(crate) const IO_TYPE: &str = "Core.IO.IO";
 pub(crate) const FUTURE_TYPE: &str = "Std.Async.Future";
 pub(crate) const FOREIGN_ASYNC_TYPE: &str = "@foreign-async";

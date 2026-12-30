@@ -8,7 +8,7 @@ each module explicitly; `open Std` does not import its children.
 | `Std.IO` | Standard streams, boxed `Reader`/`Writer` handles, byte IO, and line printing | `std::io` |
 | `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
 | `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
-| `Std.Fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
+| `Std.Fs` | `file_exists`, `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
 | `Std.Time` | Monotonic `now`, `elapsed`, `duration_parts`; wall-clock `wall_now`, `from_unix_seconds`, `unix_seconds` | `std::time`, `jiff` |
 | `Std.Random` | `buffer`, `boolean`, and `u64` using the thread-local generator | `rand` |
 | `Std.Regexp` | `compile`, `is_match`; clone a compiled regex explicitly to reuse it | `regex` |
@@ -22,7 +22,7 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Image` | `decode`, `dimensions`, `save` for PNG and JPEG | `image` |
 | `Std.Archive.Tar`, `Std.Archive.Zip` | Create an archive with one regular file, or read one named entry with a byte limit | `tar`, `zip` |
 | `Std.Async` | Tokio runtime, `block_on`, `forkAsync`, `forkIO`, timer futures, `join`, cancellation, and one-shot channels | `tokio` |
-| `Std.Async.Fs` | Futures that read or write file bytes | `tokio` |
+| `Std.Async.Fs` | Futures to read or write file bytes and check whether a path exists | `tokio` |
 | `Std.Async.IO` | Standard streams, boxed `Reader`/`Writer` handles, and futures for reading, writing, and flushing | `tokio::io` |
 | `Std.Async.HTTP` | Timed HTTP(S) client and bounded GET futures | `reqwest`, `tokio` |
 | `Std.Concurrent` | Single-slot `MVar`, `available_parallelism`, `forkOS`, and `join_thread` | `std::sync`, `std::thread` |
@@ -48,6 +48,11 @@ text. Std is rejected by `--emit-rust --no-std`; see
 [portability and backend limits](../../docs/no-std.md).
 
 Rebuild the tools after changing any bundled source or dependency.
+
+`Std.Fs.file_exists path` checks a path in deferred `IO`;
+`Std.Async.Fs.file_exists path` checks it when the future is polled. Both
+follow symlinks and return `Ok true` for an existing path (including
+directories), `Ok false` for a missing path, or `Err` if the check fails.
 
 ## Random values
 

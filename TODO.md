@@ -434,6 +434,8 @@ exclusive compiler privileges or treat general let operators as a goal.
   export through already-vendored crates.
 - [x] Add hosted and Tokio standard-stream handles, `Read`/`Write` bounds, and byte IO.
 - [x] Add boxed `Reader` and `Writer` handles for synchronous and Tokio byte IO.
+- [x] Sequence nested IO, Result, and Option with multi-star binds.
+- [x] Add synchronous and Tokio `file_exists` checks that preserve IO errors.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
   Argon2id, and AEAD bridges. Validate the package tests, generated Rust libraries,
   and an offline consumer using HTTP and async filesystem IO.

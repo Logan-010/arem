@@ -14,6 +14,47 @@ early nor unwraps an inner `Result`: for `IO<Result<T, E>>`, the bound value
 is still `Result<T, E>`. Binding a `Result<T, E>` directly skips the
 continuation on `Err`, and binding `Option<T>` skips it on `None`.
 
+### Nested monad sequencing
+
+Use `let**` to bind the success value of an `IO<Result<T, E>>`. The result
+stays in `IO<Result<_, E>>`: if the action returns `Err`, the continuation
+is skipped and the original error is returned.
+
+```ocaml
+open Core.IO (IO, pure)
+open Core.Option (Option, Option (Some, None))
+open Core.Result (Result, Result (Ok))
+open Std.Fs (open_file, create_file)
+open Std.IO (IoError, Reader, Writer, reader, writer, stdin, stdout)
+
+let input (path : Option<String>) : IO<Result<Reader, IoError>> =
+  match path with
+  | Some p -> let** file = open_file p in
+              let* handle = reader file in pure (Ok handle)
+  | None -> let* stream = stdin () in
+            let* handle = reader stream in pure (Ok handle)
+
+let output (path : Option<String>) : IO<Result<Writer, IoError>> =
+  match path with
+  | Some p -> let** file = create_file p in
+              let* handle = writer file in pure (Ok handle)
+  | None -> let* stream = stdout () in
+            let* handle = writer stream in pure (Ok handle)
+
+let handles input_path output_path : IO<Result<Reader * Writer, IoError>> =
+  let** source = input input_path in
+  let** destination = output output_path in
+  pure (Ok (source, destination))
+```
+
+Each extra star descends one more layer. For example, `let***` over
+`IO<Result<Option<T>, E>>` binds `T`, skips the continuation on `Err` or
+`Ok None`, and expects a continuation returning `IO<Result<Option<U>, E>>`.
+All leading `IO` layers are sequenced in a single deferred action. Short-circuit
+layers keep their order and error types; an `IO` after a `Result` or `Option`
+cannot be traversed by the same bind. The input must identify the layers being
+bound.
+
 ## Foreign calls and errors
 
 ```ocaml

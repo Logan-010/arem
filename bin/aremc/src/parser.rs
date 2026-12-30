@@ -239,13 +239,21 @@ impl Parser<'_> {
 
     fn prefix(&mut self) -> Result<Expr, ParseError> {
         let start = self.position().start;
-        let kind = if self.eat(&TokenKind::LetBind) {
+        let kind = if matches!(
+            self.peek(),
+            Some(TokenKind::LetBind | TokenKind::LetNestedBind(_))
+        ) {
+            let depth = match self.bump()?.kind {
+                TokenKind::LetNestedBind(depth) => depth,
+                _ => 1,
+            };
             let parameter = self.parameter()?;
             self.expect(&TokenKind::Equal, "= after let* parameter")?;
             let action = Box::new(self.expression(0)?);
             self.expect(&TokenKind::In, "in after let* action")?;
             let body = Box::new(self.expression(0)?);
             ExprKind::LetBind {
+                depth,
                 parameter,
                 action,
                 body,

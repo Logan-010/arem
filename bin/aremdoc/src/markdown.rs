@@ -147,9 +147,9 @@ fn highlight(html: &mut String, code: &str) {
             Number(_) | True | False => "literal",
             TypeVariable(_) => "type",
             Identifier(name) if name.starts_with(|ch: char| ch.is_ascii_uppercase()) => "type",
-            Let | LetBind | Async | Await | Pub | Public | Unopen | Opaque | Foreign | Unsafe
-            | Trait | Impl | For | Rec | In | Fun | If | Then | Else | Match | With | When
-            | Type | Of | And | As | Open | Rust => "keyword",
+            Let | LetBind | LetNestedBind(_) | Async | Await | Pub | Public | Unopen | Opaque
+            | Foreign | Unsafe | Trait | Impl | For | Rec | In | Fun | If | Then | Else | Match
+            | With | When | Type | Of | And | As | Open | Rust => "keyword",
             _ => return None,
         };
         Some((token.span, class))

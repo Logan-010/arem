@@ -161,22 +161,34 @@ fn boxed_io_handles_can_switch_between_files_and_standard_streams() {
     let temporary = tempfile::tempdir().unwrap();
     let sync = r#"
 open Alloc.String (from)
-open Alloc.Vec (into_utf8_text)
+open Alloc.Vec (into_utf8_text, singleton)
 open Core.IO
-open Std.Fs (open_file, create_file)
+open Core.Result (Result, Result (Ok), is_err)
+open Std.Fs (open_file, create_file, file_exists)
 open Std.IO
 open Test (assert_true, assert_ok)
 
-let input (from_file : Bool) : IO<Reader> =
-  if from_file then (let* file = open_file (String.from "input.txt") in reader (assert_ok file))
-  else (let* stream = stdin () in reader stream)
+let input (from_file : Bool) : IO<Result<Reader, IoError>> =
+  if from_file then (
+    let** source = open_file (String.from "input.txt") in
+    let* handle = reader source in
+    pure (Ok handle))
+  else (
+    let* stream = stdin () in
+    let* handle = reader stream in
+    pure (Ok handle))
 
 let output (to_file : Bool) : IO<Writer> =
   if to_file then (let* file = create_file (String.from "output.txt") in writer (assert_ok file))
   else (let* stream = stdout () in writer stream)
 
-let main =
-  let* source = input true in
+let copy () : IO<Result<Unit, IoError>> =
+  let** present = file_exists (String.from "input.txt") in
+  let** absent = file_exists (String.from "absent.txt") in
+  let () = assert_true (present && (if absent then false else true)) in
+  let* invalid = file_exists (assert_ok (into_utf8_text (singleton 0u8))) in
+  let () = assert_true (is_err (&invalid)) in
+  let** source = input true in
   let* (data, source) = read source 1 in
   let* (eof, _) = read source 1 in
   let () = assert_true (assert_ok (into_utf8_text (assert_ok eof)) = "") in
@@ -184,14 +196,18 @@ let main =
   let* (written, destination) = write destination (assert_ok data) in
   let () = assert_ok written in
   let* (flushed, _) = flush destination in
-  pure (assert_ok flushed)
+  pure flushed
+
+let main = let* result = copy () in pure (assert_ok result)
 "#;
     let asynchronous = r#"
 open Alloc.String (from)
-open Alloc.Vec (into_utf8_text)
+open Alloc.Vec (into_utf8_text, singleton)
 open Core.IO
+open Core.Result (is_err)
 open Std.Async (runtime, block_on)
 open Std.Async.IO
+open Std.Async.Fs (file_exists)
 open Std.Fs (File, open_file, create_file)
 open Test (assert_true, assert_ok)
 
@@ -214,6 +230,13 @@ let main =
   let* rt = runtime 1 in
   let rt = assert_ok rt in
   let runtime_ref = &rt in
+  let* present = block_on runtime_ref (file_exists (String.from "input.txt")) in
+  let* absent = block_on runtime_ref (file_exists (String.from "absent.txt")) in
+  let* invalid = block_on runtime_ref (file_exists (assert_ok (into_utf8_text (singleton 0u8)))) in
+  let () = assert_true (assert_ok (assert_ok present)) in
+  let () = assert_true (if assert_ok (assert_ok absent) then false else true) in
+  let invalid = assert_ok invalid in
+  let () = assert_true (is_err (&invalid)) in
   let* source = input true in
   let* first = block_on runtime_ref (read source 1) in
   let (data, source) = assert_ok first in

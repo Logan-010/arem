@@ -411,6 +411,39 @@ pub(crate) fn rust_unsafe_block(body: &str) -> String {
     format!("{{ #[allow(unused_unsafe)] unsafe {{ {body} }} }}")
 }
 
+pub(crate) fn nested_bind_match(
+    source: &str,
+    value: &str,
+    continuation: &str,
+    branches: &[crate::infer::BindBranch],
+    option: &str,
+) -> String {
+    use crate::infer::BindBranch;
+
+    let mut constructors: Vec<String> = Vec::new();
+    let mut failures = String::new();
+    let wrap = |mut inner: String, constructors: &[String]| {
+        for constructor in constructors.iter().rev() {
+            inner = format!("{constructor}({inner})");
+        }
+        inner
+    };
+    for branch in branches {
+        let (success, failure) = match branch {
+            BindBranch::Result => (
+                "::core::result::Result::Ok".into(),
+                "::core::result::Result::Err(__arem_bind_error)".into(),
+            ),
+            BindBranch::Option => (format!("{option}::Some"), format!("{option}::None")),
+        };
+        let failure = wrap(failure, &constructors);
+        write!(failures, "{failure} => {failure},").unwrap();
+        constructors.push(success);
+    }
+    let success = wrap(value.into(), &constructors);
+    format!("match {source} {{ {success} => {{ {continuation} }}, {failures} }}")
+}
+
 fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
     // Core.IO's Rust-facing ABI exposes the thunk's concrete type so a host
     // can compose actions without the hosted backend's callable type erasure.

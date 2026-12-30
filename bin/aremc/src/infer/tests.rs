@@ -33,6 +33,18 @@ fn async_await_and_unit_bind_are_type_checked() {
 }
 
 #[test]
+fn nested_binds_require_the_requested_layers_and_keep_their_error_types() {
+    rejects(
+        "open Core.IO\nlet bad = let** x = pure 1i32 in pure x",
+        "one known layer per star",
+    );
+    rejects(
+        "open Core.IO\nopen Core.Result\nlet bad (action : IO<Result<I32, Str>>) = let** _ = action in pure (Err true)",
+        "type mismatch",
+    );
+}
+
+#[test]
 fn literal_and_arithmetic_types() {
     assert_eq!(
         types("let a = 1 + 2 * 3\nlet b = true\nlet c = \"λ\"\nlet d = 'x'\nlet e = ()"),

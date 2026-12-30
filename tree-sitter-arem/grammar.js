@@ -196,8 +196,10 @@ module.exports = grammar({
       "=", field("value", $._expression),
     ),
     let_bind_expression: ($) => prec.right(seq(
-      "let*", field("pattern", $._parameter), "=", field("action", $._expression), "in", field("body", $._expression),
+      choice("let*", $.nested_bind_keyword),
+      field("pattern", $._parameter), "=", field("action", $._expression), "in", field("body", $._expression),
     )),
+    nested_bind_keyword: (_) => token(/let\*{2,}/),
     match_expression: ($) => prec.right(seq(
       "match", field("value", $._expression), "with", optional("|"), separated($.match_arm, "|"),
     )),
