@@ -434,6 +434,7 @@ exclusive compiler privileges or treat general let operators as a goal.
   export through already-vendored crates.
 - [x] Add hosted and Tokio standard-stream handles, `Read`/`Write` bounds, and byte IO.
 - [x] Add boxed `Reader` and `Writer` handles for synchronous and Tokio byte IO.
+- [x] Expose `std::io::Error::other` as the pure `Std.IO.other` constructor.
 - [x] Sequence nested IO, Result, and Option with multi-star binds.
 - [x] Add synchronous and Tokio `file_exists` checks that preserve IO errors.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
@@ -667,6 +668,7 @@ does not enable no_std executable emission.
 - [x] Add document formatting, declaration outlines, folding, and resolved-name highlights.
 - [x] Complete import selectors, constructors, and trait bounds; navigate to imported modules.
 - [x] Add import and module-name quick fixes, and sort selectors without reordering opens.
+- [x] Preview module exports in import hover and completion, navigate from selectors to their declarations, and open embedded library sources in editors.
 
 ### Tree-sitter
 

@@ -8,6 +8,11 @@ open Alloc.Vec (Vec)
 (** Hosted Rust IO errors. Portable Core.IO does not depend on std::io. *)
 pub foreign type IoError = rust "std::io::Error"
 
+foreign other_inner : String -> IO<IoError> = rust "std::io::Error::other"
+
+(** Create an IoError of kind Other from an owned message without performing IO. *)
+pub let other (message : String) : IoError = unsafe_perform_io (other_inner message)
+
 pub pure foreign trait Display = rust "core::fmt::Display" {}
 
 pub foreign type Stdin = rust "std::io::Stdin"

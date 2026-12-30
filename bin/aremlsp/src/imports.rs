@@ -1,8 +1,212 @@
-use aremc::lexer::{Comment, CommentKind, Span, Token, TokenKind};
-use aremc::syntax::Item;
-use lsp_types::TextEdit;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 
-use crate::text;
+use aremc::infer::{Completion, CompletionKind, CompletionScope};
+use aremc::lexer::{Comment, CommentKind, Span, Token, TokenKind};
+use aremc::project::ImportableModule;
+use aremc::syntax::Item;
+use aremgo::DocumentProject;
+use lsp_types::{
+    CompletionItem, Documentation, Hover, Location, Range, TextDocumentPositionParams, TextEdit,
+};
+
+use crate::{Server, completion::Selection, hover_text, text};
+
+struct ImportTarget {
+    project: DocumentProject,
+    overlays: BTreeMap<PathBuf, String>,
+    module: ImportableModule,
+    range: Range,
+    selector: Option<Selector>,
+}
+
+struct Selector {
+    name: String,
+    owner: Option<String>,
+    type_only: bool,
+    public: bool,
+}
+
+impl Selector {
+    fn find<'a>(&self, items: &'a [Completion]) -> Option<&'a Completion> {
+        let mut candidates = items.iter().filter(|item| item.name == self.name);
+        if let Some(owner) = &self.owner {
+            return candidates.find(|item| item.constructor_of.as_ref() == Some(owner));
+        }
+        // Match the compiler's precedence for a bare selector.
+        let item = candidates.min_by_key(|item| match item.kind {
+            CompletionKind::Type => 0,
+            CompletionKind::Trait => 1,
+            _ => 2,
+        })?;
+        if self.type_only && item.kind != CompletionKind::Type
+            || self.public && item.kind == CompletionKind::Trait
+        {
+            return None;
+        }
+        Some(item)
+    }
+}
+
+impl ImportTarget {
+    fn exports(&self, prefix: &str) -> CompletionScope {
+        self.project
+            .module_completion(&self.overlays, &self.module, prefix)
+    }
+}
+
+impl Server {
+    fn import_target(&self, params: &TextDocumentPositionParams) -> Option<ImportTarget> {
+        let document = self.documents.get(params.text_document.uri.as_str())?;
+        let source = &document.text;
+        let cursor = text::offset_at(source, params.position)?;
+        let line_end = source[cursor..]
+            .find(['\r', '\n'])
+            .map_or(source.len(), |end| cursor + end);
+        let tokens = aremc::lexer::lex(source)
+            .or_else(|_| aremc::lexer::lex(&source[..line_end]))
+            .ok()?;
+        let before = tokens.partition_point(|token| token.span.start <= cursor);
+        let start = tokens[..before].iter().rposition(is_directive)?;
+        let directive = directive(&tokens[start..])?;
+        let (span, selector) =
+            if directive.path_span.start <= cursor && cursor < directive.path_span.end {
+                (directive.path_span, None)
+            } else {
+                let token = tokens.get(before.checked_sub(1)?)?;
+                let TokenKind::Identifier(name) = &token.kind else {
+                    return None;
+                };
+                if cursor >= token.span.end {
+                    return None;
+                }
+                let selection = Selection::at(directive.rest, token.span.start, token.span.end)?;
+                (
+                    token.span,
+                    Some(Selector {
+                        name: name.clone(),
+                        owner: selection.owner,
+                        type_only: selection.type_members.is_some(),
+                        public: directive.public,
+                    }),
+                )
+            };
+        let project = DocumentProject::for_completion(&document.path);
+        let overlays = self.overlays();
+        let module = project
+            .importable_modules(&overlays)
+            .into_iter()
+            .find(|module| module.name == directive.path)?;
+        Some(ImportTarget {
+            project,
+            overlays,
+            module,
+            range: text::range(source, span),
+            selector,
+        })
+    }
+
+    pub(super) fn import_definition(
+        &self,
+        params: &TextDocumentPositionParams,
+    ) -> Option<Location> {
+        let target = self.import_target(params)?;
+        if let Some(selector) = &target.selector {
+            let exports = target.exports(&selector.name);
+            let item = selector.find(&exports.items)?;
+            self.location(&exports.modules, item.definition.as_ref()?)
+        } else {
+            Some(Location::new(
+                self.uri(target.module.path())?,
+                Range::default(),
+            ))
+        }
+    }
+
+    pub(super) fn import_hover(&self, params: &TextDocumentPositionParams) -> Option<Hover> {
+        let target = self.import_target(params)?;
+        let value = if let Some(selector) = &target.selector {
+            let exports = target.exports(&selector.name);
+            let item = selector.find(&exports.items)?;
+            let mut value = signature(item);
+            if let Some(docs) = item.definition.as_ref().and_then(|definition| {
+                aremdoc::FunctionDocs::new(exports.modules.get(&definition.module)?)?
+                    .at(definition.span)
+            }) {
+                value.push_str("\n\n");
+                value.push_str(&docs);
+            }
+            value
+        } else {
+            module_preview(&target.module.name, &target.exports("").items)
+        };
+        Some(hover_text(value, target.range))
+    }
+
+    pub(super) fn resolve_completion(&self, mut item: CompletionItem) -> CompletionItem {
+        if let Some(preview) = self.import_completion_preview(&item) {
+            item.documentation = Some(Documentation::String(preview));
+        }
+        item
+    }
+
+    fn import_completion_preview(&self, item: &CompletionItem) -> Option<String> {
+        let data = item.data.as_ref()?;
+        let path: Vec<String> = serde_json::from_value(data.get("importPath")?.clone()).ok()?;
+        let document = self.documents.get(data.get("uri")?.as_str()?)?;
+        let project = DocumentProject::for_completion(&document.path);
+        let overlays = self.overlays();
+        let modules = project.importable_modules(&overlays);
+        if let Some(module) = modules.iter().find(|module| module.name == path) {
+            let exports = project.module_completion(&overlays, module, "");
+            return Some(module_preview(&path, &exports.items));
+        }
+        let children: BTreeSet<_> = modules
+            .iter()
+            .filter_map(|module| module.name.strip_prefix(path.as_slice())?.first())
+            .collect();
+        (!children.is_empty()).then(|| {
+            let heading = format!("Modules under {}", path.join("."));
+            preview(
+                heading,
+                children.iter().map(|name| (*name).clone()),
+                children.len(),
+            )
+        })
+    }
+}
+
+fn signature(item: &Completion) -> String {
+    match (&item.detail, item.kind) {
+        (Some(detail), CompletionKind::Type | CompletionKind::Trait) => detail.clone(),
+        (Some(detail), _) => format!("{} : {detail}", item.name),
+        (None, _) => item.name.clone(),
+    }
+}
+
+fn module_preview(path: &[String], exports: &[Completion]) -> String {
+    preview(
+        format!("Module {}", path.join(".")),
+        exports.iter().map(signature),
+        exports.len(),
+    )
+}
+
+fn preview(mut heading: String, entries: impl Iterator<Item = String>, count: usize) -> String {
+    use std::fmt::Write;
+
+    const LIMIT: usize = 16;
+    if count != 0 {
+        heading.push('\n');
+    }
+    for entry in entries.take(LIMIT) {
+        let _ = write!(heading, "\n{entry}");
+    }
+    if count > LIMIT {
+        let _ = write!(heading, "\n… and {} more", count - LIMIT);
+    }
+    heading
+}
 
 pub(super) struct Directive<'a> {
     pub path: Vec<String>,

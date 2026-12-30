@@ -5,12 +5,14 @@ mod imports;
 mod outline;
 mod text;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use aremc::infer::SourceLocation;
 use aremc::lexer::Span;
 use aremc::project::CheckedProject;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
@@ -18,9 +20,9 @@ use lsp_types::notification::{self, Notification as _};
 use lsp_types::request::{self, Request as _};
 use lsp_types::{
     CodeActionKind, CodeActionOptions, CodeActionParams, CodeActionProviderCapability,
-    CompletionOptions, DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind,
-    DocumentHighlightParams, DocumentSymbolParams, FoldingRangeParams, GotoDefinitionParams, Hover,
-    HoverContents, HoverParams, Location, MarkupContent, MarkupKind, PositionEncodingKind,
+    CompletionItem, CompletionOptions, DocumentFormattingParams, DocumentHighlight,
+    DocumentHighlightKind, DocumentHighlightParams, DocumentSymbolParams, FoldingRangeParams,
+    GotoDefinitionParams, Hover, HoverContents, HoverParams, Location, PositionEncodingKind,
     ServerCapabilities, TextDocumentPositionParams, TextDocumentSyncCapability,
     TextDocumentSyncKind, TextDocumentSyncOptions, TextEdit, Uri,
 };
@@ -65,6 +67,7 @@ fn run() -> Result<()> {
             ..CodeActionOptions::default()
         })),
         completion_provider: Some(CompletionOptions {
+            resolve_provider: Some(true),
             trigger_characters: Some(vec![".".into(), "(".into(), ",".into()]),
             ..CompletionOptions::default()
         }),
@@ -134,6 +137,7 @@ struct Server {
     checked: BTreeMap<String, Arc<CheckedProject>>,
     published: BTreeSet<String>,
     versioned_edits: bool,
+    bundled_sources: OnceCell<tempfile::TempDir>,
 }
 
 impl Server {
@@ -230,6 +234,10 @@ impl Server {
                 serde_json::from_value::<lsp_types::CompletionParams>(request.params)
                     .map(|params| json!(self.complete(params.text_document_position)))
             }
+            request::ResolveCompletionItem::METHOD => {
+                serde_json::from_value::<CompletionItem>(request.params)
+                    .map(|item| json!(self.resolve_completion(item)))
+            }
             request::CodeActionRequest::METHOD => {
                 serde_json::from_value::<CodeActionParams>(request.params)
                     .map(|params| json!(self.code_actions(params)))
@@ -288,7 +296,7 @@ impl Server {
         )
     }
 
-    fn query(&self, params: TextDocumentPositionParams) -> Option<(&CheckedProject, usize)> {
+    fn query(&self, params: &TextDocumentPositionParams) -> Option<(&CheckedProject, usize)> {
         let checked = self.checked.get(params.text_document.uri.as_str())?;
         let source = &checked.project.modules[&checked.project.entry].source;
         let offset = text::offset_at(source, params.position)?;
@@ -296,6 +304,11 @@ impl Server {
     }
 
     fn hover(&self, params: TextDocumentPositionParams) -> Option<Hover> {
+        self.semantic_hover(&params)
+            .or_else(|| self.import_hover(&params))
+    }
+
+    fn semantic_hover(&self, params: &TextDocumentPositionParams) -> Option<Hover> {
         let (checked, offset) = self.query(params)?;
         let entry = checked.entry();
         let (span, ty) = at(
@@ -308,15 +321,7 @@ impl Server {
             .find(|binding| binding.span == *span)
             .map_or_else(|| ty.to_string(), ToString::to_string);
         let source = &checked.project.modules[&checked.project.entry].source;
-        let target = at(entry.references.iter().chain(&entry.trait_methods), offset)
-            .map(|(_, target)| target)
-            .or_else(|| {
-                let (_, method) = at(entry.generic_trait_methods.iter(), offset)?;
-                entry
-                    .trait_method_locations
-                    .get(&method.trait_name)?
-                    .get(&method.method)
-            });
+        let target = reference(checked, offset);
         let (module, declaration) = target.map_or((&checked.project.entry, *span), |target| {
             (&target.module, target.span)
         });
@@ -330,52 +335,32 @@ impl Server {
             value.push_str("\n\n");
             value.push_str(&docs);
         }
-        Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::PlainText,
-                value,
-            }),
-            range: Some(text::range(source, *span)),
-        })
+        Some(hover_text(value, text::range(source, *span)))
     }
 
     fn definition(&self, params: TextDocumentPositionParams) -> Option<Location> {
-        if let Some(location) = self.import_definition(&params) {
-            return Some(location);
+        if let Some((checked, offset)) = self.query(&params)
+            && let Some(target) = reference(checked, offset)
+        {
+            return self.location(&checked.project.modules, target);
         }
-        let (checked, offset) = self.query(params)?;
-        let entry = checked.entry();
-        let (_, target) = at(entry.references.iter().chain(&entry.trait_methods), offset)?;
-        let source = &checked.project.modules.get(&target.module)?.source;
+        self.import_definition(&params)
+    }
+
+    fn location(
+        &self,
+        modules: &BTreeMap<PathBuf, aremc::project::SourceModule>,
+        target: &SourceLocation,
+    ) -> Option<Location> {
+        let source = &modules.get(&target.module)?.source;
         Some(Location::new(
             self.uri(&target.module)?,
             text::range(source, target.span),
         ))
     }
 
-    fn import_definition(&self, params: &TextDocumentPositionParams) -> Option<Location> {
-        let document = self.documents.get(params.text_document.uri.as_str())?;
-        let cursor = text::offset_at(&document.text, params.position)?;
-        let tokens = aremc::lexer::lex(&document.text).ok()?;
-        let before = tokens.partition_point(|token| token.span.start <= cursor);
-        let start = tokens[..before].iter().rposition(imports::is_directive)?;
-        let directive = imports::directive(&tokens[start..])?;
-        if cursor < directive.path_span.start || cursor >= directive.path_span.end {
-            return None;
-        }
-        let project = aremgo::DocumentProject::for_completion(&document.path);
-        let module = project
-            .importable_modules(&self.overlays())
-            .into_iter()
-            .find(|module| module.name == directive.path)?;
-        Some(Location::new(
-            self.uri(module.path())?,
-            lsp_types::Range::default(),
-        ))
-    }
-
     fn highlights(&self, params: TextDocumentPositionParams) -> Option<Vec<DocumentHighlight>> {
-        let (checked, offset) = self.query(params)?;
+        let (checked, offset) = self.query(&params)?;
         let references = &checked.entry().references;
         let target = at(references.iter(), offset)
             .map(|(_, target)| target)
@@ -411,11 +396,56 @@ impl Server {
     }
 
     fn uri(&self, path: &Path) -> Option<Uri> {
+        let bundled_path;
+        let path = if let Some(module) = aremc::stdlib::by_path(path) {
+            if self.bundled_sources.get().is_none() {
+                let root = fs::canonicalize(std::env::temp_dir()).ok()?;
+                self.bundled_sources
+                    .set(
+                        tempfile::Builder::new()
+                            .prefix("aremlsp-")
+                            .tempdir_in(root)
+                            .ok()?,
+                    )
+                    .ok()?;
+            }
+            bundled_path = self.bundled_sources.get()?.path().join(module.path);
+            if !bundled_path.is_file() {
+                fs::create_dir_all(bundled_path.parent()?).ok()?;
+                fs::write(&bundled_path, module.source).ok()?;
+            }
+            &bundled_path
+        } else {
+            path
+        };
         self.documents
             .iter()
             .find(|(_, document)| document.path == path)
             .and_then(|(uri, _)| uri.parse().ok())
             .or_else(|| Url::from_file_path(path).ok()?.as_str().parse().ok())
+    }
+}
+
+fn reference(checked: &CheckedProject, offset: usize) -> Option<&SourceLocation> {
+    let entry = checked.entry();
+    at(entry.references.iter().chain(&entry.trait_methods), offset)
+        .map(|(_, target)| target)
+        .or_else(|| {
+            let (_, method) = at(entry.generic_trait_methods.iter(), offset)?;
+            entry
+                .trait_method_locations
+                .get(&method.trait_name)?
+                .get(&method.method)
+        })
+}
+
+fn hover_text(value: String, range: lsp_types::Range) -> Hover {
+    Hover {
+        contents: HoverContents::Markup(lsp_types::MarkupContent {
+            kind: lsp_types::MarkupKind::PlainText,
+            value,
+        }),
+        range: Some(range),
     }
 }
 

@@ -149,26 +149,37 @@ impl Server {
             {
                 return Some(Vec::new());
             }
-            if token.kind == TokenKind::Open {
-                let modules = project.importable_modules(&overlays);
-                return Some(module_items(&modules, &qualifier, prefix, range).collect());
-            }
-            if token.kind == TokenKind::Unopen {
-                let mut modules: BTreeSet<_> = before[..before.len() - 1]
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, token)| token.kind == TokenKind::Open)
-                    .filter_map(|(index, _)| {
-                        imports::directive(&before[index..]).map(|open| open.path)
-                    })
-                    .collect();
-                modules.insert(vec!["Core".into(), "Prelude".into()]);
-                return Some(path_items(
-                    modules.iter().map(Vec::as_slice),
-                    &qualifier,
-                    prefix,
-                    range,
-                ));
+            if imports::is_directive(token) {
+                let mut items = if token.kind == TokenKind::Unopen {
+                    let mut opened: BTreeSet<_> = before[..before.len() - 1]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, token)| token.kind == TokenKind::Open)
+                        .filter_map(|(index, _)| {
+                            imports::directive(&before[index..]).map(|open| open.path)
+                        })
+                        .collect();
+                    opened.insert(vec!["Core".into(), "Prelude".into()]);
+                    path_items(opened.iter().map(Vec::as_slice), &qualifier, prefix, range)
+                } else {
+                    module_items(
+                        &project.importable_modules(&overlays),
+                        &qualifier,
+                        prefix,
+                        range,
+                    )
+                    .collect()
+                };
+                for item in &mut items {
+                    let mut path = qualifier.clone();
+                    path.push(item.label.clone());
+                    item.detail = Some(path.join("."));
+                    item.data = Some(serde_json::json!({
+                        "importPath": path,
+                        "uri": params.text_document.uri.as_str(),
+                    }));
+                }
+                return Some(items);
             }
         }
         let mut probe_text = source.clone();
@@ -292,14 +303,14 @@ fn replace(range: Range, new_text: String) -> CompletionTextEdit {
     CompletionTextEdit::Edit(TextEdit::new(range, new_text))
 }
 
-struct Selection {
-    owner: Option<String>,
+pub(super) struct Selection {
+    pub owner: Option<String>,
     selected: BTreeSet<(Option<String>, String)>,
-    type_members: Option<BTreeSet<String>>,
+    pub type_members: Option<BTreeSet<String>>,
 }
 
 impl Selection {
-    fn at(tokens: &[Token], start: usize, end: usize) -> Option<Self> {
+    pub(super) fn at(tokens: &[Token], start: usize, end: usize) -> Option<Self> {
         let [
             Token {
                 kind: TokenKind::LeftParen,

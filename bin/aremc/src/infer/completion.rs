@@ -117,8 +117,12 @@ pub(crate) fn complete_exports(
                 .map(|(name, canonical)| Completion {
                     name: name.clone(),
                     kind,
-                    detail: Some(canonical.clone()),
-                    definition: None,
+                    detail: Some(inferencer.nominal_detail(canonical, name, kind)),
+                    definition: match kind {
+                        CompletionKind::Type => inferencer.type_definitions.get(canonical),
+                        _ => inferencer.trait_definitions.get(canonical),
+                    }
+                    .cloned(),
                     constructor_of: None,
                 }),
         );
@@ -183,6 +187,24 @@ fn qualifier(path: &[String]) -> String {
 }
 
 impl Inferencer {
+    fn nominal_detail(&self, canonical: &str, spelling: &str, kind: CompletionKind) -> String {
+        let (keyword, parameters) = match kind {
+            CompletionKind::Type => {
+                let ty = &self.types[canonical];
+                (
+                    if ty.opaque { "opaque type" } else { "type" },
+                    &ty.parameters,
+                )
+            }
+            _ => ("trait", &self.traits[canonical].parameters),
+        };
+        let application = Type::Named {
+            name: spelling.into(),
+            arguments: parameters.iter().copied().map(Type::Variable).collect(),
+        };
+        format!("{keyword} {application}")
+    }
+
     pub(super) fn at_completion(&self, span: Span, name: &str) -> bool {
         name == COMPLETION_PROBE
             && self.completion.as_ref().is_some_and(|query| {
@@ -274,8 +296,8 @@ impl Inferencer {
                 name,
                 &prefix,
                 CompletionKind::Type,
-                None,
-                || Some(qualified.clone()),
+                self.type_definitions.get(qualified),
+                || Some(self.nominal_detail(qualified, name, CompletionKind::Type)),
             );
         }
         for (spelling, trait_name) in &self.trait_scope {
@@ -306,8 +328,8 @@ impl Inferencer {
                 name,
                 &prefix,
                 CompletionKind::Trait,
-                None,
-                || Some(qualified.clone()),
+                self.trait_definitions.get(qualified),
+                || Some(self.nominal_detail(qualified, name, CompletionKind::Trait)),
             );
         }
         self.finish_completion(items, CompletionSite::Trait, span)

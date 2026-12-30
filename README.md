@@ -99,11 +99,13 @@ completes module paths in `open` and `unopen`, import selectors (including
 constructors), in-scope names, qualified members, types, trait bounds, and
 record fields. It suggests public exports from project modules, cached
 dependencies, and bundled libraries, and adds or extends a selective `open`
-when needed. Go to Definition also opens project and dependency modules from
-their import paths. Hover and completion show
-inferred types and the same function documentation as `aremdoc`, including
-for bundled functions and unsaved edits. The server also jumps to declarations
-and checks unsaved buffers with both `aremc` and Rust, including Rust borrow errors.
+when needed. Hover over an import path, or open its completion details, to
+preview public exports and their signatures. Go to Definition opens modules
+from their import paths and follows names and selectors to declarations in
+project, dependency, and bundled library source. Hover and completion show
+inferred types and function documentation from `aremdoc`, and type completion
+shows generic parameters. The server checks unsaved buffers with both `aremc`
+and Rust, including Rust borrow errors.
 Editor commands can format an unsaved document with the same rules as
 `aremfmt`, show its declaration outline, fold imports, comments and declarations,
 and highlight occurrences of a resolved name in the current file.

@@ -75,6 +75,25 @@ impl Server {
         };
         self.checked.clear();
         for (uri, document) in &self.documents {
+            if let Some(module) = self
+                .bundled_sources
+                .get()
+                .and_then(|root| document.path.strip_prefix(root.path()).ok())
+                .and_then(aremc::stdlib::by_path)
+            {
+                if document.text == module.source
+                    && let Ok(checked) = aremc::project::check_bundled(
+                        &module
+                            .name
+                            .iter()
+                            .map(|name| (*name).into())
+                            .collect::<Vec<_>>(),
+                    )
+                {
+                    self.checked.insert(uri.clone(), Arc::new(checked));
+                }
+                continue;
+            }
             match DocumentProject::load(&document.path)
                 .and_then(|project| project.check(&overlays).map(|checked| (project, checked)))
             {

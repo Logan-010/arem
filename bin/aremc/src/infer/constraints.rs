@@ -189,6 +189,9 @@ impl Inferencer {
                 let trait_name = self.trait_scope.get(&spelling).cloned().ok_or_else(|| {
                     self.error(bound.span, format!("unknown trait bound `{spelling}`"))
                 })?;
+                if let Some(definition) = self.trait_definitions.get(&trait_name) {
+                    self.references.insert(bound.span, definition.clone());
+                }
                 let arity = self.traits[&trait_name].parameters.len();
                 if bound.arguments.len() != arity {
                     return Err(self.error(

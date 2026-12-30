@@ -64,6 +64,10 @@ impl Client {
             initialize["capabilities"]["completionProvider"]["triggerCharacters"],
             json!([".", "(", ","])
         );
+        assert_eq!(
+            initialize["capabilities"]["completionProvider"]["resolveProvider"],
+            true
+        );
         client.notify("initialized", json!({}));
         client
     }
@@ -536,6 +540,11 @@ fn completion_discovers_module_paths_from_the_project_root_and_bundles() {
     let items = completion(&mut client, &uri, source, "Library.Qu");
     assert_eq!(items[0]["textEdit"]["newText"], "Queries");
     assert!(items[0]["additionalTextEdits"].is_null());
+    let preview = client.request(21, "completionItem/resolve", items[0].clone());
+    assert_eq!(
+        preview["documentation"],
+        "Module Library.Queries\n\nanswer : I32"
+    );
     let source = "open Std.Crypto.Ae";
     replace(&mut client, &uri, 3, source);
     client.diagnostics();
@@ -628,6 +637,16 @@ fn import_selectors_complete_types_constructors_and_public_exports() {
         target["uri"],
         Url::from_file_path(&library).unwrap().as_str()
     );
+    let ty = client.request(22, "textDocument/definition", position(&uri, 0, 15));
+    assert_eq!(ty["uri"], target["uri"]);
+    assert_eq!(ty["range"]["start"], json!({"line": 0, "character": 9}));
+    let constructor = client.request(23, "textDocument/hover", position(&uri, 0, 20));
+    assert!(
+        constructor["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .starts_with("Empty : ")
+    );
     let source = "open Library (Bo (Empty))";
     replace(&mut client, &uri, 3, source);
     client.diagnostics();
@@ -647,6 +666,144 @@ fn import_selectors_complete_types_constructors_and_public_exports() {
 }
 
 #[test]
+fn bundled_imports_preview_and_navigate_to_openable_sources() {
+    let directory = tempfile::tempdir().unwrap();
+    let scratch = uri(&directory.path().join("Scratch.arem"));
+    let source = "open Core.Option (Option, Option (Some), is_some)\n\
+                  let present = is_some (&(Some 42))\n";
+    let mut client = Client::new();
+    client.open(&scratch, source);
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+
+    let hover = client.request(10, "textDocument/hover", position(&scratch, 0, 12));
+    let preview = hover["contents"]["value"].as_str().unwrap();
+    assert!(preview.contains("Module Core.Option"));
+    assert!(preview.contains("type Option<'a>"));
+    assert!(preview.contains("is_some : &Core.Option.Option<'a> -> Bool"));
+
+    let module = client.request(11, "textDocument/definition", position(&scratch, 0, 12));
+    let target_uri = module["uri"].as_str().unwrap();
+    let target = Url::parse(target_uri).unwrap().to_file_path().unwrap();
+    let library = fs::read_to_string(target).unwrap();
+    let symbol = client.request(12, "textDocument/definition", position(&scratch, 1, 16));
+    assert_eq!(symbol["uri"], target_uri);
+    let line = symbol["range"]["start"]["line"].as_u64().unwrap() as usize;
+    assert!(
+        library
+            .lines()
+            .nth(line)
+            .unwrap()
+            .starts_with("pub let is_some")
+    );
+
+    let selector = client.request(13, "textDocument/definition", position(&scratch, 0, 35));
+    assert_eq!(selector["uri"], target_uri);
+    let line = selector["range"]["start"]["line"].as_u64().unwrap() as usize;
+    assert!(
+        library
+            .lines()
+            .nth(line)
+            .unwrap()
+            .starts_with("pub type Option")
+    );
+
+    client.open(target_uri, &library);
+    client.diagnostics();
+    client.diagnostics();
+    let column = library.lines().nth(line).unwrap().find("Option").unwrap() as u32;
+    let use_line = library
+        .lines()
+        .position(|line| line.starts_with("pub let is_some"))
+        .unwrap();
+    let use_column = library
+        .lines()
+        .nth(use_line)
+        .unwrap()
+        .find("&Option")
+        .unwrap()
+        + 1;
+    let ty = client.request(
+        14,
+        "textDocument/definition",
+        position(target_uri, use_line as u32, use_column as u32),
+    );
+    assert_eq!(ty["uri"], target_uri);
+    assert_eq!(
+        ty["range"]["start"],
+        json!({"line": line, "character": column})
+    );
+    client.close();
+}
+
+#[test]
+fn dependency_imports_preview_typed_exports_and_follow_reexports() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    fs::create_dir_all(root.join("app/src")).unwrap();
+    fs::create_dir_all(root.join("shared/src")).unwrap();
+    fs::write(
+        root.join("app/Aremgo.toml"),
+        "[package]\nname = 'app'\n[dependencies]\nShared = { path = '../shared' }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("shared/Aremgo.toml"),
+        "[package]\nname = 'shared'\n",
+    )
+    .unwrap();
+    let api = root.join("shared/src/Api.arem");
+    let implementation = root.join("shared/src/Implementation.arem");
+    fs::write(&api, "open public Implementation\n").unwrap();
+    fs::write(&implementation,
+        "pub type Boxed<'a> = Boxed of 'a\n(** Scale an integer. *)\npub let scale (value : I32) = value\nlet hidden = 0\n",
+    ).unwrap();
+    let scratch = uri(&root.join("app/src/Scratch.arem"));
+    let mut client = Client::new();
+    let source = "open Shared.Ap";
+    client.open(&scratch, source);
+    client.diagnostics();
+    let items = completion(&mut client, &scratch, source, "Shared.Ap");
+    assert_eq!(items[0]["label"], "Api");
+    assert_eq!(items[0]["detail"], "Shared.Api");
+    let resolved = client.request(30, "completionItem/resolve", items[0].clone());
+    let preview = resolved["documentation"].as_str().unwrap();
+    assert!(preview.contains("scale : I32 -> I32"));
+    assert!(preview.contains("type Boxed<'a>"));
+    assert!(!preview.contains("hidden"));
+
+    let source = "open Shared.Api (Boxed, scale)\nlet result = scale 7\n";
+    replace(&mut client, &scratch, 2, source);
+    assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    let goto = client.request(31, "textDocument/definition", position(&scratch, 0, 13));
+    assert_eq!(goto["uri"], uri(&api));
+    for (line, column) in [(0, 25), (1, 14)] {
+        let goto = client.request(
+            32,
+            "textDocument/definition",
+            position(&scratch, line, column),
+        );
+        assert_eq!(goto["uri"], uri(&implementation));
+        assert_eq!(goto["range"]["start"]["line"], 2);
+    }
+    let goto = client.request(33, "textDocument/definition", position(&scratch, 0, 18));
+    assert_eq!(goto["uri"], uri(&implementation));
+    assert_eq!(goto["range"]["start"]["line"], 0);
+
+    let source = "open Shared.Api (scale)\nlet result = sc";
+    replace(&mut client, &scratch, 3, source);
+    client.diagnostics();
+    let items = completion(&mut client, &scratch, source, "= sc");
+    assert_eq!(items[0]["detail"], "I32 -> I32");
+    assert!(
+        items[0]["documentation"]
+            .as_str()
+            .unwrap()
+            .ends_with("Scale an integer.")
+    );
+    client.close();
+}
+
+#[test]
 fn type_and_trait_completion_offer_the_right_imports_in_each_namespace() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(
@@ -662,6 +819,7 @@ fn type_and_trait_completion_offer_the_right_imports_in_each_namespace() {
     let items = completion(&mut client, &uri, source, ": RowSh");
     assert_eq!(items.as_array().unwrap().len(), 1);
     assert_eq!(items[0]["label"], "RowShape");
+    assert_eq!(items[0]["detail"], "type RowShape — Library");
     assert_eq!(
         items[0]["additionalTextEdits"][0]["newText"],
         "open Library (RowShape)\n"
@@ -698,6 +856,14 @@ fn type_and_trait_completion_offer_the_right_imports_in_each_namespace() {
         "open Library (RowScore)\nlet carry<'a : RowScore> (shape : 'a) = shape\n",
     );
     assert_eq!(client.diagnostics()["diagnostics"], json!([]));
+    let target = client.request(22, "textDocument/definition", position(&uri, 1, 17));
+    assert_eq!(
+        target["uri"],
+        Url::from_file_path(directory.path().join("Library.arem"))
+            .unwrap()
+            .as_str()
+    );
+    assert_eq!(target["range"]["start"]["line"], 1);
     client.close();
 }
 

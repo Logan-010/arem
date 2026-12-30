@@ -132,7 +132,8 @@ pub fn find(name: &[String]) -> Option<&'static CoreModule> {
     })
 }
 
-pub(crate) fn by_path(path: &Path) -> Option<&'static CoreModule> {
+/// Look up an embedded source by its virtual compiler path.
+pub fn by_path(path: &Path) -> Option<&'static CoreModule> {
     modules().find(|module| path == Path::new(module.path))
 }
 

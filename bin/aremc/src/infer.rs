@@ -523,6 +523,7 @@ struct Inferencer {
     binding_types: BTreeMap<Span, Type>,
     references: BTreeMap<Span, SourceLocation>,
     type_definitions: BTreeMap<String, SourceLocation>,
+    trait_definitions: BTreeMap<String, SourceLocation>,
     trait_method_locations: BTreeMap<String, BTreeMap<String, SourceLocation>>,
     binding_outlives: BTreeMap<Span, Vec<(Type, Type)>>,
     checked_patterns: BTreeMap<Span, CheckedPattern>,

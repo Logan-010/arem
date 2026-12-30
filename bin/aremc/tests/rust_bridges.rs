@@ -8,6 +8,27 @@ mod support;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn std_io_other_constructs_a_native_error_from_a_message() {
+    Fixture::new(
+        r#"
+open Alloc.String (from)
+open Core.IO (pure)
+open Core.Result
+open Std.IO (Display, IoError, other, print_line_or_panic)
+
+foreign impl Display for IoError {}
+
+let fail (message : String) : Result<Unit, IoError> = Err (other message)
+
+let main = match fail (String.from "invalid input") with
+  | Ok _ -> pure ()
+  | Err error -> print_line_or_panic error
+"#,
+    )
+    .stdout("invalid input\n");
+}
+
+#[test]
 fn contextual_consuming_callable_inference_compiles_and_runs() {
     Fixture::new("open Alloc.String (from)\nopen Core.IO\nlet invoke : FnOnce<FnOnce<I32, I32>, I32> = fun once action -> action 41\nlet accept (run : FnOnce<FnOnce<I32, I32>, I32>) = run (fun once value -> value + 1)\nlet main = if accept invoke = 42 then print_line (String.from \"contextual\") else pure ()").stdout("contextual\n");
 }

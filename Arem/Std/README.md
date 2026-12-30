@@ -5,7 +5,7 @@ each module explicitly; `open Std` does not import its children.
 
 | Import | Available operations | Rust backing |
 | --- | --- | --- |
-| `Std.IO` | Standard streams, boxed `Reader`/`Writer` handles, byte IO, and line printing | `std::io` |
+| `Std.IO` | Standard streams, boxed `Reader`/`Writer` handles, byte IO, line printing, and `IoError` construction | `std::io` |
 | `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
 | `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
 | `Std.Fs` | `file_exists`, `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
@@ -59,6 +59,9 @@ directories), `Ok false` for a missing path, or `Err` if the check fails.
 `Std.Random.buffer : U32 -> IO<Vec<U8>>` allocates and fills exactly the
 requested number of bytes when performed, including an empty buffer for
 length zero. `boolean ()` and `u64 ()` produce uniform values in `IO`.
+
+`Std.IO.other : String -> IoError` creates an error of kind `Other` from an
+owned message. Use it directly, for example `Err (Std.IO.other (String.from "invalid input"))`.
 
 ## Standard streams
 
