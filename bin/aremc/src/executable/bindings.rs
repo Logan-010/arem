@@ -71,7 +71,9 @@ impl Generator<'_> {
         if definition.declaration.pure {
             let (argument, result) = crate::infer::pure_signature(
                 &self.checked.modules[module].binding_types[&span],
+                &self.checked.entry().types,
                 false,
+                "",
             )
             .expect("checked pure signature");
             return Ok(crate::codegen::pure_call(

@@ -11,6 +11,7 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::Type;
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError, SourceModule};
+use crate::stdlib::local_hosted_type;
 use crate::syntax::{Binding, Expr, ExprKind, Item, MatchArm};
 use crate::syntax::{RustAttribute, RustAttributeKind};
 
@@ -213,20 +214,6 @@ const ASYNC_MODULE: &str = "Std/Async.arem";
 
 fn concurrent_module(path: &str) -> bool {
     path == CONCURRENT_MODULE || path.starts_with("Std/Concurrent/")
-}
-
-fn local_hosted_type(path: &str) -> bool {
-    path.split_once("::").is_some_and(|(module, _)| {
-        matches!(
-            module,
-            "__arem_concurrent"
-                | "__arem_future"
-                | "__arem_async"
-                | "__arem_async_http"
-                | "__arem_sync_io"
-                | "__arem_async_io"
-        )
-    })
 }
 
 pub(crate) fn hosted_support(fragments: &[&str]) -> String {
@@ -594,9 +581,13 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         }
                     }
                     Item::Foreign(declaration) if declaration.pure => {
-                        let (argument, result) =
-                            crate::infer::pure_signature(&signatures[&declaration.span].ty, no_std)
-                                .expect("checked pure signature");
+                        let (argument, result) = crate::infer::pure_signature(
+                            &signatures[&declaration.span].ty,
+                            &checked.entry().types,
+                            no_std,
+                            "super::",
+                        )
+                        .expect("checked pure signature");
                         let symbol = Symbol::PureForeign {
                             rust: declaration.rust.clone(),
                             argument,
@@ -1118,16 +1109,19 @@ mod __arem_callable_contracts {
     }
     for (name, symbol) in &exports_by_file[&checked.project.entry] {
         if let Symbol::PureForeign {
-            rust,
-            argument,
-            result,
-            module,
-            span,
+            rust, module, span, ..
         } = symbol
         {
             let source = &checked.project.modules[&checked.project.entry];
             let name = export_name(name, *span).map_err(|diagnostic| source.error(diagnostic))?;
-            let body = pure_application(module.as_deref(), rust, argument, result, "__value");
+            let (argument, result) = crate::infer::pure_signature(
+                &checked.entry().binding_types[span],
+                &checked.entry().types,
+                no_std,
+                "self::",
+            )
+            .expect("checked pure signature");
+            let body = pure_application(module.as_deref(), rust, &argument, &result, "__value");
             writeln!(
                 output,
                 "pub fn {name}(__value: {argument}) -> {result} {{ {body} }}"

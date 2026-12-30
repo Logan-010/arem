@@ -114,6 +114,20 @@ pub(crate) const IO_TYPE: &str = "Core.IO.IO";
 pub(crate) const FUTURE_TYPE: &str = "Std.Async.Future";
 pub(crate) const FOREIGN_ASYNC_TYPE: &str = "@foreign-async";
 
+pub(crate) fn local_hosted_type(path: &str) -> bool {
+    path.split_once("::").is_some_and(|(module, _)| {
+        matches!(
+            module,
+            "__arem_concurrent"
+                | "__arem_future"
+                | "__arem_async"
+                | "__arem_async_http"
+                | "__arem_sync_io"
+                | "__arem_async_io"
+        )
+    })
+}
+
 pub(crate) fn short_value_qualifier(path: &[String]) -> Option<&'static str> {
     (path == ["Alloc", "String"]).then_some("String")
 }

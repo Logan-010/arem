@@ -222,17 +222,55 @@ pub(crate) fn recursive_edge(ty: &Type, nominal: &str) -> bool {
     declarations::contains_named(ty, nominal)
 }
 
-pub(crate) fn pure_signature(ty: &Type, no_std: bool) -> Option<(String, String)> {
-    fn native(ty: &Type, no_std: bool) -> Option<String> {
+pub(crate) fn pure_signature(
+    ty: &Type,
+    types: &BTreeMap<String, DefinedType>,
+    no_std: bool,
+    hosted_prefix: &str,
+) -> Option<(String, String)> {
+    fn native(
+        ty: &Type,
+        types: &BTreeMap<String, DefinedType>,
+        no_std: bool,
+        hosted_prefix: &str,
+    ) -> Option<String> {
         let Type::Named { name, arguments } = ty else {
             return None;
         };
+        let native_arg = |ty| native(ty, types, no_std, hosted_prefix);
+        if name == "@ref" {
+            return match arguments.as_slice() {
+                [referent] => Some(format!("&{}", native_arg(referent)?)),
+                _ => None,
+            };
+        }
         if name == "@tuple" {
             let fields = arguments
                 .iter()
-                .map(|ty| native(ty, no_std))
+                .map(native_arg)
                 .collect::<Option<Vec<_>>>()?;
             return Some(format!("({})", fields.join(", ")));
+        }
+        let path = if name == crate::stdlib::RESULT_TYPE {
+            Some("core::result::Result")
+        } else {
+            types.get(name).and_then(|ty| ty.rust.as_deref())
+        };
+        if let Some(path) = path {
+            let prefix = if crate::stdlib::local_hosted_type(path) {
+                hosted_prefix
+            } else {
+                "::"
+            };
+            let arguments = arguments
+                .iter()
+                .map(native_arg)
+                .collect::<Option<Vec<_>>>()?;
+            return Some(if arguments.is_empty() {
+                format!("{prefix}{path}")
+            } else {
+                format!("{prefix}{path}<{}>", arguments.join(", "))
+            });
         }
         if !arguments.is_empty() {
             return None;
@@ -248,7 +286,10 @@ pub(crate) fn pure_signature(ty: &Type, no_std: bool) -> Option<(String, String)
     let Type::Function(argument, result) = ty else {
         return None;
     };
-    Some((native(argument, no_std)?, native(result, no_std)?))
+    Some((
+        native(argument, types, no_std, hosted_prefix)?,
+        native(result, types, no_std, hosted_prefix)?,
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

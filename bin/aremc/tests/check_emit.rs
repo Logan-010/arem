@@ -83,6 +83,44 @@ fn check_emit_accepts_valid_foreign_rust() {
     );
 }
 
+#[test]
+fn foreign_pure_can_clone_a_borrowed_vector_without_io() {
+    let fixture = Fixture::new(
+        r#"
+open Alloc.Vec (Vec, singleton)
+pub foreign pure clone_bytes : &Vec<U8> -> Vec<U8> = rust "core::clone::Clone::clone"
+pub let copy (bytes : &Vec<U8>) = clone_bytes bytes
+test keeps_original =
+  let original = singleton 42u8 in
+  let _ = (copy &original, original) in
+  ()
+"#,
+    );
+    let checked = fixture.check().unwrap();
+    for rust in [
+        aremc::executable::emit_rust_check(&checked),
+        aremc::codegen::emit_rust(&checked),
+        aremc::codegen::emit_rust_no_std(&checked),
+    ] {
+        let rust = rust.unwrap();
+        let output = fixture.rustc(&rust);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn foreign_pure_cannot_return_an_io_action() {
+    let fixture = Fixture::new(
+        "open Core.IO (IO)\nforeign pure action : I32 -> IO<I32> = rust \"core::convert::identity\"",
+    );
+    let error = fixture.check().unwrap_err();
+    assert!(error.to_string().contains("without IO"), "{error}");
+}
+
 /// Arem's own checker treats foreign Rust bodies as opaque, so an ill-typed
 /// body passes Arem checking but must fail rustc's type check.
 #[test]

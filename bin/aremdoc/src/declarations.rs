@@ -262,7 +262,7 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
                 "foreign",
                 declaration.name.clone(),
                 format!(
-                    "{}{}foreign {}{}{} : {} = rust {:?}",
+                    "{}foreign {}{}{}{} : {} = rust {:?}",
                     visibility(declaration.public),
                     if declaration.pure { "pure " } else { "" },
                     if declaration.asynchronous {
@@ -276,7 +276,7 @@ pub(super) fn describe(item: &Item, source: &str, lexed: &LexedSource) -> Vec<De
                     declaration.rust
                 ),
                 if declaration.pure {
-                    "Explicit purity promise for a Rust scalar function; rustc validates the signature."
+                    "Calls Rust directly without IO. Purity is an explicit promise; rustc validates the signature."
                 } else if declaration.asynchronous {
                     "Rust async operations must be awaited inside an Arem async body."
                 } else {

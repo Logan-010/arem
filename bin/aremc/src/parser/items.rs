@@ -107,8 +107,6 @@ impl Parser<'_> {
                 let start = item_start;
                 let macro_keyword = |token: &TokenKind| matches!(token, TokenKind::Identifier(name) if name == "macro");
                 let next = self.tokens.get(self.cursor + 1).map(|token| &token.kind);
-                let pure_macro = next.is_some_and(macro_keyword)
-                    && matches!(self.peek(), Some(TokenKind::Identifier(word)) if word == "pure");
                 if next.is_some_and(macro_keyword)
                     && (self.peek() == Some(&TokenKind::Unsafe)
                         || matches!(self.peek(), Some(TokenKind::Identifier(word)) if word == "safe"))
@@ -117,12 +115,26 @@ impl Parser<'_> {
                         "use `foreign macro` and put unsafe invocations inside `unsafe (...)`",
                     ));
                 }
-                if self.peek().is_some_and(macro_keyword) || pure_macro {
+                // `pure` remains a valid name in `foreign pure : ...`.
+                let postfix_pure = matches!(self.peek(), Some(TokenKind::Identifier(word)) if word == "pure")
+                    && matches!(
+                        next,
+                        Some(
+                            TokenKind::Identifier(_)
+                                | TokenKind::Async
+                                | TokenKind::Type
+                                | TokenKind::Trait
+                        )
+                    );
+                if postfix_pure {
+                    self.bump()?;
+                    if pure_foreign {
+                        return Err(self.error("declare foreign purity only once"));
+                    }
+                }
+                if self.peek().is_some_and(macro_keyword) {
                     if pure_foreign || public {
                         return Err(self.error("foreign macros are module-local; write `foreign macro` or `foreign pure macro`"));
-                    }
-                    if pure_macro {
-                        self.bump()?;
                     }
                     self.bump()?; // macro
                     let name = self.identifier()?;
@@ -132,14 +144,14 @@ impl Parser<'_> {
                     items.push(Item::ForeignMacro(ForeignMacroDeclaration {
                         name,
                         rust,
-                        pure: pure_macro,
+                        pure: postfix_pure,
                         span: Span {
                             start,
                             end: self.previous_end(),
                         },
                     }));
                 } else if self.peek() == Some(&TokenKind::Type) {
-                    if pure_foreign {
+                    if pure_foreign || postfix_pure {
                         return Err(self.error("foreign types do not take a purity declaration"));
                     }
                     let mut declaration = self.type_declaration(true)?;
@@ -150,6 +162,7 @@ impl Parser<'_> {
                     if self.peek() == Some(&TokenKind::Trait) {
                         return Err(self.error("Rust trait declarations require an explicit pure foreign trait promise"));
                     }
+                    let pure_foreign = pure_foreign || postfix_pure;
                     let asynchronous = self.eat(&TokenKind::Async);
                     if asynchronous && (pure_foreign || public) {
                         return Err(self.error(

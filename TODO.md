@@ -435,6 +435,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Add hosted and Tokio standard-stream handles, `Read`/`Write` bounds, and byte IO.
 - [x] Add boxed `Reader` and `Writer` handles for synchronous and Tokio byte IO.
 - [x] Expose `std::io::Error::other` as the pure `Std.IO.other` constructor.
+- [x] Accept `foreign pure` functions with concrete native signatures, including borrowed vectors, without an IO action.
 - [x] Add `Std.IO.read_exact` and `Std.IO.write_all` for fixed-size reads and complete writes.
 - [x] Sequence nested IO, Result, and Option with multi-star binds.
 - [x] Add synchronous and Tokio `file_exists` checks that preserve IO errors.

@@ -93,7 +93,7 @@ and consuming curry stages where later arguments capture earlier owned ones.
 Rust validates the Rust signature against the declared Arem types.
 
 For a deterministic foreign operation that does not touch external or shared
-state, prefer `pure foreign` when its signature is supported. Otherwise, a pure
+state, prefer `foreign pure` when its signature is supported. Otherwise, a pure
 Arem wrapper can run a private foreign action with `unsafe_perform_io`. Alloc
 uses this for native vector operations and limits internal mutation to buffers
 it owns.
@@ -140,15 +140,19 @@ Plain Rust callbacks return values directly; fallible callbacks return Rust
 `Result` as their ordinary result. See [library callbacks](library-callables.md)
 for the allocation-free native generic callable boundary.
 
-For scalar functions like Rust's native float methods, `pure foreign` makes an
-explicit purity promise and calls Rust immediately:
+`foreign pure` makes an explicit purity promise and calls Rust immediately.
+Its result is an ordinary value, so use `let`, not `let*`:
 
 ```ocaml
-pure foreign float_abs : F64 -> F64 = rust "core::primitive::f64::abs"
+open Alloc.Vec (Vec)
+
+foreign pure clone_bytes : &Vec<U8> -> Vec<U8> = rust "core::clone::Clone::clone"
+let copy (bytes : &Vec<U8>) = clone_bytes bytes
 ```
 
-This bridge accepts one concrete argument and result: scalars, `Str`,
-`String`, or tuples built from those types.
+This bridge accepts one concrete native argument and result, including scalars,
+`Str`, `String`, concrete foreign types, shared references, tuples, and `Result`
+with supported types. The existing `pure foreign` spelling is also accepted.
 `Unit` denotes a nullary Rust function, but its Arem argument is still evaluated.
 Rust checks the declared function signature; the author is responsible for
 purity. Ordinary `foreign` remains deferred and requires `IO<T>`.
@@ -177,7 +181,7 @@ methods, associated types, or trait parameters, such as
 `Std.Encoding.Serde.DeserializeOwned`. `aremc --check` tracks the bound on
 generic calls; rustc validates whether a concrete native type satisfies it.
 Foreign headers do not accept outlives bounds. Rust validates the borrowing
-and lifetime relationships of the mapped signature. `pure foreign` declarations
+and lifetime relationships of the mapped signature. `foreign pure` declarations
 cannot have generic parameters.
 
 An ordinary `let*` over `Core.IO` runs its continuation's action while its
