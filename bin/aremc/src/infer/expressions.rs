@@ -106,6 +106,10 @@ impl Inferencer {
                     arguments: vec![output, operation],
                 })
             }
+            ExprKind::Unsafe(body) => {
+                self.unsafe_scopes.insert(body.span);
+                self.expression_in_context(environment, body, annotations, expected)
+            }
             ExprKind::Await(operand) => {
                 if !self.in_async {
                     return Err(self.error(span, "`await` is only allowed inside an async body"));
@@ -309,6 +313,7 @@ impl Inferencer {
                     annotations,
                 )?;
                 self.unify(&value, &parameter_ty[0], parameter.span)?;
+                self.expression_types.insert(parameter.span, value.clone());
                 let action_ty = self.resolve(&action_ty);
                 if let Some((action_self, input)) = monad_action_parts(&action_ty) {
                     let context = expected.map(|ty| self.resolve(ty));
@@ -371,13 +376,17 @@ impl Inferencer {
                 let result = self.sync_expression(&local, body, annotations, None)?;
                 let output = self.fresh();
                 let instance = self.select_monad(&action_ty, &result, span)?;
+                let arity = self.types[&instance.target].parameters.len();
+                let mut arguments = (0..arity).map(|_| self.fresh()).collect::<Vec<_>>();
+                arguments[instance.payload_index] = value.clone();
                 let action_type = Type::Named {
                     name: instance.target.clone(),
-                    arguments: vec![value.clone()],
+                    arguments: arguments.clone(),
                 };
+                arguments[instance.payload_index] = output;
                 let result_type = Type::Named {
                     name: instance.target.clone(),
-                    arguments: vec![output],
+                    arguments,
                 };
                 self.unify(&action_ty, &action_type, action.span)?;
                 self.unify(&result, &result_type, body.span)?;
@@ -393,8 +402,10 @@ impl Inferencer {
                     Type::once(Type::once(value, result_type.clone()), result_type),
                 );
                 self.unify(&method, &expected, span)?;
-                self.bind_methods
-                    .insert(span, BindTarget::Concrete(instance.bind));
+                self.bind_methods.insert(
+                    span,
+                    BindTarget::Concrete(instance.bind, instance.payload_index),
+                );
                 Ok(self.resolve(&result))
             }
             ExprKind::Match { value, arms } => {
@@ -485,16 +496,24 @@ impl Inferencer {
                 annotation,
             } => {
                 let annotation_type = self.annotation(annotation, annotations)?;
-                if let Some(expected) = expected {
-                    self.unify(&annotation_type, expected, annotation.span)?;
-                }
-                if let Some((trust, arguments)) = self.macro_invocation(expression)? {
+                if let Some((pure, arguments)) = self.macro_invocation(expression)? {
+                    let invocation_type = if pure {
+                        annotation_type.clone()
+                    } else {
+                        Type::Named {
+                            name: crate::stdlib::IO_TYPE.into(),
+                            arguments: vec![annotation_type.clone()],
+                        }
+                    };
+                    if let Some(expected) = expected {
+                        self.unify(&invocation_type, expected, annotation.span)?;
+                    }
                     // The annotation is the contract: arguments are evaluated
                     // strictly, exactly once, and passed to the expansion.
                     for argument in arguments {
                         self.expression(environment, argument, annotations)?;
                     }
-                    if trust == syntax::MacroTrust::Pure
+                    if pure
                         && matches!(
                             self.resolve(&annotation_type),
                             Type::Named {
@@ -505,11 +524,14 @@ impl Inferencer {
                     {
                         return Err(self.error(
                             annotation.span,
-                            "pure foreign macros must not produce a Core.IO.IO action; declare the macro safe or unsafe if its expansion may perform IO",
+                            "pure foreign macros must not produce a Core.IO.IO action; remove `pure` for deferred execution",
                         ));
                     }
-                    Ok(annotation_type)
+                    Ok(invocation_type)
                 } else {
+                    if let Some(expected) = expected {
+                        self.unify(&annotation_type, expected, annotation.span)?;
+                    }
                     self.expression_expected(environment, expression, annotations, &annotation_type)
                 }
             }
@@ -519,12 +541,12 @@ impl Inferencer {
     }
 
     /// If the expression is an application chain headed by a declared foreign
-    /// macro, return its trust level and the arguments in source order.
+    /// macro, return its purity flag and the arguments in source order.
     /// Zero-argument invocations appear as a bare macro name.
     fn macro_invocation<'a>(
         &mut self,
         expression: &'a Expr,
-    ) -> Result<Option<(syntax::MacroTrust, Vec<&'a Expr>)>, Diagnostic> {
+    ) -> Result<Option<(bool, Vec<&'a Expr>)>, Diagnostic> {
         let mut head: &'a Expr = expression;
         let mut arguments = Vec::new();
         loop {
@@ -536,7 +558,7 @@ impl Inferencer {
                 ExprKind::Name(path) => {
                     let name = path.join(".");
                     return match self.macros.get(&name) {
-                        Some(trust) => Ok(Some((*trust, arguments.into_iter().rev().collect()))),
+                        Some(pure) => Ok(Some((*pure, arguments.into_iter().rev().collect()))),
                         None => Ok(None),
                     };
                 }

@@ -84,7 +84,7 @@ module.exports = grammar({
       optional($.generic_parameters), ":", field("type", $._type), "=", "rust", $.string,
     ),
     foreign_macro: ($) => seq(
-      "foreign", field("trust", choice("pure", "safe", "unsafe")), "macro",
+      "foreign", optional("pure"), "macro",
       field("name", $.identifier), "=", "rust", $.string,
     ),
 
@@ -138,10 +138,13 @@ module.exports = grammar({
     _atom: ($) => choice(
       $.identifier, $._literal, $.field_expression, $.record_expression,
       $.parenthesized_expression, $.tuple_expression, $.annotated_expression,
-      $.async_expression, $.await_expression,
+      $.async_expression, $.await_expression, $.unsafe_expression,
     ),
     async_expression: ($) => seq("async", "(", field("body", $._expression), ")"),
     await_expression: ($) => seq("await", "(", field("future", $._expression), ")"),
+    unsafe_expression: ($) => seq("unsafe", field("body", choice(
+      $.parenthesized_expression, $.tuple_expression, $.annotated_expression, $.unit,
+    ))),
     application: ($) => prec.left(90, seq(field("function", $._expression), field("argument", $._argument))),
     field_expression: ($) => prec.left(100, seq(field("object", $._atom), ".", field("field", $.identifier))),
     borrow_expression: ($) => prec.right(91, seq("&", field("operand", $._reference_operand))),

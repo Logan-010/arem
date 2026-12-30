@@ -342,6 +342,7 @@ pub struct CheckedModule {
     pub references: BTreeMap<Span, SourceLocation>,
     pub checked_patterns: BTreeMap<Span, CheckedPattern>,
     pub(crate) async_captures: BTreeMap<Span, BTreeMap<String, Type>>,
+    pub(crate) unsafe_scopes: BTreeSet<Span>,
     pub types: BTreeMap<String, DefinedType>,
     pub type_exports: BTreeMap<String, String>,
     pub type_names: BTreeMap<Span, String>,
@@ -356,9 +357,18 @@ pub struct CheckedModule {
     pub(crate) monad_call_arguments: BTreeMap<Span, BTreeMap<u32, Type>>,
 }
 
+impl CheckedModule {
+    /// Use the source scope even when Rust bodies are inlined or moved out of line.
+    pub(crate) fn within_unsafe(&self, span: Span) -> bool {
+        self.unsafe_scopes
+            .iter()
+            .any(|scope| scope.start <= span.start && span.end <= scope.end)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindTarget {
-    Concrete(MethodRef),
+    Concrete(MethodRef, usize),
     Generic,
 }
 
@@ -513,9 +523,10 @@ struct Inferencer {
     module_path: PathBuf,
     core_module: bool,
     module_name: String,
-    /// Foreign macros of the module being checked: name to declared trust.
+    /// Foreign macros of the module being checked: name to declared purity.
     /// Macros never join the value environment; the annotation is the contract.
-    macros: BTreeMap<String, syntax::MacroTrust>,
+    macros: BTreeMap<String, bool>,
+    unsafe_scopes: BTreeSet<Span>,
     types: BTreeMap<String, DefinedType>,
     type_scope: BTreeMap<String, String>,
     trait_scope: BTreeMap<String, String>,

@@ -10,7 +10,9 @@ boundary; its caller is responsible for the safety of that use.
 `Core.IO` defines `defer`, `pure`, `bind`, and `unsafe_perform_io` in ordinary
 Arem source. `let* value = action in body` dispatches through the source-defined
 `Core.Monad.Monad` instance of the action type. It neither performs the action
-early nor short-circuits a returned `Err`.
+early nor unwraps an inner `Result`: for `IO<Result<T, E>>`, the bound value
+is still `Result<T, E>`. Binding a `Result<T, E>` directly skips the
+continuation on `Err`, and binding `Option<T>` skips it on `None`.
 
 ## Foreign calls and errors
 

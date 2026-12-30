@@ -99,6 +99,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "ml-kem",
  "postcard",
+ "rand",
  "regex",
  "reqwest",
  "serde",

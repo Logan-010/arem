@@ -6,9 +6,8 @@ use crate::lexer::{LexError, Span, Token, TokenKind, lex};
 use crate::syntax::{
     AssociatedTypeBinding, AssociatedTypeDeclaration, Binding, ConstructorDeclaration, Expr,
     ExprKind, FieldDeclaration, ForeignDeclaration, ForeignMacroDeclaration, GenericParameter,
-    Implementation, ImportSelector, Item, MacroTrust, MatchArm, Module, Parameter, Pattern,
-    PatternKind, PatternLiteral, RecordField, TraitBound, TraitDeclaration, Type, TypeDeclaration,
-    TypeKind,
+    Implementation, ImportSelector, Item, MatchArm, Module, Parameter, Pattern, PatternKind,
+    PatternLiteral, RecordField, TraitBound, TraitDeclaration, Type, TypeDeclaration, TypeKind,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +215,7 @@ impl Parser<'_> {
                     | TokenKind::LeftBrace
                     | TokenKind::Async
                     | TokenKind::Await
+                    | TokenKind::Unsafe
             )
         )
     }
@@ -367,10 +367,10 @@ impl Parser<'_> {
             let body = Box::new(self.expression(0)?);
             self.expect(&TokenKind::RightParen, ") after async or await body")?;
             return Ok(Expr {
-                kind: if token.kind == TokenKind::Async {
-                    ExprKind::Async(body)
-                } else {
-                    ExprKind::Await(body)
+                kind: match token.kind {
+                    TokenKind::Async => ExprKind::Async(body),
+                    TokenKind::Await => ExprKind::Await(body),
+                    _ => unreachable!(),
                 },
                 span: Span {
                     start: token.span.start,
@@ -397,6 +397,19 @@ impl Parser<'_> {
 
     fn atom_value(&mut self) -> Result<Expr, ParseError> {
         let start = self.position().start;
+        if self.eat(&TokenKind::Unsafe) {
+            if self.peek() != Some(&TokenKind::LeftParen) {
+                return Err(self.error("expected ( after unsafe"));
+            }
+            let body = self.atom_value()?;
+            return Ok(Expr {
+                span: Span {
+                    start,
+                    end: body.span.end,
+                },
+                kind: ExprKind::Unsafe(Box::new(body)),
+            });
+        }
         if self.eat(&TokenKind::LeftBrace) {
             // A field name followed by `with` starts a record update, not a
             // field list; punned fields may omit the `= value` part.

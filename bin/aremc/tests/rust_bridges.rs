@@ -84,13 +84,12 @@ let main =
 fn executable_format_and_println_receive_rust_string_literals() {
     let mut fixture = Fixture::new(
         r#"
-open Core.IO
 foreign pure macro format = rust "std::format"
-foreign safe macro println = rust "std::println"
+foreign macro println = rust "std::println"
 let main =
+  let _ = (println "not performed" : Unit) in
   let message = (format ("λ \"{}\" {{ok}}" : Str) 42 : String) in
-  let () = (println "formatted:\n{}" message : Unit) in
-  pure ()
+  (println "formatted:\n{}" message : Unit)
 "#,
     );
     let rust = fixture.emit();
@@ -103,19 +102,6 @@ let main =
         "{rust}"
     );
     fixture.stdout("formatted:\nλ \"42\" {ok}\n");
-}
-
-#[test]
-fn unsafe_foreign_macros_expand_inside_unsafe_blocks() {
-    let mut fixture = Fixture::new(
-        "open Alloc.String (from)\nopen Core.IO\nforeign unsafe macro assert_eq = rust \"core::assert_eq\"\nlet main = let unused = (assert_eq (String.from \"bridge\") (String.from \"bridge\") : Unit) in print_line (String.from \"unsafe macro\")",
-    );
-    let rust = fixture.emit();
-    assert!(
-        rust.contains("#[allow(unused_unsafe)] unsafe { core::assert_eq!(__macro_0, __macro_1) }"),
-        "{rust}"
-    );
-    fixture.stdout("unsafe macro\n");
 }
 
 #[test]

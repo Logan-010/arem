@@ -1,4 +1,5 @@
 open Alloc.Vec
+open Alloc.List (List (Nil, Cons))
 open Alloc.String
 open Core.IO (IO, pure)
 open Core.Result (Result (Ok, Err))
@@ -14,9 +15,20 @@ open Std.Env
 open Std.Fs
 open Std.Image
 open Std.Regexp
+open Std.Random (buffer, boolean, u64)
 open Std.Time
 
 foreign pure macro assert = rust "core::assert"
+
+test random_buffers_have_the_requested_length =
+  let* empty = buffer 0 in
+  let* bytes = buffer 3 in
+  let* _ = boolean () in
+  let* _ = u64 () in
+  let correct = match (Alloc.Vec.to_list empty, Alloc.Vec.to_list bytes) with
+    | (Nil, Cons (_, Cons (_, Cons (_, Nil)))) -> true
+    | _ -> false in
+  pure (assert correct : Unit)
 
 test regex_matches_and_rejects_invalid_patterns =
   let pattern = (String.from "^[a-z]+$") in

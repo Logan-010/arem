@@ -290,7 +290,7 @@ impl Inferencer {
                     }
                     if self
                         .macros
-                        .insert(declaration.name.clone(), declaration.trust)
+                        .insert(declaration.name.clone(), declaration.pure)
                         .is_some()
                     {
                         return Err(self.error(
@@ -403,6 +403,7 @@ impl Inferencer {
                 binding_types,
                 references: std::mem::take(&mut self.references),
                 checked_patterns,
+                unsafe_scopes: std::mem::take(&mut self.unsafe_scopes),
                 async_captures: std::mem::take(&mut self.async_captures)
                     .into_iter()
                     .map(|(span, captures)| {

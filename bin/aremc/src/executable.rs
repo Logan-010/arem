@@ -14,9 +14,7 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::{CheckedPattern, MethodRef, Type};
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError};
-use crate::syntax::{
-    Binding, Expr, ExprKind, ForeignDeclaration, Item, MacroTrust, MatchArm, Pattern,
-};
+use crate::syntax::{Binding, Expr, ExprKind, ForeignDeclaration, Item, MatchArm, Pattern};
 
 mod asynchronous;
 mod bindings;
@@ -53,7 +51,7 @@ enum Symbol {
     },
     Macro {
         rust: String,
-        trust: MacroTrust,
+        pure: bool,
     },
 }
 
@@ -392,7 +390,7 @@ fn emit(
                     // surface; the checker enforces both.
                     let symbol = Symbol::Macro {
                         rust: declaration.rust.clone(),
-                        trust: declaration.trust,
+                        pure: declaration.pure,
                     };
                     environment.insert(declaration.name.clone(), symbol);
                 }

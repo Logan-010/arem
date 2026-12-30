@@ -98,7 +98,7 @@ fn arem_tests_run_in_each_module_in_hosted_and_portable_rust_harnesses() {
     );
     fixture.write(
         "Helper.arem",
-        "foreign safe macro eq = rust \"core::assert_eq\"\n\
+        "foreign macro eq = rust \"core::assert_eq\"\n\
          let base = 40\n\
          pub let answer (_ : Unit) = base + 2\n\
          test arithmetic = (eq (answer ()) 42 : Unit)",
@@ -194,4 +194,96 @@ fn generated_rust_libraries_pass_format_strings_as_literals() {
             "fn main() { assert_eq!(macros::render(42), \"answer: 42\"); }",
         );
     }
+}
+
+const UNSAFE_READ_MACRO: &str = r#"
+#[macro_export]
+macro_rules! read_number {
+    () => { *(&42_i32 as *const i32) };
+}
+"#;
+
+#[test]
+fn explicit_unsafe_scope_covers_pure_macros_and_deferred_actions() {
+    let source = r#"
+open Core.IO (IO)
+foreign pure macro instant = rust "crate::read_number"
+foreign macro delayed = rust "crate::read_number"
+pub let immediate (_ : Unit) = unsafe (instant : I32)
+pub let pending (_ : Unit) : IO<I32> = unsafe (delayed : I32)
+"#;
+    let fixture = Fixture::new(source);
+    for no_std in [false, true] {
+        let rust = fixture.emit(no_std);
+        fixture.write("generated.rs", &(rust + UNSAFE_READ_MACRO));
+        succeeds(fixture.rustc(
+            "generated.rs",
+            &["--crate-type=rlib", "--crate-name=macros"],
+            "libmacros.rlib",
+        ));
+        fixture.write(
+            "consumer.rs",
+            r#"
+fn main() {
+    assert_eq!(macros::immediate(()), 42);
+    assert_eq!(macros::__arem_io::unsafe_perform_io(macros::pending(())), 42);
+}
+"#,
+        );
+        succeeds(fixture.rustc(
+            "consumer.rs",
+            &["--extern", "macros=libmacros.rlib"],
+            "consumer",
+        ));
+        succeeds(
+            Command::new(fixture.root.join("consumer"))
+                .output()
+                .unwrap(),
+        );
+    }
+    fixture.write(
+        "Main.arem",
+        &(source.to_owned()
+            + r#"
+open Core.IO (pure)
+foreign pure macro assert = rust "core::assert_eq"
+let main =
+  let read = unsafe (
+    let rec read (count : I32) =
+      if count = 0 then (instant : I32) else read (count - 1)
+    in read 1) in
+  let* value = pending () in
+  pure (assert value read : Unit)
+"#),
+    );
+    let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let rust = aremc::executable::emit_rust_bin(&checked).unwrap();
+    fixture.write("generated.rs", &(rust + UNSAFE_READ_MACRO));
+    succeeds(fixture.rustc("generated.rs", &[], "program"));
+    succeeds(Command::new(fixture.root.join("program")).output().unwrap());
+}
+
+#[test]
+fn macro_imports_do_not_authorize_unsafe_operations() {
+    let source = "open Core.IO (pure)\n\
+                  foreign macro read_number = rust \"crate::read_number\"\n\
+                  pub let unchecked (_ : Unit) = (read_number : I32)\n\
+                  pub let caller (_ : Unit) = unsafe (unchecked ())";
+    let fixture = Fixture::new(source);
+    let rust = fixture.emit(false);
+    fixture.write("generated.rs", &(rust + UNSAFE_READ_MACRO));
+    let output = fixture.rustc("generated.rs", &["--crate-type=rlib"], "libmacros.rlib");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("E0133"));
+
+    fixture.write(
+        "Main.arem",
+        &format!("{source}\nlet main = let* _ = caller () in pure ()"),
+    );
+    let checked = aremc::project::check_file(&fixture.root.join("Main.arem"), None).unwrap();
+    let rust = aremc::executable::emit_rust_bin(&checked).unwrap();
+    fixture.write("generated.rs", &(rust + UNSAFE_READ_MACRO));
+    let output = fixture.rustc("generated.rs", &[], "program");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("E0133"));
 }

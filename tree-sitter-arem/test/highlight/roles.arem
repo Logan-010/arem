@@ -47,3 +47,5 @@ foreign empty<lifetime 'a> : &'a String -> IO<Bool> = rust "sample::empty"
 --                            ^ label
 let escaped = '\n'
 --              ^ string.escape
+let pending = unsafe (read_value : I32)
+--            ^ keyword.modifier

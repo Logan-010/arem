@@ -11,7 +11,7 @@ use crate::diagnostic::Diagnostic;
 use crate::infer::Type;
 use crate::lexer::Span;
 use crate::project::{CheckedProject, ProjectError, SourceModule};
-use crate::syntax::{Binding, Expr, ExprKind, Item, MacroTrust, MatchArm};
+use crate::syntax::{Binding, Expr, ExprKind, Item, MatchArm};
 use crate::syntax::{RustAttribute, RustAttributeKind};
 
 pub(crate) fn rust_identifiers(code: &str) -> BTreeSet<String> {
@@ -85,7 +85,7 @@ enum Symbol {
     },
     Macro {
         rust: String,
-        trust: MacroTrust,
+        pure: bool,
     },
 }
 
@@ -307,6 +307,7 @@ pub(crate) fn bundled_foreign_call(
             Some(include_str!("../../../Arem/Std/ffi/argon2.rs"))
         }
         Some("Std/Env.arem") => Some(include_str!("../../../Arem/Std/ffi/env.rs")),
+        Some("Std/Random.arem") => Some(include_str!("../../../Arem/Std/ffi/random.rs")),
         Some("Std/Log/Tracing.arem") => Some(include_str!("../../../Arem/Std/ffi/tracing.rs")),
         Some("Std/Log/TracingSubscriber.arem") => {
             Some(include_str!("../../../Arem/Std/ffi/tracing_subscriber.rs"))
@@ -361,7 +362,6 @@ pub(crate) fn foreign_await(
 
 pub(crate) fn rust_macro_call<'a, E>(
     rust: &str,
-    trust: MacroTrust,
     arguments: impl IntoIterator<Item = &'a Expr>,
     mut lower: impl FnMut(&Expr) -> Result<String, E>,
 ) -> Result<(String, String), E> {
@@ -384,14 +384,11 @@ pub(crate) fn rust_macro_call<'a, E>(
         }
     }
     let expansion = format!("{rust}!({})", inputs.join(", "));
-    let expansion = if trust == MacroTrust::Unsafe {
-        // The declared trust level is the boundary, even if the expanded
-        // macro happens not to require an unsafe block.
-        format!("#[allow(unused_unsafe)] unsafe {{ {expansion} }}")
-    } else {
-        expansion
-    };
     Ok((setup, expansion))
+}
+
+pub(crate) fn rust_unsafe_block(body: &str) -> String {
+    format!("{{ #[allow(unused_unsafe)] unsafe {{ {body} }} }}")
 }
 
 fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, ProjectError> {
@@ -581,7 +578,7 @@ fn emit_library(checked: &CheckedProject, no_std: bool) -> Result<String, Projec
                         // surface; the checker enforces both.
                         let symbol = Symbol::Macro {
                             rust: declaration.rust.clone(),
-                            trust: declaration.trust,
+                            pure: declaration.pure,
                         };
                         environment.insert(declaration.name.clone(), symbol);
                     }

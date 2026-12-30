@@ -1,0 +1,13 @@
+unopen Core.Prelude
+
+open Core.IO (IO)
+open Alloc.Vec (Vec)
+
+(** Fill a new byte buffer from rand's thread-local generator when the action runs. *)
+pub foreign buffer : U32 -> IO<Vec<U8>> = rust "__arem::buffer"
+
+(** Draw a uniformly distributed boolean. *)
+pub foreign boolean : Unit -> IO<Bool> = rust "rand::random"
+
+(** Draw a uniformly distributed unsigned 64-bit integer. *)
+pub foreign u64 : Unit -> IO<U64> = rust "rand::random"

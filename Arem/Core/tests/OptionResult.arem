@@ -1,5 +1,6 @@
 open Core.Option (Option, Option (Some, None))
 open Core.IO
+open Core.Monad (Monad)
 open Core.Result (Result, Result (Ok, Err))
 
 foreign pure macro assert = rust "core::assert"
@@ -27,3 +28,23 @@ test io_map_transforms_a_consuming_action =
   let _ = map (defer (fun once _ -> (panic : I32))) (fun once value -> value) in
   let action = map (pure 41) (fun once value -> value + 1) in
   (assert (unsafe_perform_io action = 42) : Unit)
+
+test option_monad_sequences_and_short_circuits =
+  let present =
+    let* value = (Monad.pure 41 : Monad.Action<Option<Unit>, I32>) in
+    Some (value + 1) in
+  let absent = let* _ = (None : Option<I32>) in (panic : Option<Bool>) in
+  match (present, absent) with
+  | (Some 42, None) -> ()
+  | _ -> (assert false : Unit)
+
+test result_monad_preserves_the_error_and_changes_the_payload =
+  let success =
+    let* value = (Monad.pure 42 : Monad.Action<Result<Unit, Str>, I32>) in
+    Ok (value = 42) in
+  let failure =
+    let* _ = (Err "original" : Result<I32, Str>) in
+    (panic : Result<Bool, Str>) in
+  match (success, failure) with
+  | (Ok true, Err "original") -> ()
+  | _ -> (assert false : Unit)

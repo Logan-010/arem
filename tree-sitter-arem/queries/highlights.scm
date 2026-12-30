@@ -28,7 +28,6 @@
   "rust"
   "macro"
   "pure"
-  "safe"
   "opaque"
   "pub"
   "public"

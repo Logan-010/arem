@@ -410,6 +410,32 @@ fn main() {
 }
 
 #[test]
+fn bundled_result_monad_keeps_the_error_type_in_native_libraries() {
+    let fixture = Fixture::new(
+        r#"
+open Core.Monad
+open Core.Result (Result, Result (Ok))
+
+pub let lift (flag : Bool) : Monad.Action<Result<Unit, 'e>, Bool> =
+  Monad.pure flag
+
+pub let discard (source : Result<I32, 'e>) : Result<Bool, 'e> =
+  let* _ = source in Ok true
+"#,
+    );
+    fixture.run(
+        r#"
+fn main() {
+    assert_eq!(traits::lift::<String>(true), Ok(true));
+    assert_eq!(traits::discard::<String>(Ok(42)), Ok(true));
+    assert_eq!(traits::discard(Err(String::from("original"))), Err(String::from("original")));
+}
+"#,
+        true,
+    );
+}
+
+#[test]
 fn source_family_implementations_export_generic_rust_trait_methods() {
     let fixture = Fixture::new(
         r#"

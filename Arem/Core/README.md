@@ -86,6 +86,10 @@ constructs an error only on `None`; `Result.or_else` can recover with a new
 value or change the error type. `Option.zip` consumes both inputs and returns
 `Some (left, right)` only when both are present.
 
+Both implement `Core.Monad.Monad`. Use `let*` with an `Option` to continue
+only on `Some`, or with a `Result` to continue only on `Ok`. A `Result`
+chain preserves the error type and returns the first `Err` unchanged.
+
 `Core.Function` is explicitly opened, not implicitly added to Prelude. It provides
 ordinary source-defined higher-order combinators with reusable arrow callbacks
 and explicit consuming stages where captures must move. `compose` produces a

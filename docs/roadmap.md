@@ -126,9 +126,9 @@ implemented; see [library data](library-data.md).
 
 Provide an explicit Rust macro bridge, not arbitrary source-string concatenation.
 
-**Implemented:** std/core `foreign pure macro`, `foreign safe macro`, and
-`foreign unsafe macro` declarations, annotated invocations, strict exactly-once
-argument bindings, and module-local scope; see
+**Implemented:** module-local `foreign macro` and `foreign pure macro`
+declarations, annotated invocations, deferred IO by default, strict
+exactly-once argument bindings, and lexical `unsafe (...)` expressions; see
 [language.md](language.md#rust-macro-invocation). The items below extend the
 bridge beyond that first subset.
 

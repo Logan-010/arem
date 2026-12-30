@@ -232,23 +232,12 @@ impl Expr {
     }
 }
 
-/// Trust level of a foreign Rust macro: the compiler never sees inside the
-/// expansion, so the declared level is the effect/trust boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MacroTrust {
-    /// The expansion has no effects; it may not produce a Core.IO.IO action.
-    Pure,
-    /// The expansion may observe shared state but respects Arem's guarantees.
-    Safe,
-    /// The expansion may do anything; it is recorded as explicitly unsafe.
-    Unsafe,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignMacroDeclaration {
     pub name: String,
     pub rust: String,
-    pub trust: MacroTrust,
+    /// Pure macros expand immediately; all other expansions are deferred.
+    pub pure: bool,
     pub span: Span,
 }
 
@@ -537,9 +526,10 @@ pub(crate) fn free_names(
                 names.extend(arm_names.difference(&bound).cloned());
             }
         }
-        ExprKind::Unary { operand, .. } | ExprKind::Async(operand) | ExprKind::Await(operand) => {
-            free_names(operand, in_scope, names)
-        }
+        ExprKind::Unary { operand, .. }
+        | ExprKind::Async(operand)
+        | ExprKind::Await(operand)
+        | ExprKind::Unsafe(operand) => free_names(operand, in_scope, names),
         ExprKind::Annotated { expression, .. } => free_names(expression, in_scope, names),
         ExprKind::Binary { left, right, .. } => {
             free_names(left, in_scope, names);
@@ -567,6 +557,7 @@ pub enum ExprKind {
     Unit,
     Async(Box<Expr>),
     Await(Box<Expr>),
+    Unsafe(Box<Expr>),
     Name(Vec<String>),
     Apply {
         function: Box<Expr>,

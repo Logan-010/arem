@@ -17,6 +17,7 @@ open Core.IO (IO, pure)
 foreign async marker : Unit -> I32 = rust "crate::marker"
 pub pure foreign trait DebugValue = rust "core::fmt::Debug" {}
 foreign async show<'a : DebugValue> : 'a -> String = rust "crate::show"
+foreign pure macro read_number = rust "crate::read_number"
 let async echo (message : String) : String = message
 pub let async start (message : String) : String =
   let pending = async (await (echo message)) in
@@ -26,6 +27,7 @@ pub let async ready (value : 'a) : 'a =
   value
 pub let async bounded<'a : DebugValue> (value : 'a) : String =
   await (show value)
+pub let read_recipe (_ : Unit) = unsafe (async ((read_number : I32)))
 pub let ignore (number : I32) : IO<Unit> =
   let* _ = pure number in
   let* () = pure () in
@@ -38,6 +40,10 @@ pub let ignore (number : I32) : IO<Unit> =
         r#"
 async fn marker() -> i32 { 42 }
 async fn show<T: std::fmt::Debug>(value: T) -> String { format!("{value:?}") }
+#[macro_export]
+macro_rules! read_number {
+    () => { *(&42_i32 as *const i32) };
+}
 
 fn main() {
     use std::future::Future;
@@ -49,6 +55,8 @@ fn main() {
     assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(42));
     let mut pending = std::pin::pin!(__arem_future::into_future(bounded(42u32)));
     assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(String::from("42")));
+    let mut pending = std::pin::pin!(__arem_future::into_future(read_recipe(())));
+    assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(42));
     __arem_io::unsafe_perform_io(ignore(42));
 }
 "#,
@@ -512,6 +520,36 @@ let strict = descend 3
 fn recursive_example_compiles_and_runs() {
     Fixture::new(include_str!("../../../examples/Recursive.arem"))
         .stdout("Recursion works\nRecursion works\nRecursion works\n");
+}
+
+#[test]
+fn result_monad_specializes_generic_let_star_and_rejects_switching_errors() {
+    Fixture::new(
+        r#"
+open Core.IO (pure)
+open Core.Monad
+open Core.Result (Result, Result (Ok, Err))
+foreign pure macro assert = rust "core::assert"
+let sequence<'m : Monad, 'a, 'b>
+  (source : Monad.Action<'m, 'a>)
+  (next : FnOnce<'a, Monad.Action<'m, 'b>>) =
+  let* value = source in next value
+let start : Monad.Action<Result<Unit, Str>, I32> = Monad.pure 42
+let main =
+  let finished : Monad.Action<Result<Unit, Str>, Bool> =
+    sequence start (fun once value -> (Ok (value = 42) : Result<Bool, Str>)) in
+  pure (match finished with | Ok true -> () | _ -> (assert false : Unit))
+"#,
+    )
+    .stdout("");
+
+    let error = Fixture::new(
+        "open Core.Result (Result, Result (Ok, Err))\n\
+         let invalid = let* _ = (Ok 42 : Result<I32, Str>) in (Err true : Result<Bool, Bool>)",
+    )
+    .emit()
+    .unwrap_err();
+    assert!(error.contains("type mismatch"), "{error}");
 }
 
 #[test]

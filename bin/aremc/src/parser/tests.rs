@@ -261,24 +261,21 @@ fn field_punning_is_allowed_in_record_updates() {
 }
 
 #[test]
-fn foreign_macros_record_declared_trust() {
-    for (trust, expected) in [
-        ("pure", MacroTrust::Pure),
-        ("safe", MacroTrust::Safe),
-        ("unsafe", MacroTrust::Unsafe),
-    ] {
-        let source = format!("foreign {trust} macro join = rust \"core::concat\"");
+fn foreign_macros_record_declared_purity() {
+    for (modifier, expected) in [("", false), ("pure ", true)] {
+        let source = format!("foreign {modifier}macro join = rust \"core::concat\"");
         let module = parse(&source).unwrap();
         let Item::ForeignMacro(declaration) = &module.items[0] else {
             panic!("{source}")
         };
         assert_eq!(declaration.name, "join");
         assert_eq!(declaration.rust, "core::concat");
-        assert_eq!(declaration.trust, expected);
+        assert_eq!(declaration.pure, expected);
         assert_eq!(source[declaration.span.start..declaration.span.end], source);
     }
     for source in [
-        "foreign macro join = rust \"core::concat\"",
+        "foreign safe macro join = rust \"core::concat\"",
+        "foreign unsafe macro join = rust \"core::concat\"",
         "foreign macro join = rust \"core::concat\" trust pure",
         "foreign internal macro join = rust \"core::concat\"",
         "pub foreign pure macro join = rust \"core::concat\"",
@@ -286,6 +283,15 @@ fn foreign_macros_record_declared_trust() {
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn unsafe_blocks_require_parentheses_and_accept_an_annotated_expression() {
+    let value = binding("let value = unsafe (call 1 : I32)").value;
+    assert!(
+        matches!(value.kind, ExprKind::Unsafe(body) if matches!(body.kind, ExprKind::Annotated { .. }))
+    );
+    assert!(parse("let value = unsafe call 1").is_err());
 }
 
 #[test]

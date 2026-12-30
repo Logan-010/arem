@@ -175,7 +175,7 @@ impl Generator<'_> {
                     monad_action_parts(body_type).expect("checked generic continuation");
                 (target, input, output)
             }
-            BindTarget::Concrete(_) => {
+            BindTarget::Concrete(_, payload_index) => {
                 let (
                     Type::Named {
                         arguments: input, ..
@@ -190,11 +190,11 @@ impl Generator<'_> {
                         "Rust library let* requires a concrete action family",
                     ));
                 };
-                (action_type, &input[0], &output[0])
+                (action_type, &input[*payload_index], &output[*payload_index])
             }
         };
         let continuation_type = Type::once(input.clone(), body_type.clone());
-        if matches!(dispatch, BindTarget::Concrete(method)
+        if matches!(dispatch, BindTarget::Concrete(method, _)
             if self.checked.project.modules[&method.module].bundled_id.as_deref()
                 == Some(std::path::Path::new("Core/IO.arem")))
         {

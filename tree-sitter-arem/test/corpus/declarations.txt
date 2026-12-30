@@ -1,12 +1,12 @@
 ==================
-Recursive bindings, tests and macro trust
+Recursive bindings, tests and macro effects
 ==================
 
 open public Helper (value, Choice(First, Second))
 unopen Core.Prelude
 foreign pure macro assert_eq = rust "core::assert_eq"
-foreign safe macro safe_call = rust "std::safe_call"
-foreign unsafe macro unsafe_call = rust "std::unsafe_call"
+foreign macro read_value = rust "host::read_value"
+let action = unsafe (read_value : I32)
 let test value = value
 let comparison value = test value = 1
 let passed = apply pure value
@@ -39,9 +39,15 @@ test first = (assert_eq (odd 3) true : Unit);; test second = ()
   (foreign_macro
     (identifier)
     (string))
-  (foreign_macro
-    (identifier)
-    (string))
+  (let_declaration
+    (binding
+      (identifier)
+      (unsafe_expression
+        (annotated_expression
+          (identifier)
+          (type_name
+            (path
+              (identifier)))))))
   (let_declaration
     (binding
       (identifier)

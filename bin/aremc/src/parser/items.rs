@@ -107,22 +107,23 @@ impl Parser<'_> {
                 let start = item_start;
                 let macro_keyword = |token: &TokenKind| matches!(token, TokenKind::Identifier(name) if name == "macro");
                 let next = self.tokens.get(self.cursor + 1).map(|token| &token.kind);
-                let trust = match self.peek() {
-                    Some(TokenKind::Identifier(word)) if word == "pure" => Some(MacroTrust::Pure),
-                    Some(TokenKind::Identifier(word)) if word == "safe" => Some(MacroTrust::Safe),
-                    Some(TokenKind::Unsafe) => Some(MacroTrust::Unsafe),
-                    _ => None,
-                };
-                if self.peek().is_some_and(macro_keyword)
-                    || next.is_some_and(macro_keyword) && trust.is_some()
+                let pure_macro = next.is_some_and(macro_keyword)
+                    && matches!(self.peek(), Some(TokenKind::Identifier(word)) if word == "pure");
+                if next.is_some_and(macro_keyword)
+                    && (self.peek() == Some(&TokenKind::Unsafe)
+                        || matches!(self.peek(), Some(TokenKind::Identifier(word)) if word == "safe"))
                 {
-                    let trust = trust.ok_or_else(|| self.error(
-                        "foreign macros require `foreign pure macro`, `foreign safe macro`, or `foreign unsafe macro`",
-                    ))?;
+                    return Err(self.error(
+                        "use `foreign macro` and put unsafe invocations inside `unsafe (...)`",
+                    ));
+                }
+                if self.peek().is_some_and(macro_keyword) || pure_macro {
                     if pure_foreign || public {
-                        return Err(self.error("foreign macros are module-local and take only one trust modifier after `foreign`"));
+                        return Err(self.error("foreign macros are module-local; write `foreign macro` or `foreign pure macro`"));
                     }
-                    self.bump()?; // trust modifier
+                    if pure_macro {
+                        self.bump()?;
+                    }
                     self.bump()?; // macro
                     let name = self.identifier()?;
                     self.expect(&TokenKind::Equal, "= before Rust macro path")?;
@@ -131,7 +132,7 @@ impl Parser<'_> {
                     items.push(Item::ForeignMacro(ForeignMacroDeclaration {
                         name,
                         rust,
-                        trust,
+                        pure: pure_macro,
                         span: Span {
                             start,
                             end: self.previous_end(),

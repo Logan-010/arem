@@ -39,7 +39,7 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
                 modules.insert(vec!["Std".into(), "Async".into()]);
                 expression(body, modules);
             }
-            ExprKind::Await(value) => expression(value, modules),
+            ExprKind::Await(value) | ExprKind::Unsafe(value) => expression(value, modules),
             ExprKind::Unary {
                 operator: op,
                 operand,
@@ -122,6 +122,9 @@ pub(crate) fn required_modules(module: &Module) -> BTreeSet<Vec<String>> {
                 }
             }
             Item::Test(test) => expression(&test.body, &mut modules),
+            Item::ForeignMacro(mac) if !mac.pure => {
+                modules.insert(vec!["Core".into(), "IO".into()]);
+            }
             Item::Impl(implementation) => {
                 for value in &implementation.methods {
                     binding(value, &mut modules);

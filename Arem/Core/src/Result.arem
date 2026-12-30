@@ -1,6 +1,8 @@
 (** A successful value or an error, represented by Rust's core::result::Result. *)
 unopen Core.Prelude
 
+open Core.Monad (Monad)
+
 pub type Result<'a, 'e> = Ok of 'a | Err of 'e
 
 (** Transform a successful value while preserving errors. *)
@@ -41,3 +43,11 @@ pub let unwrap_or_else result = fun once (fallback : FnOnce<'e, 'a>) ->
 
 pub let is_ok (result : &Result<'a, 'e>) = match result with | Ok _ -> true | Err _ -> false
 pub let is_err (result : &Result<'a, 'e>) = match result with | Ok _ -> false | Err _ -> true
+
+impl<'a, 'e> Monad for Result<'a, 'e> {
+  type Action<'b> = Result<'b, 'e>;
+  let pure value = Ok value;
+  let bind (result : Result<'a, 'e>) =
+    fun once (next : FnOnce<'a, Result<'b, 'e>>) ->
+      match result with | Ok value -> next value | Err error -> Err error
+}

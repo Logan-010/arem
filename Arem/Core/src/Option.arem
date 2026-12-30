@@ -2,6 +2,7 @@
 unopen Core.Prelude
 
 open Core.Result (Result, Result (Ok, Err))
+open Core.Monad (Monad)
 
 pub type Option<'a> = None | Some of 'a
 
@@ -43,3 +44,11 @@ pub let zip left = fun once right ->
 
 pub let is_some (option : &Option<'a>) = match option with | None -> false | Some _ -> true
 pub let is_none (option : &Option<'a>) = match option with | None -> true | Some _ -> false
+
+impl<'a> Monad for Option<'a> {
+  type Action<'b> = Option<'b>;
+  let pure value = Some value;
+  let bind (option : Option<'a>) =
+    fun once (next : FnOnce<'a, Option<'b>>) ->
+      match option with | None -> None | Some value -> next value
+}

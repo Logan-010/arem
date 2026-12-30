@@ -66,6 +66,7 @@ pub type MethodRef = SourceLocation;
 pub struct MonadInstance {
     pub trait_name: String,
     pub target: String,
+    pub payload_index: usize,
     pub bind: MethodRef,
     pub bind_type: Type,
     pub variables: BTreeSet<u32>,
@@ -481,8 +482,13 @@ impl Inferencer {
             return Err(self.error(implementation.target.span, "implementation target must forward its declared type parameters unchanged; specialized implementations are not supported"));
         }
         let parameter = self.fresh();
-        let mut variables =
-            BTreeMap::from([(action_binding.parameters[0].clone(), parameter.clone())]);
+        let monad = trait_name == "Core.Monad.Monad";
+        let mut variables = if monad {
+            header_variables
+        } else {
+            AnnotationVariables::new()
+        };
+        variables.insert(action_binding.parameters[0].clone(), parameter.clone());
         let action = self.annotation(&action_binding.value, &mut variables)?;
         let Type::Named {
             name: constructor,
@@ -491,21 +497,48 @@ impl Inferencer {
         else {
             return Err(self.error(
                 action_binding.value.span,
-                "associated action must be a unary named type",
+                "associated action must be a named type",
             ));
         };
-        if arguments != std::slice::from_ref(&parameter) {
-            return Err(self.error(
-                action_binding.value.span,
-                "associated Action must forward its single type parameter unchanged",
-            ));
-        }
-        if trait_name == "Core.Monad.Monad" && target != constructor {
+        if monad && target != constructor {
             return Err(self.error(
                 implementation.span,
                 "Monad must be implemented directly for its Action type, not a separate marker",
             ));
         }
+        let payload_index = if monad {
+            let index = arguments.iter().position(|ty| *ty == parameter);
+            if arguments.len() != target_arguments.len()
+                || !index.is_some_and(|index| {
+                    arguments
+                        .iter()
+                        .enumerate()
+                        .all(|(slot, ty)| slot == index || *ty == target_arguments[slot])
+                })
+            {
+                return Err(self.error(
+                    action_binding.value.span,
+                    "associated Action must replace one target parameter and forward the others unchanged",
+                ));
+            }
+            index.expect("checked payload position")
+        } else {
+            if arguments != std::slice::from_ref(&parameter) {
+                return Err(self.error(
+                    action_binding.value.span,
+                    "associated Action must forward its single type parameter unchanged",
+                ));
+            }
+            0
+        };
+        let Type::Variable(parameter) = parameter else {
+            unreachable!("fresh associated type parameter");
+        };
+        let alias = traits::TypeAlias {
+            parameters: vec![parameter],
+            value: action,
+        };
+        let aliases = BTreeMap::from([(associated.clone(), alias.clone())]);
         if self
             .instances
             .iter()
@@ -543,7 +576,8 @@ impl Inferencer {
             if method.name == "bind" {
                 bind_scheme = Some(self.generalize(environment, &actual));
             }
-            let expected = replace_family(expected, associated, constructor);
+            let expected = traits::expand_aliases(expected, &aliases)
+                .map_err(|message| self.error(method.span, message))?;
             // Check universality with rigid skolems, without contaminating the
             // inferred body types used by native specialization.
             let mut free = BTreeSet::new();
@@ -585,7 +619,7 @@ impl Inferencer {
             return Err(self.error(implementation.span, "missing trait implementation methods"));
         }
         self.implemented_traits.insert(implementation_key.clone());
-        if trait_name == "Core.Monad.Monad" {
+        if monad {
             let bind = methods
                 .get("bind")
                 .ok_or_else(|| self.error(implementation.span, "Monad must declare bind"))?
@@ -594,14 +628,12 @@ impl Inferencer {
             self.instances.push(MonadInstance {
                 trait_name: trait_name.clone(),
                 target: target.clone(),
+                payload_index,
                 bind,
                 bind_type: scheme.ty,
                 variables: scheme.variables,
             });
         }
-        let Type::Variable(parameter) = parameter else {
-            unreachable!("fresh associated type parameter");
-        };
         self.trait_instances.insert(
             implementation_key,
             traits::TraitInstance {
@@ -613,13 +645,7 @@ impl Inferencer {
                             value: target_type,
                         },
                     ),
-                    (
-                        associated.clone(),
-                        traits::TypeAlias {
-                            parameters: vec![parameter],
-                            value: action,
-                        },
-                    ),
+                    (associated.clone(), alias),
                 ]),
                 methods,
                 foreign: false,
@@ -751,27 +777,6 @@ pub(super) fn has_rigid(ty: &Type) -> bool {
         }
         Type::Function(a, b) => has_rigid(a) || has_rigid(b),
         _ => false,
-    }
-}
-
-fn replace_family(ty: &Type, associated: &str, constructor: &str) -> Type {
-    match ty {
-        Type::Named { name, arguments } => Type::Named {
-            name: if name == associated {
-                constructor.into()
-            } else {
-                name.clone()
-            },
-            arguments: arguments
-                .iter()
-                .map(|ty| replace_family(ty, associated, constructor))
-                .collect(),
-        },
-        Type::Function(a, b) => Type::function(
-            replace_family(a, associated, constructor),
-            replace_family(b, associated, constructor),
-        ),
-        other => other.clone(),
     }
 }
 

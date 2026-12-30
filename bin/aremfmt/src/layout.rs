@@ -165,7 +165,8 @@ impl<'a> Layout<'a> {
                 expression: value, ..
             }
             | Async(value)
-            | Await(value) => {
+            | Await(value)
+            | Unsafe(value) => {
                 self.expression(value);
             }
             Apply { function, argument } => self.operands(expression.span, function, argument),

@@ -40,6 +40,7 @@ impl Generator<'_> {
             ));
         }
         match &expression.kind {
+            ExprKind::Unsafe(body) => self.expression(body, environment),
             ExprKind::Async(body) => self.async_block(span, body, environment),
             ExprKind::Await(value) => {
                 if matches!(&self.expression_types[&value.span], Type::Named { name, .. } if name == crate::stdlib::FOREIGN_ASYNC_TYPE)
@@ -401,11 +402,22 @@ impl Generator<'_> {
             ));
         };
         let function = match environment.get(&path.join(".")) {
-            Some(Symbol::Macro { rust, trust, .. }) => {
+            Some(Symbol::Macro { rust, pure }) => {
                 let (statements, expansion) =
-                    rust_macro_call(rust, *trust, arguments.iter().rev().copied(), |argument| {
+                    rust_macro_call(rust, arguments.iter().rev().copied(), |argument| {
                         self.expression(argument, environment)
                     })?;
+                let expansion = if self.module.within_unsafe(expression.span) {
+                    rust_unsafe_block(&expansion)
+                } else {
+                    expansion
+                };
+                if !pure {
+                    self.io_support.inline = true;
+                    return Ok(format!(
+                        "{{ {statements}super::__arem_io::defer(move |()| {{ {expansion} }}) }}"
+                    ));
+                }
                 return Ok(format!("{{ {statements}{expansion} }}"));
             }
             Some(Symbol::DeferredForeign { rust, declaration }) => {

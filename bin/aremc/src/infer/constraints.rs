@@ -2,7 +2,7 @@
 //! Projection equalities are not assumed injective and are never silently turned
 //! into extra constraints on an explicitly bounded signature.
 
-use super::traits::{Obligation, expand_aliases, is_projection, projection_name, projection_parts};
+use super::traits::{Obligation, is_projection, projection_name, projection_parts};
 use super::*;
 
 pub(super) struct BindingSetup {
@@ -70,14 +70,16 @@ impl Inferencer {
             arguments[1..1 + self.traits[trait_name].parameters.len()].to_vec(),
         ))?;
         let canonical = self.traits.get(trait_name)?.associated.get(associated)?;
-        expand_aliases(
-            &Type::Named {
-                name: canonical.clone(),
-                arguments: arguments[1 + self.traits[trait_name].parameters.len()..].to_vec(),
-            },
-            &instance.aliases,
-        )
-        .ok()
+        instance
+            .expand_for_target(
+                &Type::Named {
+                    name: canonical.clone(),
+                    arguments: arguments[1 + self.traits[trait_name].parameters.len()..].to_vec(),
+                },
+                &self.traits[trait_name],
+                target_args,
+            )
+            .ok()
     }
 
     pub(super) fn projection_annotation(
@@ -282,7 +284,11 @@ impl Inferencer {
         for argument in &predicate.arguments {
             self.resolve(argument).free_variables(&mut variables);
         }
-        if !variables.is_empty() {
+        // A named Monad family forwards every target parameter and has no
+        // implementation bounds, so its evidence does not depend on them.
+        let named_monad =
+            predicate.trait_name == "Core.Monad.Monad" && matches!(ty, Type::Named { .. });
+        if !variables.is_empty() && !named_monad {
             return Ok(false);
         }
         if rust_checked {
@@ -636,10 +642,7 @@ impl Inferencer {
             .monad_call_arguments
             .values()
             .any(|arguments| arguments.values().any(|argument| argument == inferred));
-        let mut variables = BTreeSet::new();
-        selected.free_variables(&mut variables);
-        let concrete_action =
-            variables.is_empty() && self.expand_projection(name, expected).is_some();
+        let concrete_action = self.expand_projection(name, expected).is_some();
         let known_family = payload == expected_payload && self.knows_monad_family(selected);
         if !(concrete_action && (method_call || bounded_call) || known_family && method_call) {
             return Ok(false);

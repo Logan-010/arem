@@ -298,17 +298,17 @@ examples/RecordLibrary.arem for the concrete Rust-library record API.
   (No macro support needed: `foreign macro` declarations are module-local,
   never exported, and expand in place at their annotated invocations.)
 - [x] Implement match expressions over algebraic variants with exhaustiveness checks.
-- [x] Design a Rust macro bridge with token hygiene, typing, and explicit effect/trust boundaries.
-  Approved: std/core `foreign macro` declarations with declared trust levels,
+- [x] Design a Rust macro bridge with token hygiene, typing, and explicit effect boundaries.
+  Approved: std/core `foreign macro` declarations with optional `pure`,
   annotated invocations, and exactly-once argument passing; see `docs/language.md`.
-- [x] Implement `foreign macro` invocations with declared trust levels,
+- [x] Implement `foreign macro` invocations with optional purity,
   exactly-once argument bindings, annotated results, and separate Rust consumers.
-  Module-local declarations (`pure`/`safe`/`unsafe` trust), annotated
-  invocations with strict once-bound arguments, `unsafe` trust wrapped in an
-  `unsafe` block, `pure` + `IO` annotations rejected; executable and library
+  Module-local declarations, annotated invocations with strict once-bound
+  arguments, `pure` + `IO` annotations rejected; executable and library
   (std/no_std) emission covered by `tests/rust_bridges.rs` and
   `tests/foreign_macros.rs`.
-- [x] Move macro trust into the declaration prefix (`foreign pure/safe/unsafe macro`).
+- [x] Defer ordinary foreign macro expansions in `IO` and authorize unsafe Rust
+  at the expression site with `unsafe (...)`.
 - [x] Pass string literals as Rust tokens to foreign macros without re-evaluating computed arguments.
 - [x] Exercise external declarative and function-like proc macros through
   Aremgo, and lower Rust derives and type attributes in both backends.
@@ -417,6 +417,8 @@ exclusive compiler privileges or treat general let operators as a goal.
 ### Bundled library APIs
 
 - [x] Add lazy recovery and conversion helpers to Core.Option and Core.Result.
+- [x] Implement `Monad` for Core.Option and Core.Result, preserving the error type across Result binds.
+- [x] Add deferred byte buffers and scalar draws in `Std.Random` using the vendored `rand` crate.
 - [x] Add consuming list traversal and portable UTF-8 buffer conversion to Alloc.
 - [x] Add allocation-free `Core.Char` conversions, UTF-8 encoding, and Unicode classification.
 - [x] Add pure, consuming `Alloc.List.append` for joining two lists in order.

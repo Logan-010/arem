@@ -129,9 +129,9 @@ has been removed. See [the type, foreign, and recovery subset](ffi.md).
   also allows generic `let*`; the input and continuation result must use the
   same action family. Without an explicit generic header, `let*` can infer the
   bound from an input typed as `Monad.Action<'m, 'a>`.
-- Bind executes the first action, then constructs and executes the continuation's
-  action. Constructing the composed action does not execute either action or call
-  its continuation.
+- `Core.IO` bind defers both the first action and its continuation. `Core.Option`
+  bind calls the continuation only for `Some`; `Core.Result` bind only for `Ok`.
+  A `Result` chain can change its success type but must keep its error type.
 - `let* _ = action in body` discards the action's result regardless of its type.
   `let* () = action in body` destructures the result and requires it to be `Unit`.
 - Fallible foreign calls return `IO<Result<T, E>>`. `Core.Result.Result` maps
@@ -189,19 +189,18 @@ open rust Rayon.Prelude
 
 ### Rust macro invocation
 
-Foreign macro declarations name a Rust macro with an explicit trust level
-between `foreign` and `macro`:
+Use `foreign macro` to name a Rust macro. Mark it `foreign pure macro` only
+when its expansion is pure:
 
 ```ocaml
-foreign pure macro assert_eq = rust "core::assert_eq"
+foreign macro println = rust "std::println"
 foreign pure macro format = rust "std::format"
 
-let banner = (format "Answer: {}" 42 : String)
+let main =
+  let banner = (format "Answer: {}" 42 : String) in
+  (println "{}" banner : Unit)
 ```
 
-- The trust level is required: `pure`, `safe`, or `unsafe`. The compiler
-  cannot see inside the expansion, so the declared level is the effect/trust
-  boundary; `foreign unsafe macro` invocations expand inside an `unsafe` block.
 - The Rust path is a `::`-separated identifier path. It can name a declarative
   macro or a function-like procedural macro from any Rust dependency declared
   in `[rust-dependencies]`. Use the Cargo dependency alias in the path. The
@@ -209,16 +208,30 @@ let banner = (format "Answer: {}" 42 : String)
 - Macros are module-local: they cannot be `pub`, cannot be re-exported, and
   cannot be passed around as values — only annotated invocations are allowed.
 - Every invocation must carry an explicit type annotation on the application,
-  `(assert_eq "a" "a" : Unit)`; zero-argument invocations annotate the bare
-  name. The annotation is the type contract, because the checker never sees
-  the expansion. A `pure` macro annotated as producing a `Core.IO.IO` action
-  is rejected.
+  `(println "Hello" : Unit)`; zero-argument invocations annotate the bare
+  name. The annotation describes the Rust expansion's result. An unqualified
+  macro returns `IO` of that result. The expanded code runs only when the
+  action is performed. For example, `(println "Hello" : Unit)` has type `IO<Unit>`.
+  A `pure` macro returns the annotated type directly; annotating a pure
+  expansion as `Core.IO.IO` is rejected.
 - String literal arguments are passed as Rust string literal tokens. This lets
   macros such as `println!` and `format!` use them as format strings. A variable
   containing a `Str` is still a runtime value.
 - Other arguments are strict expressions, evaluated exactly once in source
   order and passed as generated bindings. A macro that repeats an argument
-  cannot re-evaluate its expression.
+  cannot re-evaluate its expression. These arguments are evaluated when the
+  invocation is evaluated, before a deferred action is performed.
+
+### Unsafe expressions
+
+Use `unsafe (expression)` around an invocation whose Rust macro expansion
+requires unsafe operations, for example `unsafe (macro_name arguments : ResultType)`.
+Arem cannot inspect the expansion; Rust checks it in the generated code.
+
+The block preserves the expression's type and evaluation behavior. In
+particular, wrapping an `IO<T>` action in `unsafe (...)` still returns a
+deferred `IO<T>`. The scope is lexical: wrapping a call does not authorize
+unsafe operations in the called function's definition.
 
 ### Rust derives and attributes
 
@@ -370,7 +383,9 @@ Its default syntax-only mode does not resolve imports or validate types;
 - Implement Monad directly for its declared action type: `impl<'a> Monad for IO<'a>`.
   There is no separate marker type. Header parameters must be declared and forwarded
   unchanged to the target; specialized implementations are not supported yet.
-  Generic associated `Action<'a>` and bind signatures remain supported.
+  `Action<'b>` replaces one parameter of the target type and carries the rest
+  through unchanged. For example, `impl<'a, 'e> Monad for Result<'a, 'e>`
+  declares `type Action<'b> = Result<'b, 'e>`.
 - Ordinary static declarations and concrete dispatch extend this initial subset
   as described below. Ordinary generic bounds and associated projections are
   checked; broader coherence and Rust trait

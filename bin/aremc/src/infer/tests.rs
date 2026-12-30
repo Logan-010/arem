@@ -371,10 +371,11 @@ fn foreign_macros_are_annotated_strict_bridges() {
     );
     assert_eq!(
         types(
-            "open Core.IO\nforeign safe macro act = rust \"core::concat\"\nlet a = (act \"x\" : IO<Unit>)"
+            "unopen Core.Prelude\nforeign macro act = rust \"core::concat\"\nlet a = unsafe (act \"x\" : Str)"
         ),
-        ["IO<Unit>"]
+        ["IO<Str>"]
     );
+    assert_eq!(types("let value = unsafe (42i32)"), ["I32"]);
     rejects(
         "foreign pure macro join = rust \"core::concat\"\nlet x = join \"a\" \"b\"",
         "foreign macro invocations require an explicit type annotation",
@@ -388,7 +389,7 @@ fn foreign_macros_are_annotated_strict_bridges() {
         "foreign macro invocations require an explicit type annotation",
     );
     rejects(
-        "foreign pure macro join = rust \"core::concat\"\nforeign safe macro join = rust \"core::concat\"",
+        "foreign pure macro join = rust \"core::concat\"\nforeign macro join = rust \"core::concat\"",
         "duplicate foreign macro `join`",
     );
     rejects(

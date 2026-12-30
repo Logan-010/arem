@@ -32,7 +32,7 @@ pub(crate) fn monad_action_parts(ty: &Type) -> Option<(&Type, &Type)> {
 
 pub(crate) fn supported_trait_target(trait_name: &str, arguments: &[Type]) -> bool {
     if trait_name == "Core.Monad.Monad" {
-        arguments.len() == 1
+        !arguments.is_empty()
     } else {
         arguments.is_empty()
     }
@@ -51,6 +51,31 @@ pub struct TraitInstance {
     pub foreign: bool,
     pub module: PathBuf,
     pub span: Span,
+}
+
+impl TraitInstance {
+    pub(super) fn expand_for_target(
+        &self,
+        ty: &Type,
+        definition: &TraitDefinition,
+        target_arguments: &[Type],
+    ) -> Result<Type, String> {
+        let mut expanded = expand_aliases(ty, &self.aliases)?;
+        if !target_arguments.is_empty()
+            && let Type::Named { arguments, .. } = &self.aliases[&definition.self_name].value
+        {
+            let replacements = arguments
+                .iter()
+                .zip(target_arguments)
+                .filter_map(|(parameter, actual)| match parameter {
+                    Type::Variable(id) => Some((*id, actual.clone())),
+                    _ => None,
+                })
+                .collect();
+            expanded = expanded.replace(&replacements);
+        }
+        Ok(expanded)
+    }
 }
 
 const NORMALIZATION_LIMIT: usize = 128;
@@ -105,12 +130,13 @@ pub fn normalize_type(
                         .get(trait_name)
                         .and_then(|definition| definition.associated.get(associated))
                         .ok_or_else(|| "unknown checked associated projection".to_owned())?;
-                    let expanded = expand_aliases(
+                    let expanded = instance.expand_for_target(
                         &Type::Named {
                             name: canonical.clone(),
                             arguments: arguments[1 + definition.parameters.len()..].to_vec(),
                         },
-                        &instance.aliases,
+                        definition,
+                        target_args,
                     )?;
                     let result = normalize(&expanded, traits, instances, depth + 1, visiting);
                     visiting.remove(&projection);
@@ -756,7 +782,9 @@ impl Inferencer {
             for argument in &arguments {
                 argument.free_variables(&mut variables);
             }
-            if !variables.is_empty() {
+            let named_monad =
+                usage.trait_name == "Core.Monad.Monad" && matches!(self_type, Type::Named { .. });
+            if !variables.is_empty() && !named_monad {
                 self.generic_trait_methods.insert(
                     usage.span,
                     GenericTraitMethod {
@@ -801,7 +829,12 @@ impl Inferencer {
                 );
                 continue;
             }
-            let expected = expand_aliases(&usage.template, &instance.aliases)
+            let expected = instance
+                .expand_for_target(
+                    &usage.template,
+                    &self.traits[&usage.trait_name],
+                    &target_arguments,
+                )
                 .map_err(|message| self.error(usage.span, message))?;
             let method = instance.methods[&usage.method].clone();
             self.unify(&usage.ty, &expected, usage.span)?;

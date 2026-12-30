@@ -604,7 +604,7 @@ impl Loader<'_> {
                     message: format!("cannot load operator contract `{}`", logical.join(".")),
                 })
             })?;
-            if logical == ["Std", "Async"] && canonical == path {
+            if (logical == ["Std", "Async"] || logical == ["Core", "IO"]) && canonical == path {
                 continue;
             }
             if self.stack.contains(&canonical) {

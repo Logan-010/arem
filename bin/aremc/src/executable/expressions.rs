@@ -264,6 +264,7 @@ impl Generator<'_> {
             return Ok(format!("__arem::run({action})"));
         }
         match &expression.kind {
+            ExprKind::Unsafe(body) => self.expression(module, body, environment, substitutions),
             ExprKind::Tuple(elements) => Ok(format!(
                 "({})",
                 elements
@@ -571,7 +572,7 @@ impl Generator<'_> {
                 ..
             } => {
                 let action_ty = self.ty(module, action.span, substitutions);
-                let Type::Named { name, arguments } = &action_ty else {
+                let Type::Named { name, .. } = &action_ty else {
                     return Err(self.error(
                         module,
                         span,
@@ -580,7 +581,7 @@ impl Generator<'_> {
                 };
                 let method =
                     match &self.checked.modules[module].bind_methods[&span] {
-                        crate::infer::BindTarget::Concrete(method) => method,
+                        crate::infer::BindTarget::Concrete(method, _) => method,
                         crate::infer::BindTarget::Generic => {
                             let key = ("Core.Monad.Monad".into(), name.clone(), vec![]);
                             let instance =
@@ -611,7 +612,10 @@ impl Generator<'_> {
                     else {
                         unreachable!("checked IO bind continuation")
                     };
-                    let continuation_ty = Type::once(arguments[0].clone(), output[0].clone());
+                    let continuation_ty = Type::once(
+                        self.ty(module, parameter.span, substitutions),
+                        output[0].clone(),
+                    );
                     let continuation = self.closure_with(
                         module,
                         std::slice::from_ref(parameter),
@@ -624,7 +628,7 @@ impl Generator<'_> {
                     return Ok(format!("__arem::bind_run({action}, {continuation})"));
                 }
                 let continuation_ty = Type::once(
-                    arguments[0].clone(),
+                    self.ty(module, parameter.span, substitutions),
                     self.ty(module, body.span, substitutions),
                 );
                 let bind_ty = Type::Function(
@@ -738,18 +742,33 @@ impl Generator<'_> {
                 }
             }
             ExprKind::Annotated { expression, .. } => {
-                if let Some((rust, trust, arguments)) =
+                if let Some((rust, pure, arguments)) =
                     self.macro_invocation(environment, expression)
                 {
                     let (statements, expansion) =
-                        crate::codegen::rust_macro_call(&rust, trust, arguments, |argument| {
+                        crate::codegen::rust_macro_call(&rust, arguments, |argument| {
                             self.expression(module, argument, environment, substitutions)
                         })?;
-                    return Ok(if run_action {
-                        format!("{{ {statements}__arem::run({expansion}) }}")
+                    let expansion = if self.checked.modules[module].within_unsafe(span) {
+                        crate::codegen::rust_unsafe_block(&expansion)
                     } else {
-                        format!("{{ {statements}{expansion} }}")
-                    });
+                        expansion
+                    };
+                    let expansion = if pure {
+                        expansion
+                    } else {
+                        let ty = self.ty(module, span, substitutions);
+                        let native = self.native(module, span, &ty)?;
+                        format!(
+                            "{{ let __action: {native} = __arem::IO(::alloc::boxed::Box::new(move |()| {{ {expansion} }})); __action }}"
+                        )
+                    };
+                    let expansion = if run_action {
+                        format!("__arem::run({expansion})")
+                    } else {
+                        expansion
+                    };
+                    return Ok(format!("{{ {statements}{expansion} }}"));
                 }
                 self.expression_with(module, expression, environment, substitutions, run_action)
             }
@@ -757,13 +776,13 @@ impl Generator<'_> {
     }
 
     /// If the expression is an application chain headed by a declared foreign
-    /// macro, return its trust and the arguments in source order. Zero-argument
+    /// macro, return its purity and the arguments in source order. Zero-argument
     /// invocations appear as a bare macro name.
     fn macro_invocation<'a>(
         &self,
         environment: &Environment,
         expression: &'a Expr,
-    ) -> Option<(String, MacroTrust, Vec<&'a Expr>)> {
+    ) -> Option<(String, bool, Vec<&'a Expr>)> {
         let mut head: &'a Expr = expression;
         let mut arguments = Vec::new();
         loop {
@@ -774,10 +793,10 @@ impl Generator<'_> {
                 }
                 ExprKind::Name(path) => {
                     let symbol = environment.get(&path.join("."))?;
-                    let Symbol::Macro { rust, trust, .. } = symbol else {
+                    let Symbol::Macro { rust, pure } = symbol else {
                         return None;
                     };
-                    return Some((rust.clone(), *trust, arguments.into_iter().rev().collect()));
+                    return Some((rust.clone(), *pure, arguments.into_iter().rev().collect()));
                 }
                 _ => return None,
             }

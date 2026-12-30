@@ -10,6 +10,7 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
 | `Std.Fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
 | `Std.Time` | Monotonic `now`, `elapsed`, `duration_parts`; wall-clock `wall_now`, `from_unix_seconds`, `unix_seconds` | `std::time`, `jiff` |
+| `Std.Random` | `buffer`, `boolean`, and `u64` using the thread-local generator | `rand` |
 | `Std.Regexp` | `compile`, `is_match`; clone a compiled regex explicitly to reuse it | `regex` |
 | `Std.Encoding.Base64` | `encode` and `decode`, using the standard padded alphabet | `base64` |
 | `Std.Encoding.Json` | Typed `encode`, `encode_pretty`, `decode`; dynamic `parse`, `stringify`, `stringify_pretty` | `serde_json` |
@@ -47,6 +48,12 @@ text. Std is rejected by `--emit-rust --no-std`; see
 [portability and backend limits](../../docs/no-std.md).
 
 Rebuild the tools after changing any bundled source or dependency.
+
+## Random values
+
+`Std.Random.buffer : U32 -> IO<Vec<U8>>` allocates and fills exactly the
+requested number of bytes when performed, including an empty buffer for
+length zero. `boolean ()` and `u64 ()` produce uniform values in `IO`.
 
 ## Standard streams
 

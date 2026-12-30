@@ -42,7 +42,9 @@ pub(super) fn referenced_names(expression: &Expr) -> BTreeSet<String> {
                 names(argument, result);
             }
             ExprKind::Function { body, .. } => names(body, result),
-            ExprKind::Async(body) | ExprKind::Await(body) => names(body, result),
+            ExprKind::Async(body) | ExprKind::Await(body) | ExprKind::Unsafe(body) => {
+                names(body, result)
+            }
             ExprKind::Let { bindings, body } => {
                 for binding in bindings {
                     names(&binding.value, result);
