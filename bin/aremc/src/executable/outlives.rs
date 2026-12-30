@@ -271,11 +271,13 @@ impl Generator<'_> {
                 }
                 render(self, &environment)?
             };
-            self.bounded_definitions.push(format!(
+            let code = format!(
                 "#[allow(dead_code, unused_variables, unused_braces, unused_parens)]\nfn {name}<{generics}>({}) -> {output} where {} {{ {body} }}",
                 parameters.join(", "),
                 bounds.join(", "),
-            ));
+            );
+            let code = self.mark(module, binding.span, code);
+            self.bounded_definitions.push(code);
             Ok(())
         })();
         self.depth -= 1;

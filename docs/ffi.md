@@ -55,6 +55,21 @@ layers keep their order and error types; an `IO` after a `Result` or `Option`
 cannot be traversed by the same bind. The input must identify the layers being
 bound.
 
+### Exact reads and complete writes
+
+`Std.IO.read_exact input 32` returns exactly 32 bytes or an `UnexpectedEof`
+error if the stream ends early. `Std.IO.write_all output bytes` writes the
+entire buffer without flushing and is equivalent to `Std.IO.write`.
+Both operations return the handle on success or failure. Use `let*` to
+unpack the result and handle as a pair, then match the `Result`:
+
+```ocaml
+let* (chunk, input) = read_exact input 32 in
+match chunk with
+| Ok salt -> pure (Ok (salt, input))
+| Err err -> pure (Err err)
+```
+
 ## Foreign calls and errors
 
 ```ocaml

@@ -435,6 +435,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Add hosted and Tokio standard-stream handles, `Read`/`Write` bounds, and byte IO.
 - [x] Add boxed `Reader` and `Writer` handles for synchronous and Tokio byte IO.
 - [x] Expose `std::io::Error::other` as the pure `Std.IO.other` constructor.
+- [x] Add `Std.IO.read_exact` and `Std.IO.write_all` for fixed-size reads and complete writes.
 - [x] Sequence nested IO, Result, and Option with multi-star binds.
 - [x] Add synchronous and Tokio `file_exists` checks that preserve IO errors.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
@@ -665,6 +666,7 @@ does not enable no_std executable emission.
 - [x] Complete import paths and suggest public functions and values with selective auto-imports.
 - [x] Show generated function documentation in hover and completion using the HTML generator's comment attachment rules.
 - [x] Publish Rust type and borrow errors for unsaved Arem, using Aremgo's cached Git and Rust dependency resolution.
+- [x] Map Rust borrow errors and related locations to Arem expressions in the editor and in `aremc --check-rust`.
 - [x] Add document formatting, declaration outlines, folding, and resolved-name highlights.
 - [x] Complete import selectors, constructors, and trait bounds; navigate to imported modules.
 - [x] Add import and module-name quick fixes, and sort selectors without reordering opens.

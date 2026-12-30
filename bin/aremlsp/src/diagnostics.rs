@@ -7,7 +7,10 @@ use aremc::executable::emit_mapped_rust_check;
 use aremc::project::{CheckedProject, ProjectError};
 use aremgo::{DocumentProject, RustWorkspace};
 use crossbeam_channel::{Receiver, Sender};
-use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, PublishDiagnosticsParams, Range};
+use lsp_types::{
+    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString,
+    PublishDiagnosticsParams, Range,
+};
 use url::Url;
 
 use crate::{Server, text};
@@ -16,6 +19,7 @@ type Results = (u64, Diagnostics);
 type Worker = (Sender<Check>, Receiver<Results>, JoinHandle<()>);
 
 pub(super) struct Diagnostics {
+    related_diagnostics: bool,
     uris: BTreeMap<PathBuf, String>,
     entries: BTreeMap<String, Vec<Diagnostic>>,
 }
@@ -60,6 +64,7 @@ impl Server {
             revision,
             docs: Vec::new(),
             diagnostics: Diagnostics {
+                related_diagnostics: self.related_diagnostics,
                 uris: self
                     .documents
                     .iter()
@@ -144,12 +149,14 @@ impl Diagnostics {
         range: Range,
         message: String,
         code: Option<String>,
+        related_information: Vec<DiagnosticRelatedInformation>,
     ) {
         let diagnostic = Diagnostic {
             range,
             severity: Some(DiagnosticSeverity::ERROR),
             source: Some(source.into()),
             code: code.map(NumberOrString::String),
+            related_information: (!related_information.is_empty()).then_some(related_information),
             message,
             ..Diagnostic::default()
         };
@@ -171,7 +178,7 @@ impl Diagnostics {
         } else {
             (fallback.to_owned(), Range::default(), error.to_string())
         };
-        self.add(uri, "aremc", range, message, None);
+        self.add(uri, "aremc", range, message, None, Vec::new());
     }
 
     fn add_from_rust(
@@ -191,18 +198,37 @@ impl Diagnostics {
         match workspace.check(project, &rust) {
             Ok(diagnostics) => {
                 for diagnostic in diagnostics {
-                    let location = diagnostic.origin(&rust).and_then(|(path, span)| {
-                        let source = &checked.project.modules.get(path)?.source;
-                        Some((self.file_uri(path)?, text::range(source, span)))
+                    let mut locations = diagnostic.locations(&rust).filter_map(|location| {
+                        let source = &checked.project.modules.get(location.path)?.source;
+                        let uri = self.file_uri(location.path)?;
+                        Some((uri, text::range(source, location.span), location.label))
                     });
-                    let (uri, range) =
-                        location.unwrap_or_else(|| (fallback.to_owned(), Range::default()));
+                    let (uri, range, _) = locations
+                        .next()
+                        .unwrap_or_else(|| (fallback.to_owned(), Range::default(), None));
+                    let mut related = Vec::new();
+                    if self.related_diagnostics {
+                        for (uri, range, label) in locations.by_ref() {
+                            let (Ok(uri), Some(message)) = (uri.parse(), label) else {
+                                continue;
+                            };
+                            let info = DiagnosticRelatedInformation {
+                                location: Location { uri, range },
+                                message: message.into(),
+                            };
+                            if !related.contains(&info) {
+                                related.push(info);
+                            }
+                        }
+                    }
+                    drop(locations);
                     self.add(
                         uri,
                         "rustc",
                         range,
                         diagnostic.message,
                         diagnostic.code.map(|code| code.code),
+                        related,
                     );
                 }
             }
@@ -212,6 +238,7 @@ impl Diagnostics {
                 Range::default(),
                 error.to_string(),
                 None,
+                Vec::new(),
             ),
         }
     }

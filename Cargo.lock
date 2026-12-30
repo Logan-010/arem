@@ -13,6 +13,9 @@ name = "aremc"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

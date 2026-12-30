@@ -9,6 +9,7 @@ pub mod numeric;
 mod operators;
 pub mod parser;
 pub mod project;
+pub mod rust_diagnostics;
 pub mod stdlib;
 pub mod syntax;
 

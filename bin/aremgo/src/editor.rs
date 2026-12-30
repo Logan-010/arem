@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use aremc::diagnostic::Diagnostic;
 use aremc::executable::RustCheck;
 use aremc::lexer::Span;
 use aremc::project::{CheckedProject, ImportableModule, ProjectError, Sources, check_sources};
-use serde::Deserialize;
+pub use aremc::rust_diagnostics::RustDiagnostic;
 
 use crate::dependencies::{Resolution, RustUsage, source_root};
 use crate::manifest::{MANIFEST, Manifest, Package};
@@ -175,57 +174,6 @@ fn project_error(path: &Path, error: Box<dyn std::error::Error>) -> ProjectError
     }
 }
 
-#[derive(Deserialize)]
-pub struct RustDiagnostic {
-    pub message: String,
-    pub level: String,
-    pub code: Option<RustCode>,
-    spans: Vec<RustSpan>,
-}
-
-#[derive(Deserialize)]
-pub struct RustCode {
-    pub code: String,
-}
-
-#[derive(Deserialize)]
-struct RustSpan {
-    file_name: PathBuf,
-    byte_start: usize,
-    is_primary: bool,
-    expansion: Option<Box<RustExpansion>>,
-}
-
-#[derive(Deserialize)]
-struct RustExpansion {
-    span: RustSpan,
-}
-
-impl RustSpan {
-    fn generated_offset(&self, generated: &Path) -> Option<usize> {
-        if self.file_name == generated {
-            return Some(self.byte_start);
-        }
-        self.expansion.as_ref()?.span.generated_offset(generated)
-    }
-}
-
-impl RustDiagnostic {
-    pub fn origin<'a>(&self, rust: &'a RustCheck) -> Option<(&'a Path, Span)> {
-        self.spans
-            .iter()
-            .filter(|span| span.is_primary)
-            .chain(self.spans.iter().filter(|span| !span.is_primary))
-            .filter_map(|span| span.generated_offset(Path::new("editor.rs")))
-            .find_map(|offset| {
-                rust.origins
-                    .iter()
-                    .find(|(range, _, _)| range.contains(&offset))
-                    .map(|(_, path, span)| (path.as_path(), *span))
-            })
-    }
-}
-
 /// Per-server scratch space for Rust checking. Cargo can reuse compiled
 /// dependencies without writing to the project or sharing mutable inputs.
 #[derive(Default)]
@@ -303,16 +251,7 @@ impl RustWorkspace {
                 .map_err(|error| format!("cannot run Cargo: {error}"))?;
             (output, true)
         } else {
-            let output = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
-                .current_dir(input.path())
-                .args([
-                    "--edition=2024",
-                    "--crate-type=lib",
-                    "--emit=metadata",
-                    "--error-format=json",
-                    "editor.rs",
-                ])
-                .output()
+            let output = aremc::rust_diagnostics::run_rustc(&path)
                 .map_err(|error| format!("cannot run rustc: {error}"))?;
             (output, false)
         };
@@ -326,20 +265,21 @@ impl RustWorkspace {
             let Ok(mut message) = serde_json::from_slice::<serde_json::Value>(line) else {
                 continue;
             };
+            let mut generated = Some(path.as_path());
             if from_cargo {
                 if message["reason"] != "compiler-message" {
                     continue;
                 }
+                if message["target"]["src_path"].as_str().map(Path::new) != Some(&path) {
+                    generated = None;
+                }
                 message = message["message"].take();
             }
-            let Ok(mut diagnostic) = serde_json::from_value::<RustDiagnostic>(message) else {
+            let Some(diagnostic) = RustDiagnostic::from_json(message, generated) else {
                 continue;
             };
-            if diagnostic.level != "error" || diagnostic.spans.is_empty() {
+            if diagnostic.level != "error" || !diagnostic.has_spans() {
                 continue;
-            }
-            for span in &mut diagnostic.spans {
-                span.normalize(&path);
             }
             diagnostics.push(diagnostic);
         }
@@ -358,16 +298,5 @@ impl RustWorkspace {
             .into());
         }
         Ok(diagnostics)
-    }
-}
-
-impl RustSpan {
-    fn normalize(&mut self, generated: &Path) {
-        if self.file_name == generated {
-            self.file_name = "editor.rs".into();
-        }
-        if let Some(expansion) = &mut self.expansion {
-            expansion.span.normalize(generated);
-        }
     }
 }

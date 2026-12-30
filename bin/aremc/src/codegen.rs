@@ -291,6 +291,7 @@ pub(crate) fn bundled_foreign_call(
             if matches!(
                 path,
                 "__arem::read"
+                    | "__arem::read_exact"
                     | "__arem::write"
                     | "__arem::flush"
                     | "__arem::reader"

@@ -69,19 +69,24 @@ fn standard_stream_handles_read_write_and_flush_in_sync_and_async() {
 open Alloc.String (from)
 open Alloc.Vec (from_utf8_text, into_utf8_text)
 open Core.IO
+open Core.Result (Result (Ok, Err))
 open Std.IO
 open Test (assert_ok, assert_true)
 
 let main =
   let* input = stdin () in
-  let* (first, input) = read input 1u32 in
+  let* (empty, input) = read_exact input 0u32 in
+  let () = assert_true (assert_ok (into_utf8_text (assert_ok empty)) = "") in
+  let* (first, input) = read_exact input 1u32 in
   let* (second, input) = read input 1u32 in
+  let* (short, input) = read_exact input 1u32 in
+  let () = assert_true (match short with | Err _ -> true | Ok _ -> false) in
   let* (eof, _) = read input 1u32 in
   let first = assert_ok (into_utf8_text (assert_ok first)) in
   let second = assert_ok (into_utf8_text (assert_ok second)) in
   let () = assert_true (assert_ok (into_utf8_text (assert_ok eof)) = "") in
   let* output = stdout () in
-  let* (written, output) = write output (from_utf8_text first) in
+  let* (written, output) = write_all output (from_utf8_text first) in
   let () = assert_ok written in
   let* (flushed, _) = flush output in
   let () = assert_ok flushed in

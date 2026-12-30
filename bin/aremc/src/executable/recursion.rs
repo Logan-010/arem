@@ -106,10 +106,11 @@ impl Generator<'_> {
         self.lifetime = saved_lifetime;
         self.named_lifetimes = saved_names;
         self.value_aliases = saved_aliases;
-        Ok(format!(
+        let code = format!(
             "#[allow(unused_variables, unused_braces, unused_parens)]\nfn {}<'env>({}) -> {} {{ {} }}\n",
             function.name, parameters, native, body
-        ))
+        );
+        Ok(self.mark(module, binding.span, code))
     }
     pub(super) fn recursive_function(
         &mut self,

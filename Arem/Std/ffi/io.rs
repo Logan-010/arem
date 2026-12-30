@@ -24,6 +24,19 @@ pub(super) fn read<R: Read>(mut reader: R, limit: u32) -> (io::Result<Vec<u8>>, 
     (result, reader)
 }
 
+pub(super) fn read_exact<R: Read>(mut reader: R, count: u32) -> (io::Result<Vec<u8>>, R) {
+    let mut bytes = Vec::new();
+    let mut source = reader.by_ref().take(count.into());
+    let result = source.read_to_end(&mut bytes).and_then(|_| {
+        if source.limit() == 0 {
+            Ok(bytes)
+        } else {
+            Err(io::ErrorKind::UnexpectedEof.into())
+        }
+    });
+    (result, reader)
+}
+
 pub(super) fn write<W: Write>(mut writer: W, bytes: Vec<u8>) -> (io::Result<()>, W) {
     let result = writer.write_all(&bytes);
     (result, writer)

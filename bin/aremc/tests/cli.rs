@@ -8,6 +8,63 @@ mod support;
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn rust_check_reports_a_move_and_later_use_at_their_arem_locations() {
+    let fixture = Fixture::new(
+        "open Alloc.String (from)\n\
+         let result =\n\
+         \x20 let local = String.from \"💡\" in\n\
+         \x20 let moved = local in\n\
+         \x20 local\n",
+    );
+    assert!(
+        fixture
+            .command(&["--check", "Example.arem"])
+            .status
+            .success()
+    );
+    let output = fixture.command(&["--check-rust", "Example.arem"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("Example.arem:5:3: error[E0382]"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Example.arem:4:15: note: value moved here"),
+        "{stderr}"
+    );
+
+    let fixed = Fixture::new("open Alloc.String (from)\nlet result = String.from \"💡\"");
+    let output = fixed.command(&["--check-rust", "Example.arem"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn rust_check_reports_a_specialized_body_in_its_defining_module() {
+    let mut fixture = Fixture::new("open Shared\nlet result = Shared.twice ()");
+    fixture.write(
+        "Shared.arem",
+        "open Alloc.String (from)\n\
+         pub let twice (_ : Unit) =\n\
+         \x20 let local = String.from \"💡\" in\n\
+         \x20 let moved = local in\n\
+         \x20 local\n",
+    );
+    let output = fixture.command(&["--check-rust", "Example.arem"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Shared.arem:5:3: error[E0382]"), "{stderr}");
+    assert!(
+        stderr.contains("Shared.arem:4:15: note: value moved here"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn library_record_cli_emits_portable_types_and_refuses_to_overwrite() {
     let mut fixture = Fixture::new(include_str!("../../../examples/RecordLibrary.arem"));
     fixture.extra_files.push(fixture.root.join("generated.rs"));

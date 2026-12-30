@@ -1063,7 +1063,16 @@ fn rustc_reports_borrow_errors_in_unsaved_source_and_clears_them_after_edits() {
         .find(|error| error["code"] == "E0515")
         .unwrap_or_else(|| panic!("{diagnostics}"));
     assert_eq!(error["source"], "rustc");
-    assert!(error["range"]["start"]["line"].as_u64().unwrap() > 0);
+    let borrow = "(&row).value";
+    let line = source.lines().nth(2).unwrap();
+    let start = line.find(borrow).unwrap();
+    assert_eq!(
+        error["range"],
+        json!({
+            "start": {"line": 2, "character": start},
+            "end": {"line": 2, "character": start + borrow.len()}
+        })
+    );
     assert!(
         !client
             .request(21, "textDocument/hover", position(&uri, 3, 17))
@@ -1072,6 +1081,51 @@ fn rustc_reports_borrow_errors_in_unsaved_source_and_clears_them_after_edits() {
     replace(&mut client, &uri, 2, "let value = \"fixed\"");
     assert_eq!(client.diagnostics()["diagnostics"], json!([]));
     assert!(!path.exists());
+    client.close();
+}
+
+#[test]
+fn rustc_reports_move_and_use_ranges_in_utf16() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let line = "let result = let local = String.from \"💡\" in let moved = local in local";
+    let mut client = Client::with_capabilities(json!({
+        "textDocument": {"publishDiagnostics": {"relatedInformation": true}}
+    }));
+    client.open(&uri, &format!("open Alloc.String (from)\n{line}"));
+    let diagnostics = client.diagnostics();
+    let error = &diagnostics["diagnostics"][0];
+    assert_eq!(error["code"], "E0382", "{diagnostics}");
+    let later_use = line[..line.rfind("local").unwrap()].encode_utf16().count();
+    assert_eq!(
+        error["range"],
+        json!({
+            "start": {"line": 1, "character": later_use},
+            "end": {"line": 1, "character": later_use + "local".len()}
+        }),
+        "{diagnostics}"
+    );
+    let first_use = line[..line.find("= local").unwrap() + 2]
+        .encode_utf16()
+        .count();
+    assert!(
+        error["relatedInformation"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|info| {
+                info["message"] == "value moved here"
+                    && info["location"]
+                        == json!({
+                            "uri": uri,
+                            "range": {
+                                "start": {"line": 1, "character": first_use},
+                                "end": {"line": 1, "character": first_use + "local".len()}
+                            }
+                        })
+            }),
+        "{diagnostics}"
+    );
     client.close();
 }
 

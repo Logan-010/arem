@@ -74,6 +74,10 @@ fn run() -> Result<()> {
         ..ServerCapabilities::default()
     })?)?;
     let mut server = Server {
+        related_diagnostics: client
+            .pointer("/capabilities/textDocument/publishDiagnostics/relatedInformation")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
         versioned_edits: client
             .pointer("/capabilities/workspace/workspaceEdit/documentChanges")
             .and_then(serde_json::Value::as_bool)
@@ -137,6 +141,7 @@ struct Server {
     checked: BTreeMap<String, Arc<CheckedProject>>,
     published: BTreeSet<String>,
     versioned_edits: bool,
+    related_diagnostics: bool,
     bundled_sources: OnceCell<tempfile::TempDir>,
 }
 

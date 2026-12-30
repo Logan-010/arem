@@ -43,10 +43,7 @@ impl Generator<'_> {
             .position(|candidate| candidate == name)
             .expect("checked nominal type")
     }
-    pub(super) fn type_definitions(
-        &mut self,
-        mut origins: Option<&mut RustOrigins>,
-    ) -> Result<String, ProjectError> {
+    pub(super) fn type_definitions(&mut self) -> Result<String, ProjectError> {
         let saved_lifetime = std::mem::replace(&mut self.lifetime, "'env".into());
         let mut output = String::new();
         let declarations: BTreeMap<_, _> = self
@@ -181,9 +178,7 @@ impl Generator<'_> {
                     "#[allow(dead_code, non_camel_case_types)]\nenum __AremType{index}{generic}{outlives} {{ {variants} }}\n"
                 ));
             }
-            if let Some(origins) = &mut origins {
-                origins.push((start..output.len(), source.path.clone(), declaration.span));
-            }
+            self.mark_tail(&source.path, declaration.span, &mut output, start);
         }
         self.lifetime = saved_lifetime;
         Ok(output)

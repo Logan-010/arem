@@ -188,6 +188,7 @@ impl Generator<'_> {
         if binding_type.callable_parts().is_some()
             && higher_order::has_type_variables(&binding_type)
         {
+            let start = statements.len();
             let value = self.stage_expression(
                 module,
                 &binding.value,
@@ -195,7 +196,9 @@ impl Generator<'_> {
                 substitutions,
                 statements,
             )?;
-            return Ok(self.move_staged(value, statements));
+            let value = self.move_staged(value, statements);
+            self.mark_tail(module, binding.span, statements, start);
+            return Ok(value);
         }
         let ty = substitute(
             &self.checked.modules[module].binding_types[&binding.span],
@@ -204,6 +207,7 @@ impl Generator<'_> {
         let native = self.native(module, binding.span, &ty)?;
         let value = self.expression(module, &binding.value, environment, substitutions)?;
         let variable = self.fresh();
+        let start = statements.len();
         if ty.callable_parts().is_some() && higher_order::has_variables(&ty) {
             // Rust infers the regions of a runtime callable from its
             // construction; an explicit trait object annotation can turn
@@ -212,6 +216,7 @@ impl Generator<'_> {
         } else {
             statements.push_str(&format!("let {variable}: {native} = {value};\n"));
         }
+        self.mark_tail(module, binding.span, statements, start);
         Ok(Symbol::Value { name: variable, ty })
     }
     pub(super) fn symbol(
@@ -413,7 +418,11 @@ impl Generator<'_> {
                         .filter(|(alias, _)| names.contains(alias.as_str()))
                         .map(|(_, declaration)| declaration)
                         .collect::<String>();
-                    format!("{{ {bounds} {captures} {code} }}")
+                    self.mark(
+                        &definition.module,
+                        definition.binding.span,
+                        format!("{{ {bounds} {captures} {code} }}"),
+                    )
                 })
             }
         }

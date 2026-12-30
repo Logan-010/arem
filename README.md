@@ -105,7 +105,9 @@ from their import paths and follows names and selectors to declarations in
 project, dependency, and bundled library source. Hover and completion show
 inferred types and function documentation from `aremdoc`, and type completion
 shows generic parameters. The server checks unsaved buffers with both `aremc`
-and Rust, including Rust borrow errors.
+and Rust. Borrow errors highlight the Arem expression that caused the error.
+Editors that support related diagnostic information can also show where the
+value was moved, borrowed, or declared.
 Editor commands can format an unsaved document with the same rules as
 `aremfmt`, show its declaration outline, fold imports, comments and declarations,
 and highlight occurrences of a resolved name in the current file.
@@ -319,6 +321,11 @@ rustc --edition=2024 target/arem_hello.rs -o target/arem_hello
 ```
 
 Output files must be new. `--check` and emission never execute actions.
+Run `aremc --check-rust Main.arem` to also check the generated Rust, without
+linking or running it. Rust errors in generated code are reported at their
+original `.arem` locations, with notes for related moves and borrows.
+This mode is for standalone sources and checks the code the native backend
+materializes, including the entry file's test bodies.
 Use `aremgo` to compile programs that need external Rust crates, including
 those required by bundled Std modules.
 `Core.IO` defines its opaque `IO` wrapper, `pure`, `bind`, and

@@ -36,6 +36,10 @@ impl std::error::Error for Diagnostic {}
 impl Diagnostic {
     /// Render a span belonging to `source`, using character-based columns.
     pub fn render(&self, path: &Path, source: &str) -> String {
+        self.render_with_level(path, source, "error")
+    }
+
+    pub fn render_with_level(&self, path: &Path, source: &str, level: &str) -> String {
         let prefix = source.get(..self.span.start).unwrap_or(source);
         let start = prefix.len();
         let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
@@ -58,7 +62,7 @@ impl Diagnostic {
             .max(1);
         let gutter = " ".repeat(line.to_string().len());
         format!(
-            "{}:{line}:{column}: error: {}\n{gutter} |\n{line} | {}\n{gutter} | {}{}",
+            "{}:{line}:{column}: {level}: {}\n{gutter} |\n{line} | {}\n{gutter} | {}{}",
             path.display(),
             self.message,
             line_text.replace('\t', "    "),

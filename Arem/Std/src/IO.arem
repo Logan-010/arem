@@ -51,8 +51,17 @@ pub foreign writer<'a : Write + Any> : 'a -> IO<Writer> = rust "__arem::writer"
 pub foreign read<'a : Read> : 'a -> FnOnce<U32, IO<Result<Vec<U8>, IoError> * 'a>> =
   rust "__arem::read"
 
+(** Read exactly the requested number of bytes or return UnexpectedEof.
+    Return the handle even on error; a failed read may have consumed bytes. *)
+pub foreign read_exact<'a : Read> : 'a -> FnOnce<U32, IO<Result<Vec<U8>, IoError> * 'a>> =
+  rust "__arem::read_exact"
+
 (** Write every byte, or return the write error, together with the handle. *)
 pub foreign write<'a : Write> : 'a -> FnOnce<Vec<U8>, IO<Result<Unit, IoError> * 'a>> =
+  rust "__arem::write"
+
+(** Write all bytes without flushing. Equivalent to write. *)
+pub foreign write_all<'a : Write> : 'a -> FnOnce<Vec<U8>, IO<Result<Unit, IoError> * 'a>> =
   rust "__arem::write"
 
 (** Flush buffered output and return the handle. *)

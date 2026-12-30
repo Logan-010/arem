@@ -148,6 +148,7 @@ impl Generator<'_> {
             .filter(|(alias, _)| names.contains(alias.as_str()))
             .map(|(_, declaration)| declaration)
             .collect::<String>();
+        let parameter = self.mark(module, parameters[0].span, parameter);
         let closure = if worker_result.is_some() {
             format!("move || {{ let {parameter}: () = (); {code} }}")
         } else {
@@ -240,6 +241,19 @@ impl Generator<'_> {
     }
 
     pub(super) fn expression_with(
+        &mut self,
+        module: &PathBuf,
+        expression: &Expr,
+        environment: &Environment,
+        substitutions: &Substitutions,
+        run_action: bool,
+    ) -> Result<String, ProjectError> {
+        let code =
+            self.lower_expression(module, expression, environment, substitutions, run_action)?;
+        Ok(self.mark(module, expression.span, code))
+    }
+
+    fn lower_expression(
         &mut self,
         module: &PathBuf,
         expression: &Expr,

@@ -5,14 +5,20 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use aremc::diagnostic::Diagnostic;
+use aremc::project::CheckedProject;
+use aremc::rust_diagnostics::{RustDiagnostic, run_rustc};
+
 const HELP: &str = "aremc — Arem compiler (initial native Rust subsets)
 
 Usage: aremc --check [--source-root DIR] SOURCE.arem
+       aremc --check-rust [--source-root DIR] SOURCE.arem
        aremc --emit-rust [--no-std] [--source-root DIR] [-o FILE] SOURCE.arem
        aremc --emit-rust-bin [--source-root DIR] [-o FILE] SOURCE.arem
 
 Options:
       --check            Check reachable modules and print entry binding types
+      --check-rust       Run rustc on generated standalone Rust and report Arem locations
       --emit-rust        Check and emit a native Rust library to stdout
       --emit-rust-bin    Check and emit a native typed IO executable as Rust
       --no-std           Emit a no_std library; live String code uses alloc
@@ -56,6 +62,7 @@ fn main() -> ExitCode {
 fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
     let mut path = None;
     let mut check = false;
+    let mut check_rust = false;
     let mut emit = false;
     let mut emit_bin = false;
     let mut output = None;
@@ -80,6 +87,10 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             }
             if argument == "--check" {
                 check = true;
+                continue;
+            }
+            if argument == "--check-rust" {
+                check_rust = true;
                 continue;
             }
             if argument == "--emit-rust" {
@@ -137,10 +148,17 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
             return Err("expected exactly one source file".into());
         }
     }
-    if usize::from(check) + usize::from(emit) + usize::from(emit_bin) != 1 {
-        return Err("select exactly one mode: --check, --emit-rust or --emit-rust-bin".into());
+    if [check, check_rust, emit, emit_bin]
+        .into_iter()
+        .filter(|mode| *mode)
+        .count()
+        != 1
+    {
+        return Err(
+            "select exactly one mode: --check, --check-rust, --emit-rust or --emit-rust-bin".into(),
+        );
     }
-    if check && output.is_some() {
+    if (check || check_rust) && output.is_some() {
         return Err("--output requires --emit-rust or --emit-rust-bin".into());
     }
     if no_std && !emit {
@@ -159,7 +177,9 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         aremc::project::check_file(&path, source_root.as_deref())
     }
     .map_err(|error| error.to_string())?;
-    if check {
+    if check_rust {
+        return check_generated_rust(&checked);
+    } else if check {
         for binding in &checked.entry().bindings {
             println!("{binding}");
         }
@@ -195,4 +215,82 @@ fn run(arguments: impl Iterator<Item = OsString>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn check_generated_rust(checked: &CheckedProject) -> Result<(), String> {
+    let rust =
+        aremc::executable::emit_mapped_rust_check(checked).map_err(|error| error.to_string())?;
+    let scratch = tempfile::tempdir()
+        .map_err(|error| format!("cannot create Rust check directory: {error}"))?;
+    let path = scratch.path().join("arem_check.rs");
+    std::fs::write(&path, &rust.code)
+        .map_err(|error| format!("cannot write generated Rust: {error}"))?;
+    let output = run_rustc(&path).map_err(|error| format!("cannot run rustc: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let mut messages = Vec::new();
+    for line in output.stderr.split(|byte| *byte == b'\n') {
+        let Ok(value) = serde_json::from_slice(line) else {
+            continue;
+        };
+        let Some(error) = RustDiagnostic::from_json(value, Some(&path)) else {
+            continue;
+        };
+        if error.level != "error"
+            || (!error.has_spans()
+                && error.code.is_none()
+                && error.message.starts_with("aborting due to"))
+        {
+            continue;
+        }
+        let mut locations = error.locations(&rust);
+        if let Some(primary) = locations.next() {
+            let code = error
+                .code
+                .as_ref()
+                .map_or(String::new(), |code| format!("[{}]", code.code));
+            let source = &checked.project.modules[primary.path].source;
+            messages.push(
+                Diagnostic {
+                    span: primary.span,
+                    message: error.message.clone(),
+                }
+                .render_with_level(primary.path, source, &format!("error{code}")),
+            );
+            let mut seen = Vec::new();
+            for location in locations {
+                if let Some(label) = location.label
+                    && !seen.contains(&location)
+                {
+                    let source = &checked.project.modules[location.path].source;
+                    messages.push(
+                        Diagnostic {
+                            span: location.span,
+                            message: label.to_owned(),
+                        }
+                        .render_with_level(location.path, source, "note"),
+                    );
+                    seen.push(location);
+                }
+            }
+        } else {
+            messages.push(
+                error
+                    .rendered
+                    .as_deref()
+                    .unwrap_or(&error.message)
+                    .trim_end()
+                    .to_owned(),
+            );
+        }
+    }
+    if messages.is_empty() {
+        return Err(format!(
+            "Rust check failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Err(messages.join("\n"))
 }
