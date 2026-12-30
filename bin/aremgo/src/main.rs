@@ -1,6 +1,6 @@
 mod integration_tests;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -8,7 +8,9 @@ use std::io::{BufRead, BufReader, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 
-use aremc::project::{Sources, check_library, check_source_library, check_sources};
+use aremc::executable::RustCheck;
+use aremc::project::{CheckedProject, Sources, check_library, check_source_library, check_sources};
+use aremc::rust_diagnostics::RustDiagnostic;
 use aremgo::dependencies::{Resolution, RustUsage, source_root};
 use aremgo::manifest::{MANIFEST, Manifest, discover, valid_package_name};
 use aremgo::workspace::Workspace;
@@ -212,25 +214,38 @@ fn project_command(
             .map(|checked| aremc::executable::emit_rust_tests(checked, &source))
             .transpose()?
             .unwrap_or_default();
-        ("unit_tests.rs", Some("src/unit_tests.rs"), rust)
+        (
+            "unit_tests.rs",
+            Some("src/unit_tests.rs"),
+            RustCheck {
+                code: rust,
+                origins: Vec::new(),
+                uses_std: checked
+                    .as_ref()
+                    .is_some_and(|checked| checked.project.uses_std()),
+            },
+        )
     } else {
         let checked = checked.as_ref().expect("builds have an entry module");
         if library {
             (
                 "library.rs",
                 Some("src/library.rs"),
-                aremc::executable::emit_rust_check(checked)?,
+                aremc::executable::emit_mapped_rust_check(checked)?,
             )
         } else {
-            ("main.rs", None, aremc::executable::emit_rust_main(checked)?)
+            (
+                "main.rs",
+                None,
+                aremc::executable::emit_mapped_rust_main(checked)?,
+            )
         }
     };
     if let Some(checked) = &checked {
-        let project = &checked.project;
-        usage.observe(&rust, project.uses_std());
+        usage.observe(&rust.code, rust.uses_std);
         if vendoring && !local_std {
             let entry = aremc::executable::emit_rust_check(checked)?;
-            usage.observe(&entry, project.uses_std());
+            usage.observe(&entry, rust.uses_std);
         }
     }
     let dependencies = resolution.rust_dependencies(&usage, local_std, vendoring && local_std)?;
@@ -280,7 +295,8 @@ fn project_command(
             .map(|(target, _)| target)
             .collect::<Vec<_>>(),
     )?;
-    atomic_write(&generated_source.join(file), &rust)?;
+    let generated_entry = generated_source.join(file);
+    atomic_write(&generated_entry, &rust.code)?;
     if !integrations.is_empty() {
         make_directory(&generated.join("integration-tests"))?;
         for (target, rust) in &integrations {
@@ -310,19 +326,15 @@ fn project_command(
         cargo.arg("--no-run");
     }
     let execute = matches!(command, "run" | "test");
-    let (status, executables) = if execute {
-        cargo
-            .arg("--message-format=json-render-diagnostics")
-            .stdout(Stdio::piped());
-        build_executables(&mut cargo, &manifest.package.name, testing)?
-    } else {
-        (
-            cargo
-                .status()
-                .map_err(|error| format!("cannot run Cargo: {error}"))?,
-            Vec::new(),
-        )
-    };
+    cargo.arg("--message-format=json").stdout(Stdio::piped());
+    let (status, executables) = build_executables(
+        &mut cargo,
+        &manifest.package.name,
+        testing,
+        checked
+            .as_ref()
+            .map(|checked| (checked, &rust, generated_entry.as_path())),
+    )?;
     if !status.success() {
         return Ok(exit_code(status));
     }
@@ -381,6 +393,7 @@ fn build_executables(
     cargo: &mut Command,
     name: &str,
     testing: bool,
+    mapped: Option<(&CheckedProject, &RustCheck, &Path)>,
 ) -> Result<(ExitStatus, Vec<PathBuf>)> {
     let mut child = cargo
         .spawn()
@@ -388,10 +401,30 @@ fn build_executables(
     let stdout = child.stdout.take().expect("Cargo stdout is piped");
     let read_messages = || -> Result<Vec<PathBuf>> {
         let mut executables = BTreeMap::new();
+        let mut reported = BTreeSet::new();
         for line in BufReader::new(stdout).lines() {
             let line = line?;
-            if let Ok(message) = serde_json::from_str::<serde_json::Value>(&line)
-                && message["reason"] == "compiler-artifact"
+            let Ok(mut message) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if message["reason"] == "compiler-message" {
+                let target = message["target"]["src_path"].as_str().map(Path::new);
+                if let Some((checked, rust, generated)) = mapped
+                    && target == Some(generated)
+                    && let Some(diagnostic) =
+                        RustDiagnostic::from_json(message["message"].clone(), Some(generated))
+                    && diagnostic.level == "error"
+                    && let Some(mapped) = diagnostic.map(rust, checked)
+                {
+                    let rendered = mapped.render(checked, diagnostic.code.as_ref());
+                    if !reported.contains(&rendered) {
+                        eprintln!("{rendered}");
+                        reported.insert(rendered);
+                    }
+                } else if let Some(rendered) = message["message"]["rendered"].take().as_str() {
+                    eprint!("{rendered}");
+                }
+            } else if message["reason"] == "compiler-artifact"
                 && let Some(target) = message["target"]["name"].as_str()
                 && let Some(path) = message["executable"].as_str()
             {

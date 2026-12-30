@@ -63,6 +63,41 @@ fn scaffold_check_build_and_run_from_a_nested_directory() {
 }
 
 #[test]
+fn run_reports_capture_errors_at_the_arem_move() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    write(root, "Aremgo.toml", "[package]\nname = 'curried-move'\n");
+    write(
+        root,
+        "src/Main.arem",
+        r#"
+open Core.IO
+open Alloc.String (from)
+let consume (first : String) (_ : Unit) = first
+let main =
+  let _ = consume (String.from "owned") () in
+  let _ = consume (String.from "again") () in
+  pure ()
+"#,
+    );
+    let output = aremgo(root, &["run"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr.matches("Main.arem:4:43: error[E0507]").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("cannot move out of `first`, a value captured by a reusable function"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("`fun once`"), "{stderr}");
+    assert!(!stderr.contains("__value_"), "{stderr}");
+    assert!(!stderr.contains("src/main.rs"), "{stderr}");
+}
+
+#[test]
 fn standard_stream_handles_read_write_and_flush_in_sync_and_async() {
     let temporary = tempfile::tempdir().unwrap();
     let sync = r#"

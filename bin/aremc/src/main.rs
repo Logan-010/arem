@@ -5,7 +5,6 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aremc::diagnostic::Diagnostic;
 use aremc::project::CheckedProject;
 use aremc::rust_diagnostics::{RustDiagnostic, run_rustc};
 
@@ -244,35 +243,10 @@ fn check_generated_rust(checked: &CheckedProject) -> Result<(), String> {
         {
             continue;
         }
-        let mut locations = error.locations(&rust);
-        if let Some(primary) = locations.next() {
-            let code = error
-                .code
-                .as_ref()
-                .map_or(String::new(), |code| format!("[{}]", code.code));
-            let source = &checked.project.modules[primary.path].source;
-            messages.push(
-                Diagnostic {
-                    span: primary.span,
-                    message: error.message.clone(),
-                }
-                .render_with_level(primary.path, source, &format!("error{code}")),
-            );
-            let mut seen = Vec::new();
-            for location in locations {
-                if let Some(label) = location.label
-                    && !seen.contains(&location)
-                {
-                    let source = &checked.project.modules[location.path].source;
-                    messages.push(
-                        Diagnostic {
-                            span: location.span,
-                            message: label.to_owned(),
-                        }
-                        .render_with_level(location.path, source, "note"),
-                    );
-                    seen.push(location);
-                }
+        if let Some(mapped) = error.map(&rust, checked) {
+            let message = mapped.render(checked, error.code.as_ref());
+            if !messages.contains(&message) {
+                messages.push(message);
             }
         } else {
             messages.push(

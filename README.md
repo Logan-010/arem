@@ -107,7 +107,8 @@ inferred types and function documentation from `aremdoc`, and type completion
 shows generic parameters. The server checks unsaved buffers with both `aremc`
 and Rust. Borrow errors highlight the Arem expression that caused the error.
 Editors that support related diagnostic information can also show where the
-value was moved, borrowed, or declared.
+value was moved, borrowed, or declared. A move out of a reusable function's
+capture points at the move and explains when to use `fun once`.
 Editor commands can format an unsaved document with the same rules as
 `aremfmt`, show its declaration outline, fold imports, comments and declarations,
 and highlight occurrences of a resolved name in the current file.
@@ -324,6 +325,8 @@ Output files must be new. `--check` and emission never execute actions.
 Run `aremc --check-rust Main.arem` to also check the generated Rust, without
 linking or running it. Rust errors in generated code are reported at their
 original `.arem` locations, with notes for related moves and borrows.
+`aremgo check`, `aremgo build`, and `aremgo run` also report mapped errors from
+the generated entry target at their Arem locations.
 This mode is for standalone sources and checks the code the native backend
 materializes, including the entry file's test bodies.
 Use `aremgo` to compile programs that need external Rust crates, including

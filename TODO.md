@@ -668,6 +668,7 @@ does not enable no_std executable emission.
 - [x] Show generated function documentation in hover and completion using the HTML generator's comment attachment rules.
 - [x] Publish Rust type and borrow errors for unsaved Arem, using Aremgo's cached Git and Rust dependency resolution.
 - [x] Map Rust borrow errors and related locations to Arem expressions in the editor and in `aremc --check-rust`.
+- [x] Name Arem values in borrow errors, pinpoint moves out of reusable closures, and share the diagnostics with Aremgo entry builds.
 - [x] Add document formatting, declaration outlines, folding, and resolved-name highlights.
 - [x] Complete import selectors, constructors, and trait bounds; navigate to imported modules.
 - [x] Add import and module-name quick fixes, and sort selectors without reordering opens.

@@ -198,38 +198,48 @@ impl Diagnostics {
         match workspace.check(project, &rust) {
             Ok(diagnostics) => {
                 for diagnostic in diagnostics {
-                    let mut locations = diagnostic.locations(&rust).filter_map(|location| {
+                    let code = diagnostic.code.as_ref().map(|code| code.code.clone());
+                    let Some(mapped) = diagnostic.map(&rust, checked) else {
+                        self.add(
+                            fallback.to_owned(),
+                            "rustc",
+                            Range::default(),
+                            diagnostic.message,
+                            code,
+                            Vec::new(),
+                        );
+                        continue;
+                    };
+                    let locate = |location: &aremc::rust_diagnostics::MappedLocation<'_>| {
                         let source = &checked.project.modules.get(location.path)?.source;
-                        let uri = self.file_uri(location.path)?;
-                        Some((uri, text::range(source, location.span), location.label))
-                    });
-                    let (uri, range, _) = locations
-                        .next()
-                        .unwrap_or_else(|| (fallback.to_owned(), Range::default(), None));
+                        Some((
+                            self.file_uri(location.path)?,
+                            text::range(source, location.span),
+                        ))
+                    };
+                    let (uri, range) = locate(&mapped.primary)
+                        .unwrap_or_else(|| (fallback.to_owned(), Range::default()));
                     let mut related = Vec::new();
                     if self.related_diagnostics {
-                        for (uri, range, label) in locations.by_ref() {
-                            let (Ok(uri), Some(message)) = (uri.parse(), label) else {
+                        for location in mapped.related {
+                            let Some((uri, range)) = locate(&location) else {
                                 continue;
                             };
-                            let info = DiagnosticRelatedInformation {
-                                location: Location { uri, range },
-                                message: message.into(),
+                            let (Ok(uri), Some(message)) = (uri.parse(), location.label) else {
+                                continue;
                             };
-                            if !related.contains(&info) {
-                                related.push(info);
-                            }
+                            related.push(DiagnosticRelatedInformation {
+                                location: Location { uri, range },
+                                message,
+                            });
                         }
                     }
-                    drop(locations);
-                    self.add(
-                        uri,
-                        "rustc",
-                        range,
-                        diagnostic.message,
-                        diagnostic.code.map(|code| code.code),
-                        related,
-                    );
+                    let mut message = mapped.message;
+                    if let Some(help) = mapped.help {
+                        message.push_str("\n\n");
+                        message.push_str(help);
+                    }
+                    self.add(uri, "rustc", range, message, code, related);
                 }
             }
             Err(error) => self.add(

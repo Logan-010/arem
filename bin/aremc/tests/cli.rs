@@ -29,6 +29,8 @@ fn rust_check_reports_a_move_and_later_use_at_their_arem_locations() {
         stderr.contains("Example.arem:5:3: error[E0382]"),
         "{stderr}"
     );
+    assert!(stderr.contains("use of moved value: `local`"), "{stderr}");
+    assert!(!stderr.contains("__value_"), "{stderr}");
     assert!(
         stderr.contains("Example.arem:4:15: note: value moved here"),
         "{stderr}"

@@ -1096,6 +1096,10 @@ fn rustc_reports_move_and_use_ranges_in_utf16() {
     let diagnostics = client.diagnostics();
     let error = &diagnostics["diagnostics"][0];
     assert_eq!(error["code"], "E0382", "{diagnostics}");
+    assert_eq!(
+        error["message"], "use of moved value: `local`",
+        "{diagnostics}"
+    );
     let later_use = line[..line.rfind("local").unwrap()].encode_utf16().count();
     assert_eq!(
         error["range"],
@@ -1126,6 +1130,37 @@ fn rustc_reports_move_and_use_ranges_in_utf16() {
             }),
         "{diagnostics}"
     );
+    client.close();
+}
+
+#[test]
+fn rustc_points_at_captured_moves_and_explains_consuming_stages() {
+    let directory = tempfile::tempdir().unwrap();
+    let uri = uri(&directory.path().join("Scratch.arem"));
+    let definition = "let consume (input : String) (_ : Unit) = input";
+    let mut client = Client::new();
+    client.open(&uri, &format!(
+        "open Alloc.String (from)\n{definition}\nlet result = consume (String.from \"owned\") ()"
+    ));
+    let diagnostics = client.diagnostics();
+    let error = &diagnostics["diagnostics"][0];
+    assert_eq!(error["code"], "E0507", "{diagnostics}");
+    let start = definition.rfind("input").unwrap();
+    assert_eq!(
+        error["range"],
+        json!({
+            "start": {"line": 1, "character": start},
+            "end": {"line": 1, "character": start + "input".len()}
+        }),
+        "{diagnostics}"
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("cannot move out of `input`, a value captured by a reusable function"),
+        "{diagnostics}"
+    );
+    assert!(message.contains("`fun once`"), "{diagnostics}");
+    assert!(!message.contains("__value_"), "{diagnostics}");
     client.close();
 }
 

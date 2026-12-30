@@ -209,14 +209,15 @@ impl Generator<'_> {
         let native = self.native(module, binding.span, &ty)?;
         let value = self.expression(module, &binding.value, environment, substitutions)?;
         let variable = self.fresh();
+        let declared = self.mark(module, binding.name_span, variable.clone());
         let start = statements.len();
         if ty.callable_parts().is_some() && higher_order::has_variables(&ty) {
             // Rust infers the regions of a runtime callable from its
             // construction; an explicit trait object annotation can turn
             // an inferred input lifetime into a higher-ranked one.
-            statements.push_str(&format!("let {variable} = {value};\n"));
+            statements.push_str(&format!("let {declared} = {value};\n"));
         } else {
-            statements.push_str(&format!("let {variable}: {native} = {value};\n"));
+            statements.push_str(&format!("let {declared}: {native} = {value};\n"));
         }
         self.mark_tail(module, binding.span, statements, start);
         Ok(Symbol::Value { name: variable, ty })

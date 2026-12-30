@@ -148,7 +148,15 @@ impl Generator<'_> {
             .filter(|(alias, _)| names.contains(alias.as_str()))
             .map(|(_, declaration)| declaration)
             .collect::<String>();
-        let parameter = self.mark(module, parameters[0].span, parameter);
+        let mut pattern = &parameters[0];
+        while let crate::syntax::PatternKind::Annotated { pattern: inner, .. } = &pattern.kind {
+            pattern = inner;
+        }
+        let span = match &pattern.kind {
+            crate::syntax::PatternKind::Binding(binding) => binding.span,
+            _ => pattern.span,
+        };
+        let parameter = self.mark(module, span, parameter);
         let closure = if worker_result.is_some() {
             format!("move || {{ let {parameter}: () = (); {code} }}")
         } else {
