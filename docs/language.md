@@ -208,7 +208,7 @@ let main =
 
 - The Rust path is a `::`-separated identifier path. It can name a declarative
   macro or a function-like procedural macro from any Rust dependency declared
-  in `[rust-dependencies]`. Use the Cargo dependency alias in the path. The
+  in `[cargo.dependencies]`. Use the Cargo dependency alias in the path. The
   Arem compiler checks its syntax; Rust resolves and expands the macro.
 - Macros are module-local: they cannot be `pub`, cannot be re-exported, and
   cannot be passed around as values — only annotated invocations are allowed.

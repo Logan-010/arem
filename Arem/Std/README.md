@@ -5,7 +5,7 @@ each module explicitly; `open Std` does not import its children.
 
 | Import | Available operations | Rust backing |
 | --- | --- | --- |
-| `Std.IO` | Standard streams, boxed `Reader`/`Writer` handles, byte IO, line printing, and `IoError` construction | `std::io` |
+| `Std.IO` | Standard streams, boxed `Reader`/`Writer` handles, byte IO, UTF-8 line input, line printing, and `IoError` construction | `std::io` |
 | `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
 | `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
 | `Std.Fs` | `file_exists`, `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
@@ -145,7 +145,7 @@ let main : IO<Unit> =
 
 Import `Std` or a child module and use the bundled Serde derives with
 `aremgo`. Your project does not need to add `serde` or a codec to its
-`[rust-dependencies]`. Annotate the decoder's result if the requested type
+`[cargo.dependencies]`. Annotate the decoder's result if the requested type
 is not otherwise known.
 
 ```ocaml
@@ -366,7 +366,7 @@ foreign calls. Arem applications import the modules above normally.
 
 ## Updating Std's vendored Rust crates
 
-After editing `[rust-dependencies]` in `Aremgo.toml`, refresh the snapshot from
+After editing `[cargo.dependencies]` in `Aremgo.toml`, refresh the snapshot from
 `Arem/Std`:
 
 ```sh

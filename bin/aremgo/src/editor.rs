@@ -196,13 +196,18 @@ impl RustWorkspace {
         let input = tempfile::tempdir_in(scratch.path())?;
         let path = input.path().join("editor.rs");
         atomic_write(&path, &rust.code)?;
-        let standalone = Package {
-            name: "arem-standalone".into(),
-            version: "0.1.0".into(),
-            bundle: None,
+        let standalone = Manifest {
+            package: Package {
+                name: "arem-standalone".into(),
+                version: "0.1.0".into(),
+                bundle: None,
+            },
+            workspace: None,
+            dependencies: BTreeMap::new(),
+            cargo: toml::Table::new(),
         };
         let empty = Resolution::default();
-        let (root, package, resolution) = project.package.as_ref().map_or(
+        let (root, project_manifest, resolution) = project.package.as_ref().map_or(
             (
                 project.entry.parent().unwrap_or(Path::new(".")),
                 &standalone,
@@ -211,7 +216,7 @@ impl RustWorkspace {
             |package| {
                 (
                     package.root.as_path(),
-                    &package.manifest.package,
+                    &package.manifest,
                     &package.resolution,
                 )
             },
@@ -220,21 +225,27 @@ impl RustWorkspace {
         usage.observe(&rust.code, rust.uses_std);
         let dependencies = resolution.rust_dependencies(
             &usage,
-            package.bundle.as_deref() == Some("Std"),
+            project_manifest.package.bundle.as_deref() == Some("Std"),
             false,
         )?;
         let (output, from_cargo) = if project.package.is_some() || !dependencies.crates.is_empty() {
             let manifest = input.path().join("Cargo.toml");
             cargo::write_manifest(
                 &manifest,
-                package,
+                root,
+                project_manifest,
                 &dependencies.crates,
-                Some("editor.rs"),
-                &[] as &[()],
+                cargo::Targets {
+                    lib: Some("editor.rs"),
+                    main: false,
+                    tests: &[] as &[()],
+                    editor: true,
+                    ignore_default_run: false,
+                },
             )?;
             let mut cargo = cargo::command(root, "check", &manifest, &scratch.path().join("build"));
             let cargo_lock = input.path().join("Cargo.lock");
-            if dependencies.bundled_vendor {
+            if dependencies.bundled_vendor && !project_manifest.has_cargo_dependency_sections() {
                 let pinned = stdlib_vendor::configure(&mut cargo, scratch.path())?;
                 cargo::seed_lock(&cargo_lock, &pinned)?;
             } else {

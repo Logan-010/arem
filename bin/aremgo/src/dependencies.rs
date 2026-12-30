@@ -53,8 +53,9 @@ pub struct Resolution {
 
 struct RustPackage {
     root: PathBuf,
-    dependencies: BTreeMap<String, toml::Value>,
+    dependencies: toml::Table,
     checkout: Option<PathBuf>,
+    direct: bool,
 }
 
 #[derive(Default)]
@@ -223,8 +224,9 @@ impl Resolution {
             source.clone(),
             RustPackage {
                 root: root.to_owned(),
-                dependencies: manifest.rust_dependencies.clone(),
+                dependencies: manifest.cargo_dependencies().cloned().unwrap_or_default(),
                 checkout: checkout.clone(),
+                direct: stack.len() == 1 && manifest.package.bundle.is_none(),
             },
         );
         let mut imports = BTreeMap::new();
@@ -285,8 +287,9 @@ impl Resolution {
             let manifest = Manifest::parse(aremc::stdlib::STD_MANIFEST, &path)?;
             let bundled = RustPackage {
                 root: path,
-                dependencies: manifest.rust_dependencies,
+                dependencies: manifest.cargo_dependencies().cloned().unwrap_or_default(),
                 checkout: None,
+                direct: false,
             };
             bundled.merge(&mut crates, usage, false)?;
             bundled_vendor = !crates.is_empty()
@@ -324,7 +327,7 @@ impl RustPackage {
                 })
                 .transpose()?
                 .unwrap_or(false);
-            if !include_all && !keep && !usage.references(name) {
+            if !include_all && !self.direct && !keep && !usage.references(name) {
                 continue;
             }
             match &mut dependency {

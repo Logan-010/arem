@@ -1,6 +1,7 @@
 open Alloc.Vec
 open Alloc.String
 open Core.IO (IO, pure)
+open Core.Option (Option (None, Some))
 open Core.Result (Result, Result (Ok))
 open Std.Archive.Tar
 open Std.Archive.Zip
@@ -16,8 +17,22 @@ open Std.Concurrent.QNSem (QNSem)
 open Std.Log.Tracing
 open Std.Log.TracingSubscriber
 open Std.Env
-open Std.IO (IoError)
+open Std.Fs (open_file)
+open Std.IO (IoError, read_line)
 open Test
+
+test reads_utf8_lines_without_consuming_the_following_line =
+  let* opened = open_file (String.from "tests/fixtures/read-line.txt") in
+  let* (first, file) = read_line (assert_ok opened) in
+  let* (blank, file) = read_line file in
+  let* (unicode, file) = read_line file in
+  let* (eof, _) = read_line file in
+  let matched =
+    match (assert_ok first, assert_ok blank, assert_ok unicode, assert_ok eof) with
+    | (Some first, Some blank, Some unicode, None) ->
+      first = "first\n" && blank = "\n" && unicode = "λ\n"
+    | _ -> false in
+  pure (assert_true matched)
 
 let check_archive
     (create : String -> FnOnce<Vec<U8>, Result<Vec<U8>, IoError>>) =

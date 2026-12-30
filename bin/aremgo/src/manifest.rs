@@ -16,8 +16,8 @@ pub struct Manifest {
     pub(crate) workspace: Option<crate::workspace::WorkspaceSpec>,
     #[serde(default)]
     pub dependencies: BTreeMap<String, Dependency>,
-    #[serde(default, rename = "rust-dependencies")]
-    pub rust_dependencies: BTreeMap<String, toml::Value>,
+    #[serde(default)]
+    pub cargo: toml::Table,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +82,25 @@ impl GitSpec {
 }
 
 impl Manifest {
+    pub(crate) fn cargo_dependencies(&self) -> Option<&toml::Table> {
+        self.cargo
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+    }
+
+    pub fn has_cargo_dependency_sections(&self) -> bool {
+        [
+            "build-dependencies",
+            "dev-dependencies",
+            "target",
+            "patch",
+            "replace",
+            "workspace",
+        ]
+        .into_iter()
+        .any(|key| self.cargo.contains_key(key))
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         let path = root.join(MANIFEST);
         if !canonical(&path)?.starts_with(root) {
@@ -91,8 +110,21 @@ impl Manifest {
     }
 
     pub(crate) fn parse(text: &str, path: &Path) -> Result<Self> {
-        let manifest: Self =
-            toml::from_str(text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let manifest: Self = toml::from_str(text).map_err(|error| {
+            if toml::from_str::<toml::Table>(text)
+                .is_ok_and(|table| table.contains_key("rust-dependencies"))
+            {
+                format!(
+                    "{}: `[rust-dependencies]` was replaced by `[cargo.dependencies]`",
+                    path.display()
+                )
+            } else {
+                format!("{}: {error}", path.display())
+            }
+        })?;
+        if manifest.cargo.contains_key("dependencies") && manifest.cargo_dependencies().is_none() {
+            return Err(format!("{}: `cargo.dependencies` must be a table", path.display()).into());
+        }
         if !valid_package_name(&manifest.package.name) {
             return Err(format!(
                 "{}: invalid package name `{}`",
@@ -106,13 +138,17 @@ impl Manifest {
                 return Err(format!("{}: unknown library tier `{tier}`", path.display()).into());
             }
             if !manifest.dependencies.is_empty()
-                || (tier != "Std" && !manifest.rust_dependencies.is_empty())
+                || (tier != "Std"
+                    && !manifest
+                        .cargo_dependencies()
+                        .is_none_or(toml::Table::is_empty))
             {
                 return Err(format!("{}: bundled libraries cannot declare Arem Git dependencies; only Std may declare external Rust crates", path.display()).into());
             }
             if manifest
-                .rust_dependencies
-                .values()
+                .cargo_dependencies()
+                .into_iter()
+                .flat_map(toml::Table::values)
                 .any(|dependency| dependency.get("path").is_some())
             {
                 return Err(format!(

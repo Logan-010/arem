@@ -63,6 +63,112 @@ fn scaffold_check_build_and_run_from_a_nested_directory() {
 }
 
 #[test]
+fn cargo_overlay_builds_relative_rust_targets_alongside_arem() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path();
+    write(
+        root,
+        "Aremgo.toml",
+        r#"
+[package]
+name = "app"
+
+[cargo.package]
+default-run = "example2"
+build = "build.rs"
+
+[cargo.dependencies]
+helper = { path = "helper" }
+
+[cargo.features]
+default = ["sample"]
+sample = []
+
+[cargo.lib]
+path = "src/native.rs"
+
+[[cargo.bin]]
+name = "example"
+path = "src/main.rs"
+
+[[cargo.bin]]
+name = "example2"
+path = "src/main2.rs"
+"#,
+    );
+    write(
+        root,
+        "helper/Cargo.toml",
+        "[package]\nname = 'helper'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(root, "helper/src/lib.rs", "pub fn value() -> i32 { 42 }");
+    write(
+        root,
+        "build.rs",
+        "fn main() { println!(\"cargo:rustc-env=APP_CHECK=ready\"); }",
+    );
+    write(
+        root,
+        "src/main.rs",
+        "fn main() { println!(\"{}\", helper::value()); }",
+    );
+    write(
+        root,
+        "src/main2.rs",
+        "fn main() { println!(\"{} {}\", env!(\"APP_CHECK\"), cfg!(feature = \"sample\")); }\n\
+         #[test] fn native_test() { assert_eq!(env!(\"APP_CHECK\"), \"ready\"); }",
+    );
+    write(
+        root,
+        "src/native.rs",
+        "#[test] fn native_library_test() { }",
+    );
+    assert_eq!(succeeds(aremgo(root, &["run"])), "ready true\n");
+    write(
+        root,
+        "src/Main.arem",
+        "open Core.IO (pure)\nlet main = pure ()\ntest arem_test = ()",
+    );
+    succeeds(aremgo(root, &["build"]));
+    let cargo: toml::Table =
+        toml::from_str(&fs::read_to_string(root.join("target/aremgo/cargo/Cargo.toml")).unwrap())
+            .unwrap();
+    let bins = cargo["bin"].as_array().unwrap();
+    assert_eq!(bins.len(), 3);
+    assert_eq!(bins[0]["name"].as_str(), Some("example"));
+    assert_eq!(
+        bins[0]["path"].as_str().map(Path::new),
+        Some(root.join("src/main.rs").as_path())
+    );
+    assert_eq!(bins[1]["name"].as_str(), Some("example2"));
+    assert_eq!(bins[2]["name"].as_str(), Some("app"));
+    assert_eq!(
+        cargo["dependencies"]["helper"]["path"]
+            .as_str()
+            .map(Path::new),
+        Some(root.join("helper").as_path())
+    );
+    assert!(!cargo.contains_key("cargo"));
+    let tests = succeeds(aremgo(root, &["test"]));
+    assert!(tests.contains("test native_test ... ok"), "{tests}");
+    assert!(tests.contains("test native_library_test ... ok"), "{tests}");
+    assert!(tests.contains("::arem_test ... ok"), "{tests}");
+}
+
+#[test]
+fn old_rust_dependencies_get_a_migration_diagnostic() {
+    let temporary = tempfile::tempdir().unwrap();
+    write(
+        temporary.path(),
+        "Aremgo.toml",
+        "[package]\nname = 'app'\n[rust-dependencies]\n",
+    );
+    let output = aremgo(temporary.path(), &["check"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("replaced by `[cargo.dependencies]`"));
+}
+
+#[test]
 fn run_reports_capture_errors_at_the_arem_move() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();
@@ -367,7 +473,7 @@ pub fn is_default(args: TokenStream) -> TokenStream {
         "Aremgo.toml",
         &format!(
             "[package]\nname = 'app'\n{}",
-            dependencies.replace("[dependencies]", "[rust-dependencies]")
+            dependencies.replace("[dependencies]", "[cargo.dependencies]")
         ),
     );
     write(
@@ -483,7 +589,7 @@ fn std_project_vendors_rust_dependencies_for_an_offline_build_and_test() {
         "Aremgo.toml",
         &format!(
             "[package]\nname = 'arem-std'\nbundle = 'Std'\n\
-             [rust-dependencies]\nstd-helper = {{ git = 'file://{}' }}\n",
+             [cargo.dependencies]\nstd-helper = {{ git = 'file://{}' }}\n",
             upstream.display()
         ),
     );
@@ -603,10 +709,16 @@ fn cargo_targets_select_their_own_rust_dependencies() {
     write(
         app,
         "Aremgo.toml",
-        "[package]\nname = 'app'\n[rust-dependencies]\n\
-         missing = { path = 'does-not-exist' }\n\
-         test-helper = { package = 'helper', path = 'helper' }\n",
+        "[package]\nname = 'app'\n[dependencies]\nSupport = { path = 'support' }\n",
     );
+    write(
+        app,
+        "support/Aremgo.toml",
+        "[package]\nname = 'support'\n[cargo.dependencies]\n\
+         missing = { path = 'does-not-exist' }\n\
+         test-helper = { package = 'helper', path = '../helper' }\n",
+    );
+    write(app, "support/src/Support.arem", "pub let answer = 42");
     write(
         app,
         "helper/Cargo.toml",
@@ -638,9 +750,9 @@ fn cargo_targets_select_their_own_rust_dependencies() {
     assert!(lock["test_cargo_lock"].as_str().unwrap().contains("helper"));
     write(
         app,
-        "Aremgo.toml",
-        "[package]\nname = 'app'\n[rust-dependencies]\n\
-         test-helper = { package = 'helper', path = 'helper', arem-keep = true }\n",
+        "support/Aremgo.toml",
+        "[package]\nname = 'support'\n[cargo.dependencies]\n\
+         test-helper = { package = 'helper', path = '../helper', arem-keep = true }\n",
     );
     succeeds(aremgo(app, &["build"]));
     let manifest = fs::read_to_string(&manifest_path).unwrap();
@@ -788,7 +900,7 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
         &middle,
         "Aremgo.toml",
         &format!(
-            "[package]\nname = 'middle'\n[dependencies]\nLeaf = {{ git = 'file://{}', branch = 'stable' }}\n[rust-dependencies]\nhelper = {{ path = 'helper' }}\n",
+            "[package]\nname = 'middle'\n[dependencies]\nLeaf = {{ git = 'file://{}', branch = 'stable' }}\n[cargo.dependencies]\nhelper = {{ path = 'helper' }}\n",
             leaf.display()
         ),
     );
@@ -824,7 +936,7 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
         &app,
         "Aremgo.toml",
         &format!(
-            "[package]\nname = 'app'\n[dependencies]\nMiddle = {{ git = 'file://{}', tag = 'v1' }}\n[rust-dependencies]\ncli_args = {{ package = 'cli-helper', git = 'file://{}', branch = 'stable' }}\n",
+            "[package]\nname = 'app'\n[dependencies]\nMiddle = {{ git = 'file://{}', tag = 'v1' }}\n[cargo.dependencies]\ncli_args = {{ package = 'cli-helper', git = 'file://{}', branch = 'stable' }}\n",
             middle.display(),
             dir.join("cli_args").display()
         ),
@@ -888,7 +1000,9 @@ fn git_dependencies_are_scoped_transitive_and_pinned_alongside_rust_dependencies
     assert_eq!(before_lock["cargo_lock"], after_lock["cargo_lock"]);
     assert_eq!(before_lock["git"], after_lock["git"]);
     assert!(
-        !after_lock["test_cargo_lock"]
+        after_lock
+            .get("test_cargo_lock")
+            .unwrap_or(&after_lock["cargo_lock"])
             .as_str()
             .unwrap()
             .contains("cli-helper")
@@ -1083,7 +1197,7 @@ fn failures_keep_the_lock_and_propagate_cargo_and_program_status() {
     write(
         &app,
         "Aremgo.toml",
-        "[package]\nname = 'app'\n[rust-dependencies]\nthis-crate-does-not-exist = { path = 'missing' }\n",
+        "[package]\nname = 'app'\n[cargo.dependencies]\nthis-crate-does-not-exist = { path = 'missing' }\n",
     );
     write(&app, "missing/Cargo.toml", "invalid cargo manifest");
     write(

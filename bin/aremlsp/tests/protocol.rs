@@ -1200,7 +1200,7 @@ fn cargo_checks_rust_dependencies_against_the_unsaved_arem_signature() {
     fs::create_dir(root.join("src")).unwrap();
     fs::write(
         root.join("Aremgo.toml"),
-        "[package]\nname = 'app'\n[rust-dependencies]\nhelper = { path = 'helper' }\n",
+        "[package]\nname = 'app'\n[cargo.dependencies]\nhelper = { path = 'helper' }\n",
     )
     .unwrap();
     fs::write(

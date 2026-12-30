@@ -169,7 +169,7 @@ version = "0.1.0"
 [dependencies]
 Greetings = { git = "https://example.com/greetings.git", tag = "v1.0.0" }
 
-[rust-dependencies]
+[cargo.dependencies]
 itoa = "1"
 ```
 
@@ -181,20 +181,34 @@ prefixes; `Core`, `Alloc`, `Std`, and `Test` are reserved. Git sources accept an
 optional `branch`, `tag`, or `rev`; omitting all three selects the repository's
 default `HEAD` on first resolution. Git submodules are not fetched.
 
-`[rust-dependencies]` uses Cargo syntax, including versions, feature flags,
-renames, Git sources, and path dependencies. Relative Rust dependency paths are
-relative to the declaring manifest; paths declared in a Git package must stay
-inside its checkout. Rust dependency declarations from the Arem dependency
-graph share one generated Cargo manifest and must agree when they use the same
-key. Refer to the Rust crate name explicitly in Arem
-[foreign declarations](docs/ffi.md).
+The `[cargo]` table is copied into the generated `Cargo.toml` without its
+`cargo.` prefix. Rename existing `[rust-dependencies]` sections to
+`[cargo.dependencies]`. Aremgo still supplies the package name and version and
+adds targets for generated Arem code.
 
-Each command passes Cargo only dependencies referenced by its generated Rust.
-For example, importing `Std.IO` for printing adds no Cargo dependencies, and
-crates used only by tests are omitted from an executable build. Cargo still
-resolves the transitive dependencies of the selected crates. If a procedural
-macro expansion needs a crate that is not named in the generated Rust, mark
-that dependency with `arem-keep = true` in its dependency table.
+```toml
+[[cargo.bin]]
+name = "example"
+path = "src/main.rs"
+
+[[cargo.bin]]
+name = "example2"
+path = "src/main2.rs"
+```
+
+Paths in Cargo target and dependency declarations are relative to the
+`Aremgo.toml` that declares them. Set `default-run = "example"` in
+`[cargo.package]` to select a Rust binary for `aremgo run`; otherwise an Arem
+executable remains the default when present. Use Aremgo's top-level
+`[workspace]` to select Arem workspace members.
+
+Cargo resolves the project's declared dependencies even when they are used
+only by native Rust code. Aremgo still selects only the dependencies that
+generated Rust uses from imported Arem packages and the bundled standard
+library. Paths declared in a Git dependency must stay inside its checkout.
+Two declarations for the same Cargo dependency key must agree. Use
+`arem-keep = true` if a dependency from an imported Arem package is only
+referenced inside a Rust macro expansion.
 
 Commit `Aremgo.lock` for reproducible executable builds. It records the
 resolved Arem commits and separate Cargo graphs when build and test
@@ -735,7 +749,7 @@ v0.1 is a first compiler release. Its bounded scope is defined by the
 - **Tree shaking** covers first-order functions only; generic specializations,
   types, traits, and executable initialization are not yet pruned.
 - **Foreign dependencies** must be declared explicitly in
-  `[rust-dependencies]` for `aremgo` projects.
+  `[cargo.dependencies]` for `aremgo` projects.
 - **Callables**: runtime-selected polymorphic callables, callable results with
   more than two stages, and IO nested inside data containers are not yet
   supported.

@@ -70,6 +70,11 @@ match chunk with
 | Err err -> pure (Err err)
 ```
 
+`Std.IO.read_line input` returns `IO<Result<Option<String>, IoError> * Reader>`
+for a boxed reader. It includes the newline
+when present, accepts a final line without a newline, and returns `Ok None`
+only when no bytes remain. Invalid UTF-8 returns an `IoError`.
+
 ## Foreign calls and errors
 
 ```ocaml

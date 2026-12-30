@@ -132,7 +132,7 @@ fn scaffold(root: &Path) -> Result<()> {
     fs::write(
         staging.path().join(MANIFEST),
         format!(
-            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n\n[rust-dependencies]\n"
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n\n[cargo.dependencies]\n"
         ),
     )?;
     fs::write(
@@ -181,21 +181,45 @@ fn project_command(
         ..Sources::default()
     };
     let mut usage = RustUsage::default();
-    let integrations = if testing || vendoring {
+    let mut integrations = if testing || vendoring {
         integration_tests::compile(root, sources, &mut usage)?
     } else {
         Vec::new()
     };
     let entry = source.join("Main.arem");
     let library = bundle.is_some() || !entry.try_exists()?;
-    if library && command == "run" {
-        return Err("cannot run a library project".into());
-    }
+    let run_target = if command == "run" {
+        let default = manifest
+            .cargo
+            .get("package")
+            .and_then(|package| package.get("default-run"))
+            .and_then(toml::Value::as_str);
+        let native = manifest.cargo.get("bin").and_then(toml::Value::as_array);
+        Some(match (default, library, native.map(Vec::as_slice)) {
+            (Some(name), _, _) => name,
+            (None, false, _) => &manifest.package.name,
+            (None, true, Some([bin])) => bin
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .ok_or("expected a name for the `cargo.bin` target")?,
+            (None, true, Some(bins)) if !bins.is_empty() => {
+                return Err(
+                    "multiple Rust binaries; set `default-run` in `[cargo.package]`".into(),
+                );
+            }
+            _ => return Err("cannot run a library project".into()),
+        })
+    } else {
+        None
+    };
+    let native_targets = ["lib", "bin", "example", "test", "bench"]
+        .into_iter()
+        .any(|key| manifest.cargo.contains_key(key));
     let checked = if let Some(tier) = bundle {
         Some(check_library(&source, tier)?)
     } else if library {
         let checked = check_source_library(&source, sources)?;
-        if checked.is_none() && integrations.is_empty() {
+        if checked.is_none() && integrations.is_empty() && !native_targets {
             return Err(format!("{}: no .arem sources in src", root.display()).into());
         }
         checked
@@ -207,7 +231,29 @@ fn project_command(
         Some(check_sources(&entry, sources, true)?)
     };
     let local_std = bundle == Some("Std");
-    let (file, lib, rust) = if testing || vendoring {
+    let raw_test_library = testing && manifest.cargo.contains_key("lib");
+    if raw_test_library && let Some(checked) = &checked {
+        let code = aremc::executable::emit_rust_tests(checked, &source)?;
+        usage.observe(&code, checked.project.uses_std());
+        integrations.push((
+            integration_tests::CargoTest {
+                name: "__arem_unit_tests".into(),
+                path: "integration-tests/__arem_unit_tests.rs".into(),
+            },
+            code,
+        ));
+    }
+    let (file, lib, rust) = if raw_test_library || (checked.is_none() && native_targets) {
+        (
+            None,
+            None,
+            RustCheck {
+                code: String::new(),
+                origins: Vec::new(),
+                uses_std: false,
+            },
+        )
+    } else if testing || vendoring {
         let rust = checked
             .as_ref()
             .filter(|_| testing || !local_std)
@@ -215,7 +261,7 @@ fn project_command(
             .transpose()?
             .unwrap_or_default();
         (
-            "unit_tests.rs",
+            Some("unit_tests.rs"),
             Some("src/unit_tests.rs"),
             RustCheck {
                 code: rust,
@@ -229,13 +275,13 @@ fn project_command(
         let checked = checked.as_ref().expect("builds have an entry module");
         if library {
             (
-                "library.rs",
+                Some("library.rs"),
                 Some("src/library.rs"),
                 aremc::executable::emit_mapped_rust_check(checked)?,
             )
         } else {
             (
-                "main.rs",
+                Some("main.rs"),
                 None,
                 aremc::executable::emit_mapped_rust_main(checked)?,
             )
@@ -249,6 +295,7 @@ fn project_command(
         }
     }
     let dependencies = resolution.rust_dependencies(&usage, local_std, vendoring && local_std)?;
+    let bundled_vendor = dependencies.bundled_vendor && !manifest.has_cargo_dependency_sections();
     if vendoring {
         // Cargo vendor works from a manifest and lockfile; it need not build Rust.
         let staging = tempfile::tempdir_in(&state)?;
@@ -256,14 +303,20 @@ fn project_command(
         let cargo_lock = staging.path().join("Cargo.lock");
         cargo::write_manifest(
             &cargo_manifest,
-            &manifest.package,
+            root,
+            &manifest,
             &dependencies.crates,
-            Some("lib.rs"),
-            &[] as &[()],
+            cargo::Targets {
+                lib: (!manifest.cargo.contains_key("lib")).then_some("lib.rs"),
+                main: false,
+                tests: &[] as &[()],
+                editor: false,
+                ignore_default_run: true,
+            },
         )?;
         atomic_write(&staging.path().join("lib.rs"), "")?;
         let mut cargo = cargo::vendor(root, &cargo_manifest);
-        if dependencies.bundled_vendor {
+        if bundled_vendor {
             let lock = stdlib_vendor::configure(&mut cargo, &state)?;
             cargo.arg("--respect-source-config");
             cargo::seed_lock(&cargo_lock, &lock)?;
@@ -287,16 +340,24 @@ fn project_command(
     let cargo_manifest = generated.join("Cargo.toml");
     cargo::write_manifest(
         &cargo_manifest,
-        &manifest.package,
+        root,
+        &manifest,
         &dependencies.crates,
-        lib,
-        &integrations
-            .iter()
-            .map(|(target, _)| target)
-            .collect::<Vec<_>>(),
+        cargo::Targets {
+            lib,
+            main: file == Some("main.rs"),
+            tests: &integrations
+                .iter()
+                .map(|(target, _)| target)
+                .collect::<Vec<_>>(),
+            editor: false,
+            ignore_default_run: testing,
+        },
     )?;
-    let generated_entry = generated_source.join(file);
-    atomic_write(&generated_entry, &rust.code)?;
+    let generated_entry = file.map(|file| generated_source.join(file));
+    if let Some(path) = &generated_entry {
+        atomic_write(path, &rust.code)?;
+    }
     if !integrations.is_empty() {
         make_directory(&generated.join("integration-tests"))?;
         for (target, rust) in &integrations {
@@ -313,7 +374,10 @@ fn project_command(
     if options.release {
         cargo.arg("--release");
     }
-    if dependencies.bundled_vendor {
+    if let Some(target) = run_target {
+        cargo.arg("--bin").arg(target);
+    }
+    if bundled_vendor {
         let lock = stdlib_vendor::configure(&mut cargo, &state)?;
         cargo::seed_lock(&cargo_lock, &lock)?;
     } else {
@@ -325,15 +389,15 @@ fn project_command(
     if testing {
         cargo.arg("--no-run");
     }
-    let execute = matches!(command, "run" | "test");
     cargo.arg("--message-format=json").stdout(Stdio::piped());
     let (status, executables) = build_executables(
         &mut cargo,
-        &manifest.package.name,
+        run_target,
         testing,
         checked
             .as_ref()
-            .map(|checked| (checked, &rust, generated_entry.as_path())),
+            .zip(generated_entry.as_deref())
+            .map(|(checked, path)| (checked, &rust, path)),
     )?;
     if !status.success() {
         return Ok(exit_code(status));
@@ -343,15 +407,15 @@ fn project_command(
     if !local_std {
         resolution.save_lock(lock_root, read(&cargo_lock)?, testing)?;
     }
-    if !execute {
+    if !testing && run_target.is_none() {
         return Ok(ExitCode::SUCCESS);
     }
-    if executables.is_empty() {
+    if run_target.is_some() && executables.is_empty() {
         return Err("Cargo did not report the built executable".into());
     }
     if testing {
-        if executables.len() != integrations.len() + 1 {
-            return Err("Cargo did not report all test executables".into());
+        if !native_targets && executables.len() != integrations.len() + 1 {
+            return Err("Cargo did not report all Arem test executables".into());
         }
         // Keep this invocation's binaries available while other commands build.
         // Release the lock before running tests, which may invoke aremgo themselves.
@@ -394,7 +458,7 @@ fn project_command(
 
 fn build_executables(
     cargo: &mut Command,
-    name: &str,
+    run_target: Option<&str>,
     testing: bool,
     mapped: Option<(&CheckedProject, &RustCheck, &Path)>,
 ) -> Result<(ExitStatus, Vec<PathBuf>)> {
@@ -434,11 +498,11 @@ fn build_executables(
                 let kind = &message["target"]["kind"][0];
                 if testing
                     && message["profile"]["test"] == true
-                    && (kind == "lib" || kind == "test")
+                    && matches!(kind.as_str(), Some("lib" | "test" | "bin" | "example"))
                 {
-                    executables.insert((kind == "test", target.to_owned()), PathBuf::from(path));
-                } else if !testing && kind == "bin" && target == name {
-                    executables.insert((false, target.to_owned()), PathBuf::from(path));
+                    executables.insert((kind == "test", path.to_owned()), PathBuf::from(path));
+                } else if !testing && kind == "bin" && run_target == Some(target) {
+                    executables.insert((false, path.to_owned()), PathBuf::from(path));
                 }
             }
         }

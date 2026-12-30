@@ -437,6 +437,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Expose `std::io::Error::other` as the pure `Std.IO.other` constructor.
 - [x] Accept `foreign pure` functions with concrete native signatures, including borrowed vectors, without an IO action.
 - [x] Add `Std.IO.read_exact` and `Std.IO.write_all` for fixed-size reads and complete writes.
+- [x] Read UTF-8 lines with `Std.IO.read_line`, preserving the reader and distinguishing EOF from empty lines.
 - [x] Sequence nested IO, Result, and Option with multi-star binds.
 - [x] Add synchronous and Tokio `file_exists` checks that preserve IO errors.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
@@ -646,6 +647,7 @@ does not enable no_std executable emission.
   editor checks; keep Std's full distribution lock separate from target builds.
 - [x] Support Arem workspace members, package selection, local package imports,
   and shared build state with per-member Cargo resolution.
+- [x] Pass through `[cargo]` manifest tables, including dependencies and native executable targets, with paths resolved from the declaring package.
 
 ## 6. Formatter (`aremfmt`)
 

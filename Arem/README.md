@@ -47,7 +47,7 @@ time, and cryptographic operations currently available.
 Most modules in Arem's standard library are Rust crates/standard library ported
 to Arem via Arem's direct Rust FFI.
 
-Add registry or Git crates to `Std/Aremgo.toml` under `[rust-dependencies]`.
+Add registry or Git crates to `Std/Aremgo.toml` under `[cargo.dependencies]`.
 `aremgo` supplies only the crates referenced by a consumer's generated Rust.
 Opening a Std module alone does not add its crates. The installed tools ship
 a vendor snapshot so consumers can build

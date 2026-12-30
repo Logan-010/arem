@@ -1,5 +1,5 @@
 [package]
 name = "concurrency-future-interop"
 
-[rust-dependencies]
+[cargo.dependencies]
 example_future = { package = "example-future", path = "host" }

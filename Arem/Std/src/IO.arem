@@ -1,7 +1,9 @@
 unopen Core.Prelude
 
 open Core.IO
-open Core.Result (Result)
+open Core.Option (Option, Option (None, Some))
+open Core.Result (Result, Result (Ok, Err))
+open Alloc.List (List (Nil, Cons))
 open Alloc.String
 open Alloc.Vec (Vec)
 
@@ -55,6 +57,46 @@ pub foreign read<'a : Read> : 'a -> FnOnce<U32, IO<Result<Vec<U8>, IoError> * 'a
     Return the handle even on error; a failed read may have consumed bytes. *)
 pub foreign read_exact<'a : Read> : 'a -> FnOnce<U32, IO<Result<Vec<U8>, IoError> * 'a>> =
   rust "__arem::read_exact"
+
+(** Read one UTF-8 line, including its newline if present. Return None only
+    at EOF before any bytes are read, and return the handle even on error. *)
+pub let read_line<'a : Read> (source : 'a) : IO<Result<Option<String>, IoError> * 'a> =
+  -- Grow the read window in balanced steps so long lines do not build a
+  -- stack frame per byte. Stop at the delimiter without reading ahead.
+  let rec read_window (state : 'a * Vec<U8> * U32)
+      : IO<Result<Bool * Vec<U8>, IoError> * 'a> =
+    let (input, bytes, depth) = state in
+    if depth = 0u32 then
+      let* (chunk, input) = read input 1u32 in
+      match chunk with
+      | Err err -> pure (Err err, input)
+      | Ok chunk ->
+        match Alloc.Vec.to_list chunk with
+        | Nil -> pure (Ok (true, bytes), input)
+        | Cons (byte, _) ->
+          let bytes = Alloc.Vec.concat (bytes, Alloc.Vec.singleton byte) in
+          pure (Ok (byte = 10u8, bytes), input)
+    else
+      let previous = depth - 1u32 in
+      let* (result, input) = read_window (input, bytes, previous) in
+      match result with
+      | Ok (false, bytes) -> read_window (input, bytes, previous)
+      | result -> pure (result, input) in
+  let rec read_until_end (state : 'a * Vec<U8> * U32)
+      : IO<Result<Option<String>, IoError> * 'a> =
+    let (input, bytes, depth) = state in
+    let* (result, input) = read_window (input, bytes, depth) in
+    match result with
+    | Err err -> pure (Err err, input)
+    | Ok (false, bytes) -> read_until_end (input, bytes, depth + 1u32)
+    | Ok (true, bytes) ->
+      let (count, bytes) = Alloc.Vec.size bytes in
+      if count = 0u64 then pure (Ok None, input)
+      else
+        match Alloc.Vec.into_utf8_text bytes with
+        | Ok line -> pure (Ok (Some line), input)
+        | Err _ -> pure (Err (other (String.from "input line is not valid UTF-8")), input) in
+  read_until_end (source, Alloc.Vec.empty (), 0u32)
 
 (** Write every byte, or return the write error, together with the handle. *)
 pub foreign write<'a : Write> : 'a -> FnOnce<Vec<U8>, IO<Result<Unit, IoError> * 'a>> =
