@@ -94,6 +94,23 @@ test empty_vec_and_empty_list_round_trip =
   | Nil -> (assert true : Unit)
   | _ -> (assert false : Unit)
 
+test vec_concat_and_split_preserve_order =
+  let left = from_list (Cons (1, Cons (2, Nil))) in
+  let right = from_list (Cons (3, Cons (4, Cons (5, Nil)))) in
+  let (count, joined) = size (Alloc.Vec.concat (left, right)) in
+  let (prefix, suffix) = split_suffix (joined, 2u64) in
+  match (to_list prefix, to_list suffix) with
+  | (Cons (1, Cons (2, Cons (3, Nil))), Cons (4, Cons (5, Nil))) ->
+    (assert (count = 5u64) : Unit)
+  | _ -> (assert false : Unit)
+
+test vec_split_suffix_clamps_to_the_buffer_length =
+  let (empty_prefix, all) = split_suffix (singleton 7, 2u64) in
+  let (unchanged, empty_suffix) = split_suffix (all, 0u64) in
+  match (to_list empty_prefix, to_list unchanged, to_list empty_suffix) with
+  | (Nil, Cons (7, Nil), Nil) -> (assert true : Unit)
+  | _ -> (assert false : Unit)
+
 test string_chars_decodes_each_character =
   let list = chars (String.from "Arem") in
   match list with

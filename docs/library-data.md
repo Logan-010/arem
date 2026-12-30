@@ -282,6 +282,11 @@ The previous Node workaround is removed; see [product types](products.md).
 `Vec<'a>` into an owned `List<'a>` and `from_list` converts an owned `List<'a>`
 into an owned `Vec<'a>`; both preserve element order and move every element.
 These conversions are pure.
+`size` returns the element count and the original buffer. `concat (left, right)`
+moves both buffers' elements into one, and `split_suffix (buffer, count)` moves
+up to `count` trailing elements into a second buffer. Both preserve element
+order without cloning and use logarithmic stack depth in the number of
+elements moved.
 
 ```ocaml
 open Alloc.Vec

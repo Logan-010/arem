@@ -54,7 +54,7 @@ fn scaffold_check_build_and_run_from_a_nested_directory() {
     let nested = root.join("src");
     succeeds(aremgo(&nested, &["check"]));
     let lock = fs::read(root.join("Aremgo.lock")).unwrap();
-    succeeds(aremgo(&nested, &["build"]));
+    assert!(succeeds(aremgo(&nested, &["build"])).is_empty());
     assert_eq!(succeeds(aremgo(&nested, &["run"])), "Hello, Arem!\n");
     assert_eq!(fs::read(root.join("Aremgo.lock")).unwrap(), lock);
     assert!(!root.join("Cargo.toml").exists());

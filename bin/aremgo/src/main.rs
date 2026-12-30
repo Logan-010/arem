@@ -343,7 +343,10 @@ fn project_command(
     if !local_std {
         resolution.save_lock(lock_root, read(&cargo_lock)?, testing)?;
     }
-    if execute && executables.is_empty() {
+    if !execute {
+        return Ok(ExitCode::SUCCESS);
+    }
+    if executables.is_empty() {
         return Err("Cargo did not report the built executable".into());
     }
     if testing {

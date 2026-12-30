@@ -50,6 +50,39 @@ foreign len<'a> : Vec<'a> -> IO<U64 * Vec<'a>> = rust "__arem::len"
     Call only on a non-empty buffer. *)
 foreign pop<'a> : Vec<'a> -> IO<'a * Vec<'a>> = rust "__arem::pop"
 
+(** Count elements, returning the original buffer unchanged. *)
+pub let size (buffer : Vec<'a>) : U64 * Vec<'a> =
+  unsafe_perform_io (len buffer)
+
+-- Divide the traversal so moving a large buffer uses logarithmic stack depth.
+let rec move_reversed (state : Vec<'a> * Vec<'a> * U64) : Vec<'a> * Vec<'a> =
+  let (source, destination, count) = state in
+  if count = 0u64 then (source, destination)
+  else if count = 1u64 then
+    let (item, rest) = unsafe_perform_io (pop source) in
+    (rest, unsafe_perform_io (push (destination, item)))
+  else
+    let half = count / 2u64 in
+    let (source, destination) = move_reversed (source, destination, half) in
+    move_reversed (source, destination, count - half)
+
+(** Append the second buffer to the first, preserving order. *)
+pub let concat (buffers : Vec<'a> * Vec<'a>) : Vec<'a> =
+  let (left, right) = buffers in
+  let (count, right) = size right in
+  let (_, reversed) = move_reversed (right, empty (), count) in
+  let (_, joined) = move_reversed (reversed, left, count) in
+  joined
+
+(** Split off up to count trailing elements, preserving both buffers' order. *)
+pub let split_suffix (pair : Vec<'a> * U64) : Vec<'a> * Vec<'a> =
+  let (buffer, count) = pair in
+  let (length, buffer) = size buffer in
+  let count = if count < length then count else length in
+  let (prefix, reversed) = move_reversed (buffer, empty (), count) in
+  let (_, suffix) = move_reversed (reversed, empty (), count) in
+  (prefix, suffix)
+
 (** Grow a buffer with the elements of a list, preserving element order. *)
 let rec accumulate (state : List<'a> * Vec<'a>) : Vec<'a> =
   match state with
