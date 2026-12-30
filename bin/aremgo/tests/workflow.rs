@@ -157,6 +157,99 @@ let main =
 }
 
 #[test]
+fn boxed_io_handles_can_switch_between_files_and_standard_streams() {
+    let temporary = tempfile::tempdir().unwrap();
+    let sync = r#"
+open Alloc.String (from)
+open Alloc.Vec (into_utf8_text)
+open Core.IO
+open Std.Fs (open_file, create_file)
+open Std.IO
+open Test (assert_true, assert_ok)
+
+let input (from_file : Bool) : IO<Reader> =
+  if from_file then (let* file = open_file (String.from "input.txt") in reader (assert_ok file))
+  else (let* stream = stdin () in reader stream)
+
+let output (to_file : Bool) : IO<Writer> =
+  if to_file then (let* file = create_file (String.from "output.txt") in writer (assert_ok file))
+  else (let* stream = stdout () in writer stream)
+
+let main =
+  let* source = input true in
+  let* (data, source) = read source 1 in
+  let* (eof, _) = read source 1 in
+  let () = assert_true (assert_ok (into_utf8_text (assert_ok eof)) = "") in
+  let* destination = output true in
+  let* (written, destination) = write destination (assert_ok data) in
+  let () = assert_ok written in
+  let* (flushed, _) = flush destination in
+  pure (assert_ok flushed)
+"#;
+    let asynchronous = r#"
+open Alloc.String (from)
+open Alloc.Vec (into_utf8_text)
+open Core.IO
+open Std.Async (runtime, block_on)
+open Std.Async.IO
+open Std.Fs (File, open_file, create_file)
+open Test (assert_true, assert_ok)
+
+foreign type AsyncFile = rust "tokio::fs::File"
+foreign as_async : File -> IO<AsyncFile> = rust "tokio::fs::File::from_std"
+
+let input (from_file : Bool) : IO<Reader> =
+  if from_file then (
+    let* file = open_file (String.from "input.txt") in
+    let* file = as_async (assert_ok file) in reader file)
+  else (let* stream = stdin () in reader stream)
+
+let output (to_file : Bool) : IO<Writer> =
+  if to_file then (
+    let* file = create_file (String.from "output.txt") in
+    let* file = as_async (assert_ok file) in writer file)
+  else (let* stream = stdout () in writer stream)
+
+let main =
+  let* rt = runtime 1 in
+  let rt = assert_ok rt in
+  let runtime_ref = &rt in
+  let* source = input true in
+  let* first = block_on runtime_ref (read source 1) in
+  let (data, source) = assert_ok first in
+  let* second = block_on runtime_ref (read source 1) in
+  let (eof, _) = assert_ok second in
+  let () = assert_true (assert_ok (into_utf8_text (assert_ok eof)) = "") in
+  let* destination = output true in
+  let* written = block_on runtime_ref (write destination (assert_ok data)) in
+  let (written, destination) = assert_ok written in
+  let () = assert_ok written in
+  let* flushed = block_on runtime_ref (flush destination) in
+  let (flushed, _) = assert_ok flushed in
+  pure (assert_ok flushed)
+"#;
+    for (name, source) in [("boxed-sync", sync), ("boxed-async", asynchronous)] {
+        let root = temporary.path().join(name);
+        write(
+            &root,
+            "Aremgo.toml",
+            &format!("[package]\nname = '{name}'\n"),
+        );
+        write(&root, "src/Main.arem", source);
+        write(&root, "input.txt", "x");
+        succeeds(
+            Command::new(env!("CARGO_BIN_EXE_aremgo"))
+                .current_dir(&root)
+                .env("CARGO_NET_OFFLINE", "true")
+                .arg("run")
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(fs::read(root.join("output.txt")).unwrap(), b"x");
+    }
+}
+
+#[test]
 fn external_rust_macros_expand_in_aremgos_executable_and_native_library() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path();

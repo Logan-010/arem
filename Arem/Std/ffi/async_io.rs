@@ -1,6 +1,18 @@
 use std::io;
+use std::pin::Pin;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+pub type Reader = Pin<Box<dyn AsyncRead + Send>>;
+pub type Writer = Pin<Box<dyn AsyncWrite + Send>>;
+
+pub(super) fn reader<R: AsyncRead + Send + 'static>(source: R) -> Reader {
+    Box::pin(source)
+}
+
+pub(super) fn writer<W: AsyncWrite + Send + 'static>(destination: W) -> Writer {
+    Box::pin(destination)
+}
 
 pub(super) async fn read<R: AsyncRead + Unpin>(
     mut reader: R,

@@ -5,7 +5,7 @@ each module explicitly; `open Std` does not import its children.
 
 | Import | Available operations | Rust backing |
 | --- | --- | --- |
-| `Std.IO` | `stdin`, `stdout`, `stderr`, `Read`, `Write`, `read`, `write`, `flush`, and line printing | `std::io` |
+| `Std.IO` | Standard streams, boxed `Reader`/`Writer` handles, byte IO, and line printing | `std::io` |
 | `Std.Print` | `line` and `line_or_panic`, writing and flushing stdout | `Std.IO` |
 | `Std.Env` | `var`, reading an environment variable as Unicode text; `argv`, returning `Vec<String>` in command-line order, including the program name | `std::env` |
 | `Std.Fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `open_file`, `create_file`, `create_dir_all`, `remove_file` | `std::fs` |
@@ -23,7 +23,7 @@ each module explicitly; `open Std` does not import its children.
 | `Std.Archive.Tar`, `Std.Archive.Zip` | Create an archive with one regular file, or read one named entry with a byte limit | `tar`, `zip` |
 | `Std.Async` | Tokio runtime, `block_on`, `forkAsync`, `forkIO`, timer futures, `join`, cancellation, and one-shot channels | `tokio` |
 | `Std.Async.Fs` | Futures that read or write file bytes | `tokio` |
-| `Std.Async.IO` | Standard-stream handles and futures for reading, writing, and flushing | `tokio::io` |
+| `Std.Async.IO` | Standard streams, boxed `Reader`/`Writer` handles, and futures for reading, writing, and flushing | `tokio::io` |
 | `Std.Async.HTTP` | Timed HTTP(S) client and bounded GET futures | `reqwest`, `tokio` |
 | `Std.Concurrent` | Single-slot `MVar`, `available_parallelism`, `forkOS`, and `join_thread` | `std::sync`, `std::thread` |
 | `Std.Concurrent.IOVar` | Shared cell with `read`, `swap`, and `write` | `std::sync::Mutex` |
@@ -88,6 +88,32 @@ inside an async body or drive them with `Std.Async.block_on`. Async handles
 need `Unpin` so the future can return them. Tokio performs stdin reads on a
 blocking worker; once such a read starts it cannot be cancelled, and runtime
 shutdown can wait for it. Piped input is the usual use for Tokio stdin.
+
+### Boxed IO handles
+
+Use `reader handle` or `writer handle` to turn an owned handle into a
+`Reader` or `Writer`. These constructors return deferred `IO` actions and
+consume the original handle. The resulting types let a function accept a
+file, standard stream, or socket through one interface:
+
+```ocaml
+open Core.IO (IO)
+open Std.Fs (open_file)
+open Std.IO (Reader, reader, stdin)
+open Test (assert_ok)
+
+let input use_file path : IO<Reader> =
+  if use_file then (let* file = open_file path in reader (assert_ok file))
+  else (let* stream = stdin () in reader stream)
+```
+
+`Reader` works with `read`; `Writer` works with `write` and `flush`. Each
+operation still returns the boxed handle alongside the result.
+
+`Std.IO` uses `Box<dyn Read>` and `Box<dyn Write>`. `Std.Async.IO` uses
+pinned boxes of Tokio's async traits with `Send`, so the underlying handle
+doesn't have to implement `Unpin`. Both modules require handles that own
+their data or borrow only `'static` data.
 
 ## Regex example
 

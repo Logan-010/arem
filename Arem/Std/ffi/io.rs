@@ -1,5 +1,16 @@
 use std::io::{self, Read, Write};
 
+pub type Reader = Box<dyn Read>;
+pub type Writer = Box<dyn Write>;
+
+pub(super) fn reader<R: Read + 'static>(source: R) -> Reader {
+    Box::new(source)
+}
+
+pub(super) fn writer<W: Write + 'static>(destination: W) -> Writer {
+    Box::new(destination)
+}
+
 pub(super) fn read<R: Read>(mut reader: R, limit: u32) -> (io::Result<Vec<u8>>, R) {
     let result = if limit == 0 {
         Ok(Vec::new())

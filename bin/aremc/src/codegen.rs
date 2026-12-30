@@ -219,7 +219,12 @@ fn local_hosted_type(path: &str) -> bool {
     path.split_once("::").is_some_and(|(module, _)| {
         matches!(
             module,
-            "__arem_concurrent" | "__arem_future" | "__arem_async" | "__arem_async_http"
+            "__arem_concurrent"
+                | "__arem_future"
+                | "__arem_async"
+                | "__arem_async_http"
+                | "__arem_sync_io"
+                | "__arem_async_io"
         )
     })
 }
@@ -244,9 +249,17 @@ pub(crate) fn hosted_support(fragments: &[&str]) -> String {
             "__arem_async_http",
             include_str!("../../../Arem/Std/ffi/http.rs"),
         ),
+        (
+            "__arem_sync_io",
+            include_str!("../../../Arem/Std/ffi/io.rs"),
+        ),
+        (
+            "__arem_async_io",
+            include_str!("../../../Arem/Std/ffi/async_io.rs"),
+        ),
     ] {
         if used(name) {
-            uses_future |= name != "__arem_concurrent";
+            uses_future |= matches!(name, "__arem_async" | "__arem_async_http");
             writeln!(output, "#[allow(dead_code)] mod {name} {{\n{rust}\n}}").unwrap();
         }
     }
@@ -274,6 +287,19 @@ pub(crate) fn bundled_foreign_call(
         Some(path) if concurrent_module(path) => Some("__arem_concurrent"),
         Some(ASYNC_MODULE) => Some("__arem_async"),
         Some("Std/Async/HTTP.arem") => Some("__arem_async_http"),
+        Some("Std/IO.arem")
+            if matches!(
+                path,
+                "__arem::read"
+                    | "__arem::write"
+                    | "__arem::flush"
+                    | "__arem::reader"
+                    | "__arem::writer"
+            ) =>
+        {
+            Some("__arem_sync_io")
+        }
+        Some("Std/Async/IO.arem") => Some("__arem_async_io"),
         _ => None,
     };
     if let Some(local) = local {
@@ -285,12 +311,6 @@ pub(crate) fn bundled_foreign_call(
         Some("Core/Char.arem") => Some(include_str!("../../../Arem/Core/ffi/char.rs")),
         Some("Alloc/String.arem") => Some(include_str!("../../../Arem/Alloc/ffi/string.rs")),
         Some("Alloc/Vec.arem") => Some(include_str!("../../../Arem/Alloc/ffi/vec.rs")),
-        Some("Std/IO.arem")
-            if matches!(path, "__arem::read" | "__arem::write" | "__arem::flush") =>
-        {
-            Some(include_str!("../../../Arem/Std/ffi/io.rs"))
-        }
-        Some("Std/Async/IO.arem") => Some(include_str!("../../../Arem/Std/ffi/async_io.rs")),
         Some("Std/Archive/Tar.arem") => Some(include_str!("../../../Arem/Std/ffi/tar.rs")),
         Some("Std/Archive/Zip.arem") => Some(include_str!("../../../Arem/Std/ffi/zip.rs")),
         Some(

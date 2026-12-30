@@ -18,13 +18,28 @@ pub foreign type Stderr = rust "std::io::Stderr"
 pub pure foreign trait Read = rust "std::io::Read" {}
 pub pure foreign trait Write = rust "std::io::Write" {}
 
+(** The Rust Any bound allows a handle to be stored without borrowing local data. *)
+pub pure foreign trait Any = rust "core::any::Any" {}
+
+(** An owned, type-erased input handle. *)
+pub foreign type Reader = rust "__arem_sync_io::Reader"
+(** An owned, type-erased output handle. *)
+pub foreign type Writer = rust "__arem_sync_io::Writer"
+
 foreign impl Read for Stdin {}
 foreign impl Write for Stdout {}
 foreign impl Write for Stderr {}
+foreign impl Read for Reader {}
+foreign impl Write for Writer {}
 
 pub foreign stdin : Unit -> IO<Stdin> = rust "std::io::stdin"
 pub foreign stdout : Unit -> IO<Stdout> = rust "std::io::stdout"
 pub foreign stderr : Unit -> IO<Stderr> = rust "std::io::stderr"
+
+(** Consume an owned readable handle and box it when the action runs. *)
+pub foreign reader<'a : Read + Any> : 'a -> IO<Reader> = rust "__arem::reader"
+(** Consume an owned writable handle and box it when the action runs. *)
+pub foreign writer<'a : Write + Any> : 'a -> IO<Writer> = rust "__arem::writer"
 
 (** Read up to the requested number of bytes in one bounded chunk. An empty
     chunk means EOF for a nonzero request. Return the handle even on error. *)

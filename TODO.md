@@ -433,6 +433,7 @@ exclusive compiler privileges or treat general let operators as a goal.
 - [x] Bridge all six SHA-2 digest variants and Ed25519 signing and raw signature
   export through already-vendored crates.
 - [x] Add hosted and Tokio standard-stream handles, `Read`/`Write` bounds, and byte IO.
+- [x] Add boxed `Reader` and `Writer` handles for synchronous and Tokio byte IO.
 - [x] Add and vendor the Std TAR/ZIP, Tokio/HTTP, tracing, X25519, ML-KEM-768,
   Argon2id, and AEAD bridges. Validate the package tests, generated Rust libraries,
   and an offline consumer using HTTP and async filesystem IO.

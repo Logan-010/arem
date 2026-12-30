@@ -3,7 +3,7 @@ unopen Core.Prelude
 open Alloc.Vec (Vec)
 open Core.IO (IO)
 open Core.Result (Result)
-open Std.IO (IoError)
+open Std.IO (IoError, Any)
 
 pub foreign type Stdin = rust "tokio::io::Stdin"
 pub foreign type Stdout = rust "tokio::io::Stdout"
@@ -12,8 +12,15 @@ pub foreign type Stderr = rust "tokio::io::Stderr"
 (** Native async input and output bounds. *)
 pub pure foreign trait Read = rust "tokio::io::AsyncRead" {}
 pub pure foreign trait Write = rust "tokio::io::AsyncWrite" {}
+(** The handle may be transferred between threads by the async runtime. *)
+pub pure foreign trait Send = rust "core::marker::Send" {}
 (** The handle may be moved out of the future after the operation finishes. *)
 pub pure foreign trait Unpin = rust "core::marker::Unpin" {}
+
+(** An owned, pinned, type-erased async input handle. *)
+pub foreign type Reader = rust "__arem_async_io::Reader"
+(** An owned, pinned, type-erased async output handle. *)
+pub foreign type Writer = rust "__arem_async_io::Writer"
 
 foreign impl Read for Stdin {}
 foreign impl Write for Stdout {}
@@ -21,10 +28,19 @@ foreign impl Write for Stderr {}
 foreign impl Unpin for Stdin {}
 foreign impl Unpin for Stdout {}
 foreign impl Unpin for Stderr {}
+foreign impl Read for Reader {}
+foreign impl Write for Writer {}
+foreign impl Unpin for Reader {}
+foreign impl Unpin for Writer {}
 
 pub foreign stdin : Unit -> IO<Stdin> = rust "tokio::io::stdin"
 pub foreign stdout : Unit -> IO<Stdout> = rust "tokio::io::stdout"
 pub foreign stderr : Unit -> IO<Stderr> = rust "tokio::io::stderr"
+
+(** Box and pin an owned async reader when the action runs. *)
+pub foreign reader<'a : Read + Send + Any> : 'a -> IO<Reader> = rust "__arem::reader"
+(** Box and pin an owned async writer when the action runs. *)
+pub foreign writer<'a : Write + Send + Any> : 'a -> IO<Writer> = rust "__arem::writer"
 
 foreign async read_inner<'a : Read + Unpin> : 'a -> U32 -> Result<Vec<U8>, IoError> * 'a =
   rust "__arem::read"
